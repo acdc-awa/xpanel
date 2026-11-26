@@ -17,11 +17,14 @@ export { default as CsPage } from './Page.vue'
 export { default as CsToolbar } from './Toolbar.vue'
 export { default as CsPaginationBar } from './PaginationBar.vue'
 export { default as CsColumnLayout } from './ColumnLayout'
+export { default as CsGrid } from './Grid'
+export type { GridDefinition, GridBreakpoint, GridBreakpointMapping } from './Grid'
 export { default as CsBreadcrumbGroup } from './BreadcrumbGroup.vue'
 export { default as CsTopNavigation } from './TopNavigation.vue'
 export { default as CsSideNavigation } from './SideNavigation.vue'
 export { default as CsAppLayout } from './AppLayout.vue'
 export { default as CsAppToolbar } from './AppToolbar.vue'
+export { provideDrawerHost, useDrawerHost, type DrawerHostContext } from './drawer-host'
 export type { TopNavigationIdentity, TopNavigationUtility } from './top-navigation-utils'
 export type {
   SideNavigationItem,
@@ -31,6 +34,9 @@ export type {
 export { default as CsSegmentedControl } from './SegmentedControl.vue'
 export { default as CsTabs } from './Tabs.vue'
 export { default as CsAlert } from './Alert.vue'
+export { default as CsFlashItem } from './FlashItem.vue'
+export { default as CsFlashbar } from './Flashbar.vue'
+export { default as CsCopyToClipboard } from './CopyToClipboard.vue'
 export { default as CsToastHost } from './ToastHost.vue'
 export { default as CsMessageBoxHost } from './MessageBoxHost.vue'
 export { toast } from './toast'
@@ -43,7 +49,10 @@ export { default as CsKeyValuePairs } from './KeyValuePairs.vue'
 export { default as CsForm } from './Form.vue'
 export { default as CsFormItem } from './FormItem.vue'
 export { default as CsFormField } from './FormField.vue'
+export type { FormFieldContextValue } from './form-field-context'
 export { default as CsInput } from './Input.vue'
+export { default as CsTextarea } from './Textarea.vue'
+export type { TextareaResize } from './Textarea.vue'
 export { default as CsInputNumber } from './InputNumber.vue'
 export { default as CsSelect } from './Select.vue'
 export { default as CsOption } from './Option.vue'
@@ -91,13 +100,29 @@ export type { StepItem, StepsStatus } from './Steps.vue'
 export type { BreadcrumbItem } from './BreadcrumbGroup.vue'
 export type { SegmentedOption } from './SegmentedControl.vue'
 export type { TabItem } from './Tabs.vue'
-export type { FlashItemModel, FlashType } from './FlashItem.vue'
+export type { FlashItemModel, FlashType, FlashbarI18nStrings } from './FlashItem.vue'
 export type { KeyValuePair } from './KeyValuePairs.vue'
-export type { GridDefinition } from './Grid'
 export type { TableColumn } from './Table.vue'
 export type { CheckboxGroupOption } from './CheckboxGroup.vue'
 export type { LinkFollowDetail } from './Link.vue'
-export type { ButtonDropdownItem } from './ButtonDropdown.vue'
+export type {
+  ButtonDropdownItem,
+  ButtonDropdownMainAction,
+  ButtonDropdownItemClickDetail,
+} from './ButtonDropdown.vue'
+
+// Official Cloudscape Board components (zero-dependency Vue port).
+export { default as CsBoard } from './Board.vue'
+export { default as CsBoardItem } from './BoardItem.vue'
+export type {
+  BoardColumns,
+  BoardDensity,
+  BoardItemSizeDefinition,
+  BoardItemDefinition,
+  BoardItemActions,
+  BoardItemsChangeDetail,
+  BoardItemI18nStrings,
+} from './board-types'
 
 // Dashboard grid (GridStack-backed) is defined in ./grid.
 export { default as CsDashboardGrid } from './grid/CsDashboardGrid.vue'

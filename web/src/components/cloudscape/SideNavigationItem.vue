@@ -93,6 +93,9 @@ function linkClasses(item: { href: string; icon?: string }) {
 
 function onLinkClick(event: MouseEvent) {
   if (props.item.type !== 'link' || !isPlainLeftClick(event)) return
+  if (!props.item.external) {
+    event.preventDefault()
+  }
   emit(
     'follow',
     { text: props.item.text, href: props.item.href, type: 'link', info: props.item.info },
@@ -102,6 +105,7 @@ function onLinkClick(event: MouseEvent) {
 
 function onGroupFollow(event: MouseEvent) {
   if (props.item.type !== 'link-group' || !isPlainLeftClick(event)) return
+  event.preventDefault()
   emit('follow', { text: props.item.text, href: props.item.href, type: 'link-group', info: props.item.info }, event)
 }
 
@@ -119,6 +123,8 @@ function toggle() {
       <a
         :class="linkClasses(item)"
         :href="item.href"
+        :target="item.external ? '_blank' : undefined"
+        :rel="item.external ? 'noopener noreferrer' : undefined"
         :aria-current="isActiveLink ? 'page' : undefined"
         :title="collapsed ? item.text : undefined"
         @click="onLinkClick"

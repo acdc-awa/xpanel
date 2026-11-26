@@ -18,12 +18,14 @@ defineOptions({ name: 'AppToolbar' })
 
 const props = withDefaults(
   defineProps<{
+    navigationOpen?: boolean
     navigationLabel?: string
     /** 固定在站点顶栏下方：与 `CsTopNavigation` 的高度一致 */
     stickyTop?: number | string
     height?: number
   }>(),
   {
+    navigationOpen: false,
     navigationLabel: '打开导航菜单',
     stickyTop: 56,
     height: 56,
@@ -37,6 +39,7 @@ const emit = defineEmits<{
 const slots = useSlots()
 const cs = CS['app-toolbar']
 const trigger = CS['app-toolbar/trigger']
+const TRIGGER_SELECTED_CLASS = trigger.selected ?? 'awsui_selected_lpshu_1aod4_40'
 
 const style = computed(() => ({
   '--cs-app-toolbar-height': `${props.height}px`,
@@ -50,7 +53,8 @@ const style = computed(() => ({
       <nav :class="cs['universal-toolbar-nav']">
         <button
           type="button"
-          :class="cx(trigger.trigger, trigger.default)"
+          :class="cx(trigger.trigger, trigger.default, navigationOpen && TRIGGER_SELECTED_CLASS)"
+          :aria-expanded="navigationOpen"
           :aria-label="navigationLabel"
           :title="navigationLabel"
           @click="emit('navigationClick', $event)"

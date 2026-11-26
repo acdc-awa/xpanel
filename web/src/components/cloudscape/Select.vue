@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { Fragment, computed, nextTick, onBeforeUnmount, ref, useSlots, watch } from 'vue'
+import { Fragment, computed, nextTick, onBeforeUnmount, onMounted, ref, useSlots, watch } from 'vue'
 import Icon from './Icon.vue'
 import IconButton from './IconButton.vue'
 import Input from './Input.vue'
 import Option from './Option.vue'
 import { CS } from './classes'
+import { useFormFieldContext } from './form-field-context'
 import { cx } from './utils'
 
 export interface SelectOption {
@@ -19,6 +20,9 @@ const props = withDefaults(
     options?: SelectOption[]
     placeholder?: string
     disabled?: boolean
+    readOnly?: boolean
+    invalid?: boolean
+    warning?: boolean
     clearable?: boolean
     filterable?: boolean
     allowCreate?: boolean
@@ -26,14 +30,22 @@ const props = withDefaults(
     collapseTags?: boolean
     loading?: boolean
     size?: string
+    autoFocus?: boolean
+    controlId?: string
     /** 无可见标签时给触发按钮一个无障碍名（例如分段控件的窄屏下拉降级）。 */
     ariaLabel?: string
+    ariaLabelledby?: string
+    ariaDescribedby?: string
+    ariaRequired?: boolean
   }>(),
   {
     modelValue: undefined,
     options: undefined,
     placeholder: '请选择',
     disabled: false,
+    readOnly: false,
+    invalid: undefined,
+    warning: undefined,
     clearable: false,
     filterable: false,
     allowCreate: false,
@@ -41,7 +53,12 @@ const props = withDefaults(
     collapseTags: false,
     loading: false,
     size: undefined,
+    autoFocus: false,
+    controlId: undefined,
     ariaLabel: undefined,
+    ariaLabelledby: undefined,
+    ariaDescribedby: undefined,
+    ariaRequired: false,
   }
 )
 
@@ -50,16 +67,28 @@ const emit = defineEmits<{
   (e: 'change', value: string | number | (string | number)[] | ''): void
   (e: 'visible-change', visible: boolean): void
   (e: 'clear'): void
+  (e: 'focus', event: FocusEvent): void
+  (e: 'blur', event: FocusEvent): void
 }>()
 
 const slots = useSlots()
 const rootRef = ref<HTMLElement | null>(null)
+const triggerRef = ref<HTMLButtonElement | null>(null)
 const dropdownRef = ref<HTMLElement | null>(null)
 const filterRef = ref<InstanceType<typeof Input> | null>(null)
 const open = ref(false)
 const filterText = ref('')
 const highlighted = ref(0)
 const dropdownStyle = ref<Record<string, string>>({})
+
+const fieldContext = useFormFieldContext(() => ({
+  controlId: props.controlId,
+  invalid: props.invalid,
+  warning: props.warning,
+  ariaLabel: props.ariaLabel,
+  ariaLabelledby: props.ariaLabelledby,
+  ariaDescribedby: props.ariaDescribedby,
+}))
 
 function collectSlotOptions(): SelectOption[] {
   const result: SelectOption[] = []
@@ -151,7 +180,7 @@ const visibleOptions = computed<SelectOption[]>(() => {
 })
 
 const showClear = computed(
-  () => props.clearable && selectedValues.value.length > 0 && !props.disabled
+  () => props.clearable && selectedValues.value.length > 0 && !props.disabled && !props.readOnly
 )
 
 const triggerButtonClasses = computed(() =>
@@ -160,6 +189,9 @@ const triggerButtonClasses = computed(() =>
     CS['internal/components/button-trigger']['has-caret'],
     open.value && CS['internal/components/button-trigger'].pressed,
     props.disabled && CS['internal/components/button-trigger'].disabled,
+    props.readOnly && !props.disabled && CS['internal/components/button-trigger'].readonly,
+    fieldContext.value.invalid && CS['internal/components/button-trigger'].invalid,
+    fieldContext.value.warning && !fieldContext.value.invalid && CS['internal/components/button-trigger'].warning,
     showClear.value && 'cs-select-trigger-clearable'
   )
 )
@@ -169,7 +201,7 @@ function isSelected(value: string | number) {
 }
 
 function updatePosition() {
-  const trigger = rootRef.value?.querySelector('button')
+  const trigger = triggerRef.value ?? rootRef.value?.querySelector('button')
   if (!trigger) return
   const rect = trigger.getBoundingClientRect()
   const panel = dropdownRef.value
@@ -190,7 +222,7 @@ function updatePosition() {
 }
 
 function openDropdown() {
-  if (props.disabled || open.value) return
+  if (props.disabled || props.readOnly || open.value) return
   open.value = true
   filterText.value = ''
   highlighted.value = Math.max(
@@ -215,6 +247,7 @@ function closeDropdown() {
 }
 
 function toggleDropdown() {
+  if (props.disabled || props.readOnly) return
   if (open.value) closeDropdown()
   else openDropdown()
 }
@@ -232,7 +265,7 @@ function commit(values: (string | number)[], scalar?: string | number) {
 }
 
 function choose(option: SelectOption) {
-  if (option.disabled) return
+  if (option.disabled || props.disabled || props.readOnly) return
   if (props.multiple) {
     const next = isSelected(option.value)
       ? selectedValues.value.filter((value) => value !== option.value)
@@ -250,6 +283,7 @@ function choose(option: SelectOption) {
 }
 
 function clearSelection() {
+  if (props.disabled || props.readOnly) return
   emit('update:modelValue', props.multiple ? [] : '')
   emit('change', props.multiple ? [] : '')
   emit('clear')
@@ -266,7 +300,7 @@ function moveHighlight(delta: number) {
 }
 
 function onTriggerKeydown(event: KeyboardEvent) {
-  if (props.disabled) return
+  if (props.disabled || props.readOnly) return
   switch (event.key) {
     case 'ArrowDown':
     case 'ArrowUp':
@@ -336,24 +370,43 @@ watch(
   }
 )
 
+onMounted(() => {
+  if (props.autoFocus) {
+    triggerRef.value?.focus()
+  }
+})
+
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown, true)
   window.removeEventListener('scroll', updatePosition, true)
   window.removeEventListener('resize', updatePosition)
+})
+
+defineExpose({
+  focus: () => triggerRef.value?.focus(),
 })
 </script>
 
 <template>
   <div ref="rootRef" :class="CS.select.root" class="cs-select">
     <button
+      :id="fieldContext.controlId"
+      ref="triggerRef"
       type="button"
       :class="triggerButtonClasses"
       :disabled="disabled"
       aria-haspopup="listbox"
       :aria-expanded="open"
+      :aria-disabled="readOnly && !disabled ? 'true' : undefined"
+      :aria-invalid="fieldContext.invalid ? 'true' : undefined"
+      :aria-required="ariaRequired ? 'true' : undefined"
       :aria-label="ariaLabel"
+      :aria-labelledby="fieldContext.ariaLabelledby"
+      :aria-describedby="fieldContext.ariaDescribedby"
       @click="toggleDropdown"
       @keydown="onTriggerKeydown"
+      @focus="emit('focus', $event)"
+      @blur="emit('blur', $event)"
     >
       <span
         v-if="!displayValues.length || !triggerText"

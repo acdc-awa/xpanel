@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import Button from './Button.vue'
 import { CS } from './classes'
 import { cx } from './utils'
@@ -16,9 +16,16 @@ const props = withDefaults(
     modelValue?: string
     tabs: TabItem[]
     ariaLabel?: string
+    ariaLabelledby?: string
     disableContentPaddings?: boolean
   }>(),
-  { activeTabId: undefined, modelValue: undefined, ariaLabel: undefined, disableContentPaddings: false }
+  {
+    activeTabId: undefined,
+    modelValue: undefined,
+    ariaLabel: undefined,
+    ariaLabelledby: undefined,
+    disableContentPaddings: false,
+  }
 )
 
 const emit = defineEmits<{
@@ -26,12 +33,23 @@ const emit = defineEmits<{
   (e: 'change', detail: { activeTabId: string }): void
 }>()
 
-const activeId = computed(() => props.activeTabId ?? props.modelValue ?? props.tabs[0]?.id ?? '')
+const tabsUid = useId()
+const innerActiveId = ref(props.tabs.find((t) => !t.disabled)?.id ?? props.tabs[0]?.id ?? '')
+const isControlled = computed(() => props.activeTabId !== undefined || props.modelValue !== undefined)
+const activeId = computed(() => {
+  if (props.activeTabId !== undefined) return props.activeTabId
+  if (props.modelValue !== undefined) return props.modelValue
+  return innerActiveId.value
+})
 const activeIndex = computed(() => Math.max(0, props.tabs.findIndex((tab) => tab.id === activeId.value)))
 
 const listRef = ref<HTMLElement | null>(null)
 const startOverflow = ref(false)
 const endOverflow = ref(false)
+
+function tabElementId(tabId: string) {
+  return `${tabsUid}-tab-${tabId}`
+}
 
 /** 官方在表头两侧渲染翻页按钮，仅当该方向还有未显示页签时才可点。 */
 function measureOverflow() {
@@ -68,7 +86,7 @@ function scrollActiveIntoView() {
   nextTick(() => {
     const list = listRef.value
     if (!list) return
-    const active = list.querySelector<HTMLElement>(`[aria-controls="tabpanel-${activeId.value}"]`)
+    const active = list.querySelector<HTMLElement>(`#${CSS.escape(tabElementId(activeId.value))}`)
     active?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     measureOverflow()
   })
@@ -76,6 +94,7 @@ function scrollActiveIntoView() {
 
 function select(tab: TabItem) {
   if (tab.disabled || tab.id === activeId.value) return
+  if (!isControlled.value) innerActiveId.value = tab.id
   emit('update:modelValue', tab.id)
   emit('change', { activeTabId: tab.id })
   scrollActiveIntoView()
@@ -97,7 +116,12 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'ArrowRight') next = (current + 1) % enabled.length
   if (event.key === 'Home') next = 0
   if (event.key === 'End') next = enabled.length - 1
-  select(enabled[next])
+  const targetTab = enabled[next]
+  select(targetTab)
+  nextTick(() => {
+    const btn = listRef.value?.querySelector<HTMLElement>(`#${CSS.escape(tabElementId(targetTab.id))}`)
+    btn?.focus({ preventScroll: true })
+  })
 }
 </script>
 
@@ -130,6 +154,7 @@ function onKeydown(event: KeyboardEvent) {
             :class="CS.tabs['tabs-header-list']"
             role="tablist"
             :aria-label="ariaLabel"
+            :aria-labelledby="ariaLabelledby"
             @keydown="onKeydown"
             @scroll="measureOverflow"
           >
@@ -146,6 +171,7 @@ function onKeydown(event: KeyboardEvent) {
                 "
               >
                 <button
+                  :id="tabElementId(tab.id)"
                   type="button"
                   role="tab"
                   :class="
@@ -158,7 +184,7 @@ function onKeydown(event: KeyboardEvent) {
                     )
                   "
                   :aria-selected="tab.id === activeId ? 'true' : 'false'"
-                  :aria-controls="`tabpanel-${tab.id}`"
+                  :aria-controls="`${tabsUid}-tabpanel-${tab.id}`"
                   :tabindex="index === activeIndex ? 0 : -1"
                   :disabled="tab.disabled"
                   @click="select(tab)"
@@ -196,9 +222,10 @@ function onKeydown(event: KeyboardEvent) {
            两层顺序颠倒会让 padding-block 完全不匹配（每个页签内容顶到表头分割线上）。 -->
       <div :class="cx(CS.tabs['tabs-content-wrapper'], !disableContentPaddings && CS.tabs['with-paddings'])">
         <div
+          :id="`${tabsUid}-tabpanel-${activeId}`"
           :class="cx(CS.tabs['tabs-content'], CS.tabs['tabs-content-active'])"
-          :id="`tabpanel-${activeId}`"
           role="tabpanel"
+          :aria-labelledby="activeId ? tabElementId(activeId) : undefined"
         >
           <slot />
         </div>

@@ -2,18 +2,17 @@
 /**
  * Vue 移植的 Cloudscape AppLayout（visual-refresh）。
  *
- * 官方实现是单个 CSS grid：`main.layout` 平铺 navigation / breadcrumbs / header / main，
+ * 官方实现是单个 CSS grid：`main.layout` 平铺 navigation / breadcrumbs / header / main / drawers，
  * 各区域靠 `grid-area` 落位，尺寸全部来自 `--awsui-*` 变量，不依赖 JS 测量。
- * 本项目只渲染 navigation + breadcrumbs + main，不引入 drawers / tools / split-panel
- * （对应 CSS 也没有 import）。
  *
  * 导航只有两态：展开（第一列固定宽度）与完全收起（`display:none` + 左侧 36px 圆形按钮）。
- * 这是官方语义，不是「折叠成图标轨」。
+ * 右侧第 5 列通过 provide/inject 挂载停靠式抽屉宿主容器（位于 toolbar 下方、挤压正文、可拖拽调宽）。
  */
-import { computed, useSlots } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useSlots } from 'vue'
 import Button from './Button.vue'
 import Icon from './Icon.vue'
 import { CS } from './classes'
+import { provideDrawerHost } from './drawer-host'
 import { cx } from './utils'
 
 defineOptions({ name: 'AppLayout' })
@@ -51,6 +50,7 @@ const props = withDefaults(
     navigationLabel?: string
     navigationCloseLabel?: string
     navigationToggleLabel?: string
+    rightDrawerLabel?: string
   }>(),
   {
     navigationOpen: true,
@@ -65,6 +65,7 @@ const props = withDefaults(
     navigationLabel: '主导航',
     navigationCloseLabel: '收起导航',
     navigationToggleLabel: '打开导航',
+    rightDrawerLabel: '右侧工具栏',
   }
 )
 
@@ -74,11 +75,17 @@ const emit = defineEmits<{
 
 const slots = useSlots()
 const cs = CS['app-layout']
+const drawerHost = provideDrawerHost()
+const drawerHostRef = ref<HTMLElement | null>(null)
+const isResizingDrawer = ref(false)
+let dragStartX = 0
+let dragStartWidth = 0
 
 const hasNavigation = computed(() => !props.navigationHide && Boolean(slots.navigation))
 const hasBreadcrumbs = computed(() => Boolean(slots.breadcrumbs))
 const hasHeader = computed(() => Boolean(slots.header))
 const hasNotifications = computed(() => Boolean(slots.notifications))
+const hasActiveDrawer = computed(() => Boolean(drawerHost.activeDrawerId.value))
 
 /** 官方 getContentFirstChild：决定内容区顶部间距该按谁对齐。 */
 const contentFirstChild = computed(() => {
@@ -123,7 +130,9 @@ const layoutClasses = computed(() =>
     hasMaxContentWidth.value && cs['has-max-content-width'],
     hasLeftTogglesGutter.value && cs['has-left-toggles-gutter'],
     hasRightTogglesGutter.value && cs['has-right-toggles-gutter'],
-    props.disableContentPaddings && cs['disable-content-paddings']
+    props.disableContentPaddings && cs['disable-content-paddings'],
+    isFullContentWidth.value && 'cs-app-layout-full',
+    isResizingDrawer.value && 'cs-app-layout-resizing'
   )
 )
 
@@ -146,6 +155,10 @@ const navigationStyle = computed(() => ({
   '--awsui-navigation-width-ka4djm': `${props.navigationWidth}px`,
 }))
 
+const rightDrawerStyle = computed(() => ({
+  inlineSize: `${drawerHost.activeDrawerWidth.value}px`,
+}))
+
 function openNavigation() {
   emit('update:navigationOpen', true)
 }
@@ -153,6 +166,41 @@ function openNavigation() {
 function closeNavigation() {
   emit('update:navigationOpen', false)
 }
+
+function onResizerPointerDown(event: PointerEvent) {
+  if (event.button !== 0) return
+  event.preventDefault()
+  const target = event.currentTarget as HTMLElement | null
+  target?.setPointerCapture(event.pointerId)
+  dragStartX = event.clientX
+  dragStartWidth = drawerHost.activeDrawerWidth.value
+  isResizingDrawer.value = true
+}
+
+function onResizerPointerMove(event: PointerEvent) {
+  if (!isResizingDrawer.value) return
+  const delta = dragStartX - event.clientX
+  drawerHost.setDockedDrawerWidth(dragStartWidth + delta)
+}
+
+function onResizerPointerUp(event: PointerEvent) {
+  if (!isResizingDrawer.value) return
+  const target = event.currentTarget as HTMLElement | null
+  if (target?.hasPointerCapture(event.pointerId)) {
+    target.releasePointerCapture(event.pointerId)
+  }
+  isResizingDrawer.value = false
+}
+
+onMounted(() => {
+  drawerHost.setDrawerHost(drawerHostRef.value)
+  window.addEventListener('resize', drawerHost.reclampDockedDrawerWidth)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', drawerHost.reclampDockedDrawerWidth)
+  drawerHost.setDrawerHost(null)
+})
 </script>
 
 <template>
@@ -221,17 +269,39 @@ function closeNavigation() {
       <slot name="notifications" />
     </div>
 
-    <div :class="cs.container">
+    <div :class="[cs.container, 'cs-app-main-container']">
       <slot />
     </div>
+
+    <aside
+      v-show="hasActiveDrawer"
+      class="cs-app-right-drawer"
+      :class="{ 'is-resizing': isResizingDrawer }"
+      :style="rightDrawerStyle"
+      :aria-label="rightDrawerLabel"
+    >
+      <div
+        class="cs-right-drawer-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整右侧栏宽度（双击恢复默认）"
+        title="拖拽调整宽度，双击恢复默认"
+        @pointerdown="onResizerPointerDown"
+        @pointermove="onResizerPointerMove"
+        @pointerup="onResizerPointerUp"
+        @pointercancel="onResizerPointerUp"
+        @dblclick="drawerHost.resetDockedDrawerWidth"
+      />
+      <div ref="drawerHostRef" class="cs-app-right-drawer-host" />
+    </aside>
   </main>
 </template>
 
 <style scoped>
 /* 官方 grid 第一列是 min-content，展开时由 --awsui-navigation-width 决定。
-   AppLayout 的 inline-size 动画由官方 JS 触发，这里补上纯 CSS 的过渡以复用项目节奏。 */
+   AppLayout 的 inline-size 动画由官方 JS 触发，这里补上纯 CSS 的过渡。 */
 .cs-app-nav {
-  transition: inline-size var(--x-collapse-dur, 0.24s) var(--x-collapse-ease, cubic-bezier(0.2, 0, 0, 1));
+  transition: inline-size 0.24s cubic-bezier(0.2, 0, 0, 1);
   scrollbar-width: thin;
   scrollbar-color: var(--color-border-divider-default-diwd4w, #c6c6cd) transparent;
 }
@@ -250,5 +320,93 @@ function closeNavigation() {
    这里把按钮抬到内容之上；顶部留白由 reserveNavigationToggleRow 决定。 */
 .cs-nav-close {
   z-index: 2;
+}
+
+/* 当 maxContentWidth === 'full' 时，主列保持 minmax(0, 1fr)，确保右侧停靠抽屉展开时
+   正文平滑收窄而不触发横向溢出。 */
+.cs-app-layout-full {
+  grid-template-columns:
+    min-content
+    var(--awsui-content-gap-left-ka4djm, 24px)
+    minmax(0, 1fr)
+    var(--awsui-content-gap-right-ka4djm, 24px)
+    min-content !important;
+}
+
+.cs-app-main-container {
+  min-inline-size: 0;
+}
+
+.cs-app-layout-resizing {
+  user-select: none;
+}
+
+.cs-app-right-drawer {
+  grid-column: 5;
+  grid-row: 1 / span 9;
+  position: sticky;
+  inset-block-start: var(--awsui-header-height-ka4djm, 101px);
+  block-size: calc(100vh - var(--awsui-header-height-ka4djm, 101px));
+  background: var(--color-background-layout-panel-content-lmvj28, #ffffff);
+  border-inline-start: 1px solid var(--color-border-layout-h5yp20, #c6c6cd);
+  z-index: 830;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 320px;
+  overflow: hidden;
+  transition: inline-size 0.16s ease;
+}
+
+.cs-app-right-drawer.is-resizing {
+  transition: none;
+}
+
+.cs-app-right-drawer-host {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cs-right-drawer-resizer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 6px;
+  cursor: col-resize;
+  z-index: 5;
+  touch-action: none;
+}
+
+.cs-right-drawer-resizer::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 2px;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.cs-right-drawer-resizer:hover::after,
+.cs-app-right-drawer.is-resizing .cs-right-drawer-resizer::after {
+  background: var(--color-border-item-focused-sewkzn, #006ce0);
+}
+
+@media (max-width: 688px) {
+  .cs-app-right-drawer {
+    position: fixed;
+    inset-block: var(--awsui-header-height-ka4djm, 101px) 0;
+    inset-inline: 0;
+    inline-size: 100% !important;
+    block-size: auto;
+    z-index: 1001;
+    border-inline-start: none;
+  }
+
+  .cs-right-drawer-resizer {
+    display: none;
+  }
 }
 </style>

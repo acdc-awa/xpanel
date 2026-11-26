@@ -90,8 +90,8 @@ export default defineComponent({
         CS['column-layout'][`grid-variant-${props.variant}`],
         // 官方 CSS 靠断点类来清零每行首列的左边框；没有这个类，首列左侧会多出一条竖线。
         CS['column-layout'][`grid-breakpoint-${breakpoint.value}`],
-        props.borders === 'vertical' && CS['column-layout']['grid-vertical-borders'],
-        props.borders === 'horizontal' && CS['column-layout']['grid-horizontal-borders'],
+        (props.borders === 'vertical' || props.borders === 'all') && CS['column-layout']['grid-vertical-borders'],
+        (props.borders === 'horizontal' || props.borders === 'all') && CS['column-layout']['grid-horizontal-borders'],
         (props.disableGutters || props.variant !== 'text-grid') && CS['column-layout']['grid-no-gutters']
       )
       return h('div', { ref: rootRef, class: CS['column-layout']['column-layout'] }, [

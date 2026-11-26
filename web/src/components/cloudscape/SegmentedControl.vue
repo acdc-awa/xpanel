@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
 import Select from './Select.vue'
 import { CS } from './classes'
@@ -14,13 +14,14 @@ export interface SegmentedOption {
 
 const props = withDefaults(
   defineProps<{
-    selectedId?: string | number
-    modelValue?: string | number
+    selectedId?: string | number | null
+    modelValue?: string | number | null
     options: SegmentedOption[]
     label?: string
+    ariaLabelledby?: string
     fullWidth?: boolean
   }>(),
-  { selectedId: undefined, modelValue: undefined, label: undefined, fullWidth: false }
+  { selectedId: undefined, modelValue: undefined, label: undefined, ariaLabelledby: undefined, fullWidth: false }
 )
 
 const emit = defineEmits<{
@@ -28,8 +29,30 @@ const emit = defineEmits<{
   (e: 'change', detail: { selectedId: string | number }): void
 }>()
 
-const activeId = computed(() => props.selectedId ?? props.modelValue)
-const isActive = (option: SegmentedOption) => activeId.value !== undefined && String(option.id) === String(activeId.value)
+const buttonRefs = ref<Record<string, HTMLButtonElement | null>>({})
+
+const activeId = computed(() => (props.selectedId !== undefined ? props.selectedId : props.modelValue))
+const isActive = (option: SegmentedOption) =>
+  activeId.value !== undefined && activeId.value !== null && String(option.id) === String(activeId.value)
+
+const enabledOptions = computed(() => props.options.filter((opt) => !opt.disabled))
+const hasActiveOption = computed(() => props.options.some((opt) => isActive(opt)))
+
+function setButtonRef(id: string | number, el: unknown) {
+  const key = String(id)
+  if (el instanceof HTMLButtonElement) {
+    buttonRefs.value[key] = el
+  } else {
+    delete buttonRefs.value[key]
+  }
+}
+
+function tabIndexFor(option: SegmentedOption): number {
+  if (option.disabled) return -1
+  if (isActive(option)) return 0
+  if (!hasActiveOption.value && enabledOptions.value[0]?.id === option.id) return 0
+  return -1
+}
 
 const selectOptions = computed(() =>
   props.options.map((option) => ({ label: option.text, value: option.id, disabled: option.disabled }))
@@ -39,6 +62,21 @@ function select(option: SegmentedOption) {
   if (option.disabled || isActive(option)) return
   emit('update:modelValue', option.id)
   emit('change', { selectedId: option.id })
+}
+
+function onSegmentKeydown(event: KeyboardEvent, option: SegmentedOption) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  const enabled = enabledOptions.value
+  if (!enabled.length) return
+  event.preventDefault()
+  const idx = enabled.findIndex((item) => String(item.id) === String(option.id))
+  const current = idx >= 0 ? idx : 0
+  const next =
+    event.key === 'ArrowLeft'
+      ? (current - 1 + enabled.length) % enabled.length
+      : (current + 1) % enabled.length
+  const target = enabled[next]
+  buttonRefs.value[String(target.id)]?.focus()
 }
 
 /** 下拉降级路径：窄屏时官方用 select 承载同一组选项，事件口径保持一致。 */
@@ -60,12 +98,14 @@ function onSelectChange(value: string | number | (string | number)[] | '') {
           fullWidth && CS['segmented-control']['full-width']
         )
       "
-      role="group"
+      role="toolbar"
       :aria-label="label"
+      :aria-labelledby="ariaLabelledby"
     >
       <button
         v-for="option in options"
         :key="option.id"
+        :ref="(el) => setButtonRef(option.id, el)"
         type="button"
         :class="
           cx(
@@ -77,8 +117,10 @@ function onSelectChange(value: string | number | (string | number)[] | '') {
           )
         "
         :disabled="option.disabled"
+        :tabindex="tabIndexFor(option)"
         :aria-pressed="isActive(option) ? 'true' : 'false'"
         @click="select(option)"
+        @keydown="onSegmentKeydown($event, option)"
       >
         <Icon
           v-if="option.iconName"
@@ -91,9 +133,10 @@ function onSelectChange(value: string | number | (string | number)[] | '') {
     </div>
     <div :class="CS['segmented-control'].select" class="cs-segmented-select">
       <Select
-        :model-value="activeId"
+        :model-value="activeId ?? undefined"
         :options="selectOptions"
         :aria-label="label"
+        :aria-labelledby="ariaLabelledby"
         @change="onSelectChange"
       />
     </div>

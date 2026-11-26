@@ -32,6 +32,7 @@ const props = withDefaults(
     stripedRows?: boolean
     /** 仪表盘等密集场景：套用官方 compact 间距并收紧单元格内边距（默认关闭，需显式开启） */
     compact?: boolean
+    rowClass?: (item: any, index: number) => string | Record<string, boolean> | undefined
   }>(),
   {
     variant: 'embedded',
@@ -43,6 +44,7 @@ const props = withDefaults(
     wrapLines: true,
     stripedRows: false,
     compact: false,
+    rowClass: undefined,
   }
 )
 
@@ -124,7 +126,7 @@ function contentStyle(column: TableColumn) {
               :style="cellStyle(column)"
             >
               <div :class="TABLE_HEADER_CELL['header-cell-main']">
-                <div :class="TABLE_HEADER_CELL['header-cell-content']">
+                <div :class="TABLE_HEADER_CELL['header-cell-content']" :style="contentStyle(column)">
                   <div :class="TABLE_HEADER_CELL['header-cell-text']">
                     <slot :name="`header-${column.id}`" :column="column">{{ column.header }}</slot>
                   </div>
@@ -134,7 +136,11 @@ function contentStyle(column: TableColumn) {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(item, rowIndex) in items" :key="rowKey(item, rowIndex)" :class="CS.table.row">
+          <tr
+            v-for="(item, rowIndex) in items"
+            :key="rowKey(item, rowIndex)"
+            :class="[CS.table.row, props.rowClass?.(item, rowIndex)]"
+          >
             <td
               v-for="column in columns"
               :key="column.id"

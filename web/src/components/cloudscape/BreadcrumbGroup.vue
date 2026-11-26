@@ -17,7 +17,8 @@ withDefaults(
 )
 
 const emit = defineEmits<{
-  (e: 'follow', detail: { text: string; href?: string }, event: MouseEvent): void
+  (e: 'follow', detail: { item: BreadcrumbItem; text: string; href?: string }, event: MouseEvent): void
+  (e: 'click', detail: { item: BreadcrumbItem; text: string; href?: string }, event: MouseEvent): void
 }>()
 
 function onClick(item: BreadcrumbItem, event: MouseEvent) {
@@ -25,7 +26,12 @@ function onClick(item: BreadcrumbItem, event: MouseEvent) {
     event.preventDefault()
     return
   }
-  emit('follow', { text: item.text, href: item.href }, event)
+  emit('click', { item, text: item.text, href: item.href }, event)
+  const plainLeft =
+    event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
+  if (!plainLeft) return
+  event.preventDefault()
+  emit('follow', { item, text: item.text, href: item.href }, event)
 }
 </script>
 
