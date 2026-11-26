@@ -1,6 +1,7 @@
 import type {
   BoardI18nStrings,
   BoardItemColumnOffset,
+  BoardItemColumnSpan,
   BoardItemDefinition,
   BoardItemI18nStrings,
   BoardItemSizeDefinition,
@@ -25,7 +26,8 @@ export type DashboardBoardItemData = BoardItemDefinition<DashboardWidgetData>
 interface WidgetMeta {
   id: DashboardWidgetId
   data: DashboardWidgetData
-  definition: Required<BoardItemSizeDefinition>
+  definition: Required<Omit<BoardItemSizeDefinition, 'defaultColumnSpanByColumns'>> &
+    Pick<BoardItemSizeDefinition, 'defaultColumnSpanByColumns'>
   defaultColumnOffset4: number
 }
 
@@ -123,6 +125,7 @@ function cloneDefaultBoardItems(): DashboardBoardItemData[] {
   return DEFAULT_BOARD_ITEMS.map((item) => ({
     ...item,
     columnOffset: item.columnOffset ? { ...item.columnOffset } : undefined,
+    columnSpanByColumns: item.columnSpanByColumns ? { ...item.columnSpanByColumns } : undefined,
     definition: item.definition ? { ...item.definition } : undefined,
     data: { ...item.data },
   }))
@@ -131,6 +134,7 @@ function cloneDefaultBoardItems(): DashboardBoardItemData[] {
 interface StoredBoardItem {
   id: string
   columnSpan?: number
+  columnSpanByColumns?: BoardItemColumnSpan
   rowSpan?: number
   columnOffset?: BoardItemColumnOffset
 }
@@ -144,6 +148,22 @@ function sanitizeColumnOffset(raw: unknown): BoardItemColumnOffset | undefined {
     const offset = Number(v)
     if (Number.isInteger(cols) && cols > 0 && Number.isInteger(offset) && offset >= 0 && offset < cols) {
       out[cols] = offset
+      hasAny = true
+    }
+  }
+  return hasAny ? out : undefined
+}
+
+function sanitizeColumnSpanByColumns(raw: unknown, minColumnSpan: number): BoardItemColumnSpan | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: BoardItemColumnSpan = {}
+  let hasAny = false
+  for (const [k, v] of Object.entries(raw)) {
+    const cols = Number(k)
+    const rawSpan = Number(v)
+    if (Number.isInteger(cols) && cols > 1 && Number.isFinite(rawSpan)) {
+      const minForCols = Math.min(cols, minColumnSpan)
+      out[cols] = Math.min(cols, Math.max(minForCols, Math.round(rawSpan)))
       hasAny = true
     }
   }
@@ -176,11 +196,13 @@ export function loadSavedBoardItems(): DashboardBoardItemData[] {
         ? Math.max(meta.definition.minRowSpan, Math.round(rawRowSpan))
         : meta.definition.defaultRowSpan
       const columnOffset = sanitizeColumnOffset(entry.columnOffset)
+      const columnSpanByColumns = sanitizeColumnSpanByColumns(entry.columnSpanByColumns, meta.definition.minColumnSpan)
 
       restored.push({
         id: meta.id,
         columnSpan,
         rowSpan,
+        ...(columnSpanByColumns ? { columnSpanByColumns } : {}),
         ...(columnOffset ? { columnOffset } : {}),
         definition: { ...meta.definition },
         data: { ...meta.data },
@@ -200,6 +222,7 @@ export function saveBoardItems(items: readonly DashboardBoardItemData[]): void {
       id: item.id,
       columnSpan: item.columnSpan,
       rowSpan: item.rowSpan,
+      ...(item.columnSpanByColumns ? { columnSpanByColumns: item.columnSpanByColumns } : {}),
       ...(item.columnOffset ? { columnOffset: item.columnOffset } : {}),
     }))
     localStorage.setItem(DASHBOARD_BOARD_STORAGE_KEY, JSON.stringify(payload))
