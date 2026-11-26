@@ -66,12 +66,17 @@ const BASIC_PROTOCOL_OPTIONS = [
   { label: 'blackhole（黑洞阻断出口）', value: 'blackhole' },
 ]
 const DOMAIN_STRATEGY_OPTIONS = [
-  { label: 'AsIs（原样）', value: 'AsIs' },
-  { label: 'UseIP（优先解析为 IP）', value: 'UseIP' },
-  { label: 'UseIPv4', value: 'UseIPv4' },
-  { label: 'UseIPv6', value: 'UseIPv6' },
-  { label: 'ForceIPv4', value: 'ForceIPv4' },
-  { label: 'ForceIPv6', value: 'ForceIPv6' },
+  { label: 'AsIs（系统默认，不干预）', value: 'AsIs' },
+  { label: 'ForceIPv4（仅 IPv4，无记录则断开）', value: 'ForceIPv4' },
+  { label: 'ForceIPv4v6（优先 IPv4，无记录回退 IPv6）', value: 'ForceIPv4v6' },
+  { label: 'ForceIPv6（仅 IPv6，无记录则断开）', value: 'ForceIPv6' },
+  { label: 'ForceIPv6v4（优先 IPv6，无记录回退 IPv4）', value: 'ForceIPv6v4' },
+  { label: 'ForceIP（双栈解析，无记录则断开）', value: 'ForceIP' },
+  { label: 'UseIP（双栈解析，失败回退 AsIs）', value: 'UseIP' },
+  { label: 'UseIPv4（优先仅查 IPv4，失败回退 AsIs）', value: 'UseIPv4' },
+  { label: 'UseIPv4v6（先查 IPv4 再 IPv6，失败回退 AsIs）', value: 'UseIPv4v6' },
+  { label: 'UseIPv6（优先仅查 IPv6，失败回退 AsIs）', value: 'UseIPv6' },
+  { label: 'UseIPv6v4（先查 IPv6 再 IPv4，失败回退 AsIs）', value: 'UseIPv6v4' },
 ]
 const RESPONSE_TYPE_OPTIONS = [
   { label: 'none（静默丢弃）', value: 'none' },
@@ -275,7 +280,11 @@ function parseExisting() {
       if (form.protocol === 'freedom') {
         // 解析策略的正式落点是 streamSettings.sockopt.domainStrategy；
         // settings.domainStrategy 是 xray v26.9.8 起废弃的旧位置，只作存量读取兜底。
-        form.domain_strategy = stream?.sockopt?.domainStrategy || settings.domainStrategy || 'AsIs'
+        const rawDs = stream?.sockopt?.domainStrategy || settings.domainStrategy || 'AsIs'
+        const matchedDs = DOMAIN_STRATEGY_OPTIONS.find(
+          (o) => o.value.toLowerCase() === String(rawDs).trim().toLowerCase(),
+        )
+        form.domain_strategy = matchedDs ? matchedDs.value : rawDs
         form.block_private =
           Array.isArray(settings.finalRules) &&
           settings.finalRules.some(
@@ -610,7 +619,7 @@ onMounted(async () => {
             <CsFormItem label="域名解析策略 domainStrategy">
               <template #info>
                 <TipIcon
-                  content="只对域名目标生效（客户端直传的 IP 字面量不受影响）。Use 系解析失败会回退 AsIs；Force 系解析失败直接断开，不会回退。"
+                  content="仅对域名目标生效（客户端直传的 IP 字面量不受限制）。Use 系查不到目标记录或解析失败时会静默回退 AsIs（例如无 A 记录的纯 IPv6 域名仍会走系统 IPv6）；Force 系绝不回退 AsIs，其中 ForceIPv4/ForceIPv6 无记录直接断开，ForceIPv4v6/ForceIPv6v4 可按顺序回退到另一协议栈。"
                 />
               </template>
               <CsSelect
