@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { CsButton, CsModal, CsTabs, type TabItem } from '@/components/cloudscape'
+import { CsButton, CsModal, CsTabs, type TabItem } from '@acdc-awa/cloudscape-vue'
 import type { ServerItem } from '@/api/admin'
 import { formatExpireDate, getExpiryStatus } from '@/utils/vps'
 import OnlineUsersPanel from './OnlineUsersPanel.vue'

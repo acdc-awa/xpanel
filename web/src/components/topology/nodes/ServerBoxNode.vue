@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Handle, Position } from '@vue-flow/core'
 import { ref } from 'vue'
-import { CsIcon } from '@/components/cloudscape'
+import { CsIcon } from '@acdc-awa/cloudscape-vue'
 import type { TopologyData } from '@/api/admin'
 import type { AccessLayer, InboundItem } from '@/api/types'
 import {

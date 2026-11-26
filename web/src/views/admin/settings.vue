@@ -34,8 +34,8 @@ import {
   CsToolbar,
   CsTooltip,
   toast,
-} from '@/components/cloudscape'
-import type { KeyValuePair, StepItem, StepsStatus, TabItem, TableColumn } from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
+import type { KeyValuePair, StepItem, StepsStatus, TabItem, TableColumn } from '@acdc-awa/cloudscape-vue'
 import {
   getSettings,
   updateSettings,

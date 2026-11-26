@@ -27,7 +27,7 @@ import {
   CsToolbar,
   toast,
   messageBox,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { createPlan, deletePlan, getPermissionGroups, getPlans, reorderPlans, restorePlan, updatePlan, type PermissionGroup, type Plan } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { useCardDragSort } from '@/composables/useCardDragSort'

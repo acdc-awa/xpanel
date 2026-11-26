@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { MQ, useMediaQuery } from '@/utils/media'
-import { toast, messageBox } from '@/components/cloudscape'
+import { toast, messageBox } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import {
   CsAlert,
@@ -24,8 +24,8 @@ import {
   CsTable,
   CsToggle,
   CsToolbar,
-} from '@/components/cloudscape'
-import type { SegmentedOption, TableColumn } from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
+import type { SegmentedOption, TableColumn } from '@acdc-awa/cloudscape-vue'
 import {
   getUsers,
   createUser,

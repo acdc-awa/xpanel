@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CsIcon } from '@/components/cloudscape'
+import { CsIcon } from '@acdc-awa/cloudscape-vue'
 
 // 卡片拖拽排序的抓手（唯一实现）：所有列表页共用同一图标/尺寸/hover 与 data 属性。
 // 拖拽逻辑在 useCardDragSort；这里只把 dragstart/dragend 抛给卡片自身（用于拖动中降透明度）。

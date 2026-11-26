@@ -22,7 +22,7 @@ import {
   messageBox,
   type TabItem,
   type TableColumn,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import InboundConfigEditor, { type InboundEditorChangePayload } from './servers/InboundConfigEditor.vue'
 import AccessPointDialog from './servers/AccessPointDialog.vue'

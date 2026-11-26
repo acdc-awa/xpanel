@@ -7,7 +7,7 @@ import {
   CsInput,
   CsSelect,
   CsToggle,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { getCerts, type CertItem } from '@/api/admin'
 import TipIcon from '@/components/base/TipIcon.vue'
 import type { TlsConfig } from '../types'

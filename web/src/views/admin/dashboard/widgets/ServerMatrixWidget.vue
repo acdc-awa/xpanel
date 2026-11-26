@@ -1,22 +1,21 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import {
-  CsDashboardWidget,
-  CsTextFilter,
-  CsStatusIndicator,
   CsButton,
-  CsTable,
   CsProgressBar,
-} from '@/components/cloudscape'
-import type { TableColumn } from '@/components/cloudscape'
-import { useSettleMeasure } from '@/components/cloudscape/grid/useSettleMeasure'
+  CsStatusIndicator,
+  CsTable,
+  CsTextFilter,
+  type TableColumn,
+} from '@acdc-awa/cloudscape-vue'
+import { useSettleMeasure } from '@/composables/useSettleMeasure'
 import { formatDateTime } from '@/utils/timezone'
 import type { ServerMatrixItem } from '@/api/types'
+import DashboardBoardItem from '../DashboardBoardItem.vue'
 import type { DashboardContext } from '../types'
-import type { WidgetLayoutItem } from '@/components/cloudscape'
 
-defineProps<{
-  layoutItem: WidgetLayoutItem
+const emit = defineEmits<{
+  (e: 'remove'): void
 }>()
 
 const ctx = inject<DashboardContext>('adminDashboardContext')!
@@ -45,9 +44,8 @@ const filteredServerMatrix = computed(() => {
 })
 
 /**
- * 五列表格最小需要 617px；卡片比这更窄时横向滚动要靠一条被 vendor 隐藏的滚动条，
- * 「历史数据」列常常整个落在视野外。窄卡片改成逐台服务器一张信息卡，
- * 操作按钮固定在卡片右上角，不依赖横向滚动。
+ * 五列表格最小需要 512px；卡片比这更窄时横向滚动会影响操作列可读性，
+ * 窄卡片改成逐台服务器一张信息卡，历史数据按钮固定在卡片右上角。
  */
 const bodyRef = ref<HTMLElement | null>(null)
 const compactLayout = ref(false)
@@ -73,7 +71,7 @@ onMounted(() => {
     bodyObserver = new ResizeObserver(syncCompactLayout)
     bodyObserver.observe(bodyRef.value)
   }
-  // 外壳定宽/GridStack 排版晚于挂载，ResizeObserver 在部分切换路径里只回调第一次
+  // 外壳定宽与看板排版可能晚于挂载，ResizeObserver 在部分切换路径里只回调第一次
   settle.start()
   window.addEventListener('resize', settle.start)
 })
@@ -119,18 +117,13 @@ function fmtTime(t: string | null) {
 </script>
 
 <template>
-  <CsDashboardWidget
-    id="server-matrix"
+  <DashboardBoardItem
+    item-id="server-matrix"
     title="服务器监控矩阵"
     :badge="`${dashData?.server_matrix?.length || 0} 实例`"
     no-padding
-    :x="layoutItem.x"
-    :y="layoutItem.y"
-    :w="layoutItem.w"
-    :h="layoutItem.h"
-    :min-w="layoutItem.minW"
-    :min-h="layoutItem.minH"
     @refresh="ctx.refreshDashboard"
+    @remove="emit('remove')"
   >
     <template #actions>
       <CsTextFilter
@@ -220,7 +213,7 @@ function fmtTime(t: string | null) {
           track-by="id"
           empty-text="暂无服务器"
         >
-          <!-- 1. 节点（主机地址放进 title，列宽让给状态与负载） -->
+          <!-- 1. 服务器（主机地址放进 title，列宽让给状态与负载） -->
           <template #cell-name="{ row }">
             <div class="server-name-cell" :title="row.host || row.name">
               <span class="server-name">{{ row.name }}</span>
@@ -311,29 +304,24 @@ function fmtTime(t: string | null) {
         </CsTable>
       </div>
     </div>
-  </CsDashboardWidget>
+  </DashboardBoardItem>
 </template>
 
 <style scoped lang="scss">
 .matrix-body {
   width: 100%;
-  height: 100%;
-  min-height: 0;
   min-width: 0;
-  flex: 1;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
 }
 
 .table-container {
   width: 100%;
-  height: 100%;
-  min-height: 0;
   min-width: 0;
-  flex: 1;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
-  overflow: auto;
   box-sizing: border-box;
   padding: 0 16px 16px;
 
@@ -342,23 +330,7 @@ function fmtTime(t: string | null) {
   }
 }
 
-/*
- * CsTable 自带 wrapper 是 overflow-x: auto，它的横向滚动条挂在表格最底部：
- * 服务器一多就得先把纵向滚到底才能左右滑。关掉 wrapper 的滚动，把两轴都交给
- * 外层 .table-container（高度受卡片约束），滚动条就固定在卡片可视区底边。
- * 官方 wrapper 规则带 :not(#\9)、dashboard-tables.css 又用 !important 恢复了
- * 滚动条，这里多带一层祖先提高特异性并用 !important 覆盖。
- */
-.matrix-body .table-container :deep([class*='awsui_wrapper_']) {
-  overflow: visible !important;
-  scrollbar-width: none !important;
-}
-
-.matrix-body .table-container :deep([class*='awsui_wrapper_'])::-webkit-scrollbar {
-  display: none !important;
-}
-
-/* 窄卡片：逐台信息卡。操作按钮在右上角，不随横向滚动跑出视野。 */
+/* 窄卡片：逐台信息卡。操作按钮在右上角，垂直滚动统一交给 CsBoardItem 原生容器。 */
 .server-cards {
   list-style: none;
   margin: 0;
@@ -366,9 +338,7 @@ function fmtTime(t: string | null) {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
+  flex: none;
   box-sizing: border-box;
 }
 
@@ -581,20 +551,5 @@ function fmtTime(t: string | null) {
   .rate-tx {
     color: var(--color-text-body-secondary-66ygbb, #656871);
   }
-}
-</style>
-
-<!-- 非 scoped：选择器要带上 CsDashboardGrid 挂在祖先上的 .is-mobile-stack -->
-<style lang="scss">
-/* 单列移动端卡片按内容撑高，滚动交给页面（与 CsDashboardGrid 里 .table-container 的规则一致） */
-.is-mobile-stack .matrix-body {
-  flex: none;
-  height: auto;
-}
-
-.is-mobile-stack .server-cards {
-  flex: none;
-  min-height: 0;
-  overflow: visible;
 }
 </style>

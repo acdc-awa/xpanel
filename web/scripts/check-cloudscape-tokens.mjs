@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 
 const webRoot = join(fileURLToPath(new URL('.', import.meta.url)), '..')
 const srcRoot = join(webRoot, 'src')
-const themeFile = join(srcRoot, 'components/cloudscape/vendor/base-theme.css')
+const themeFile = join(webRoot, 'node_modules/@acdc-awa/cloudscape-vue/dist/styles.css')
 const SCAN_EXTENSIONS = ['.vue', '.scss', '.css', '.ts']
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'vendor'])
 
@@ -62,5 +62,5 @@ for (const p of problems) {
   console.error(`  ${p.file}:${p.line}  ${p.name}`)
 }
 console.error('\n提示：官方主题里同一语义的变量带哈希后缀，例如 --color-text-body-secondary-66ygbb。')
-console.error('用 grep "变量名" src/components/cloudscape/vendor/base-theme.css 找正确写法。')
+console.error('用 grep "变量名" node_modules/@acdc-awa/cloudscape-vue/dist/styles.css 找正确写法。')
 process.exit(1)

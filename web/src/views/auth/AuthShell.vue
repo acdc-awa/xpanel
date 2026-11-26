@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CsButton, CsContainer, CsHeader } from '@/components/cloudscape'
+import { CsButton, CsContainer, CsHeader } from '@acdc-awa/cloudscape-vue'
 import { useSiteStore } from '@/stores/site'
 import { useThemeStore } from '@/stores/theme'
 

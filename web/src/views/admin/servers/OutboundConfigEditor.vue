@@ -14,7 +14,7 @@ import {
   CsToggle,
   toast,
   messageBox,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import CodeEditor from '@/components/CodeEditor.vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import {

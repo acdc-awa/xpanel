@@ -1,5 +1,5 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios'
-import { toast } from '@/components/cloudscape'
+import { toast } from '@acdc-awa/cloudscape-vue'
 import { useAuthStore } from '@/stores/auth'
 import { apiBase } from '@/config/site'
 

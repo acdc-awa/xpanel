@@ -17,8 +17,8 @@ import {
   CsToolbar,
   toast,
   messageBox,
-} from '@/components/cloudscape'
-import type { TableColumn } from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
+import type { TableColumn } from '@acdc-awa/cloudscape-vue'
 import { createInvitations, getInvitations, revokeInvitation, type Invitation } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { formatDateTimeMinute } from '@/utils/timezone'

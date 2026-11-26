@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { formatMoney, formatOrderContent } from '@/utils/format'
 import { formatDateTimeMinute } from '@/utils/timezone'
-import { toast } from '@/components/cloudscape'
+import { toast } from '@acdc-awa/cloudscape-vue'
 import {
   CsBadge,
   CsButton,
@@ -15,8 +15,8 @@ import {
   CsSelect,
   CsTable,
   CsToolbar,
-} from '@/components/cloudscape'
-import type { BadgeColor, TableColumn } from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
+import type { BadgeColor, TableColumn } from '@acdc-awa/cloudscape-vue'
 import { getOrders, type Order } from '@/api/admin'
 import { errMsg } from '@/api/http'
 

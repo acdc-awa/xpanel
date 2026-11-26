@@ -11,7 +11,7 @@ import {
   CsSpaceBetween,
   CsSpinner,
   toast,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { getXrayVersions } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { formatDateTime } from '@/utils/timezone'

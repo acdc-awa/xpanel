@@ -9,7 +9,7 @@ import {
   CsInput,
   CsLink,
   toast,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import TurnstileWidget from '@/components/TurnstileWidget.vue'
 import { forgotPassword, resetPassword } from '@/api/auth'
 import { errMsg } from '@/api/http'

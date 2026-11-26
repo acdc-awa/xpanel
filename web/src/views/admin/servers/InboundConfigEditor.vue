@@ -20,8 +20,8 @@ import {
   CsToggle,
   toast,
   messageBox,
-} from '@/components/cloudscape'
-import type { CheckboxGroupOption, SegmentedOption, TabItem } from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
+import type { CheckboxGroupOption, SegmentedOption, TabItem } from '@acdc-awa/cloudscape-vue'
 import {
   getLayers,
   createLayer,

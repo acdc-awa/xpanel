@@ -1,21 +1,20 @@
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue'
 import {
-  CsDashboardWidget,
   CsSegmentedControl,
   CsTable,
   CsTabs,
-} from '@/components/cloudscape'
-import type { TableColumn } from '@/components/cloudscape'
+  type TableColumn,
+} from '@acdc-awa/cloudscape-vue'
 import type { RankPeriod } from '@/api/admin'
 import { formatBytes, formatMoney } from '@/utils/format'
 import { formatDateTimeMinute } from '@/utils/timezone'
+import DashboardBoardItem from '../DashboardBoardItem.vue'
 import { rankPeriodOptions } from '../rank-period'
 import type { DashboardContext } from '../types'
-import type { WidgetLayoutItem } from '@/components/cloudscape'
 
-defineProps<{
-  layoutItem: WidgetLayoutItem
+const emit = defineEmits<{
+  (e: 'remove'): void
 }>()
 
 const ctx = inject<DashboardContext>('adminDashboardContext')!
@@ -78,17 +77,12 @@ function columnsMinWidth(columns: TableColumn[]): number {
 </script>
 
 <template>
-  <CsDashboardWidget
-    id="analytics-ranking"
+  <DashboardBoardItem
+    item-id="analytics-ranking"
     title="数据洞察与业务流水"
     no-padding
-    :x="layoutItem.x"
-    :y="layoutItem.y"
-    :w="layoutItem.w"
-    :h="layoutItem.h"
-    :min-w="layoutItem.minW"
-    :min-h="layoutItem.minH"
     @refresh="ctx.refreshDashboard"
+    @remove="emit('remove')"
   >
     <template #actions>
       <CsSegmentedControl
@@ -107,211 +101,169 @@ function columnsMinWidth(columns: TableColumn[]): number {
             class="ranking-tab-content"
             :style="{ '--analytics-table-min-width': `${columnsMinWidth(userColumns)}px` }"
           >
-        <CsTable
-          compact
-          :items="rankSource?.user_rank || []"
-          :columns="userColumns"
-          :wrap-lines="false"
-          track-by="email"
-          empty-text="暂无用户流量数据"
-        >
-          <template #cell-rank="{ index }">
-            <span class="tabular-num rank-badge" :class="`rank-pos-${index + 1}`">
-              {{ index + 1 }}
-            </span>
-          </template>
-          <template #cell-user-main="{ row }">
-            <span class="user-main-name">{{ row.email }}</span>
-          </template>
-          <template #cell-user-plan="{ row }">
-            <span class="user-plan">{{ row.plan_name }}</span>
-          </template>
-          <template #cell-user-usage="{ row }">
-            <span class="tabular-num usage-val">
-              {{ formatBytes(row.total_bytes) }}
-            </span>
-          </template>
-        </CsTable>
-      </div>
-
-      <!-- 2. 节点流量排行 -->
-      <div
-        v-else-if="activeTab === 'nodes'"
-        class="ranking-tab-content"
-        :style="{ '--analytics-table-min-width': `${columnsMinWidth(nodeColumns)}px` }"
-      >
-        <CsTable
-          compact
-          :items="rankSource?.server_rank || []"
-          :columns="nodeColumns"
-          :wrap-lines="false"
-          track-by="server_id"
-          empty-text="暂无服务器流量数据"
-        >
-          <template #cell-rank="{ index }">
-            <span class="tabular-num rank-badge" :class="`rank-pos-${index + 1}`">
-              {{ index + 1 }}
-            </span>
-          </template>
-          <template #cell-node-main="{ row }">
-            <span class="user-main-name">
-              {{ row.name || `服务器#${row.server_id}` }}
-              <span v-if="row.deleted" class="deleted-tag">已删除</span>
-            </span>
-            <div class="user-sub-email tabular-num">{{ row.location || '—' }}</div>
-          </template>
-          <template #cell-node-percent="{ row }">
-            <span class="tabular-num muted-percent">{{ (row.percent || 0).toFixed(1) }}%</span>
-          </template>
-          <template #cell-node-usage="{ row }">
-            <span class="tabular-num usage-val">
-              {{ formatBytes(row.total_bytes) }}
-            </span>
-          </template>
-        </CsTable>
-      </div>
-
-      <!-- 3. 最近礼品卡核销 -->
-      <div
-        v-else-if="activeTab === 'cards'"
-        class="ranking-tab-content"
-        :style="{ '--analytics-table-min-width': `${columnsMinWidth(cardColumns)}px` }"
-      >
-        <CsTable
-          compact
-          :items="rankSource?.recent_gift_cards || []"
-          :columns="cardColumns"
-          :wrap-lines="false"
-          track-by="code_masked"
-          empty-text="暂无核销记录"
-        >
-          <template #cell-card-code="{ row }">
-            <code class="aws-code-token">{{ row.code_masked }}</code>
-          </template>
-          <template #cell-card-face="{ row }">
-            <span class="tabular-num money-gain">
-              +{{ formatMoney(row.face_value_cents) }}
-            </span>
-          </template>
-          <template #cell-card-time="{ row }">
-            <span class="user-sub-email tabular-num">
-              {{ formatDateTimeMinute(row.used_at).slice(5) }}
-            </span>
-          </template>
-        </CsTable>
-      </div>
-
-      <!-- 4. 最近套餐订单 -->
-      <div
-        v-else-if="activeTab === 'orders'"
-        class="ranking-tab-content"
-        :style="{ '--analytics-table-min-width': `${columnsMinWidth(orderColumns)}px` }"
-      >
-        <CsTable
-          compact
-          :items="rankSource?.recent_orders || []"
-          :columns="orderColumns"
-          :wrap-lines="false"
-          track-by="order_no"
-          empty-text="暂无订单"
-        >
-          <template #cell-order-no="{ row }">
-            <code class="aws-code-token">{{ row.order_no }}</code>
-          </template>
-          <template #cell-order-amount="{ row }">
-            <span
-              class="tabular-num font-semibold"
-              :class="{ 'money-gain': row.order_type === 'recharge' && row.status === 'paid' }"
+            <CsTable
+              compact
+              :items="rankSource?.user_rank || []"
+              :columns="userColumns"
+              :wrap-lines="false"
+              track-by="email"
+              empty-text="暂无用户流量数据"
             >
-              {{
-                row.amount_cents > 0 && row.order_type === 'recharge'
-                  ? `+${formatMoney(row.amount_cents)}`
-                  : row.amount_cents > 0
-                    ? `-${formatMoney(row.amount_cents)}`
-                    : formatMoney(0)
-              }}
-            </span>
-          </template>
-          <template #cell-order-status="{ row }">
-            <span
-              class="aws-order-status"
-              :class="row.status === 'paid' ? 'status-paid' : (row.status === 'pending' ? 'status-pending' : 'status-cancel')"
+              <template #cell-rank="{ index }">
+                <span class="tabular-num rank-badge" :class="`rank-pos-${index + 1}`">
+                  {{ index + 1 }}
+                </span>
+              </template>
+              <template #cell-user-main="{ row }">
+                <span class="user-main-name">{{ row.email }}</span>
+              </template>
+              <template #cell-user-plan="{ row }">
+                <span class="user-plan">{{ row.plan_name }}</span>
+              </template>
+              <template #cell-user-usage="{ row }">
+                <span class="tabular-num usage-val">
+                  {{ formatBytes(row.total_bytes) }}
+                </span>
+              </template>
+            </CsTable>
+          </div>
+
+          <!-- 2. 服务器流量排行 -->
+          <div
+            v-else-if="activeTab === 'nodes'"
+            class="ranking-tab-content"
+            :style="{ '--analytics-table-min-width': `${columnsMinWidth(nodeColumns)}px` }"
+          >
+            <CsTable
+              compact
+              :items="rankSource?.server_rank || []"
+              :columns="nodeColumns"
+              :wrap-lines="false"
+              track-by="server_id"
+              empty-text="暂无服务器流量数据"
             >
-              {{ row.status === 'paid' ? '已生效' : (row.status === 'pending' ? '待支付' : '已取消') }}
-            </span>
-          </template>
-        </CsTable>
-      </div>
+              <template #cell-rank="{ index }">
+                <span class="tabular-num rank-badge" :class="`rank-pos-${index + 1}`">
+                  {{ index + 1 }}
+                </span>
+              </template>
+              <template #cell-node-main="{ row }">
+                <span class="user-main-name">
+                  {{ row.name || `服务器#${row.server_id}` }}
+                  <span v-if="row.deleted" class="deleted-tag">已删除</span>
+                </span>
+                <div class="user-sub-email tabular-num">{{ row.location || '—' }}</div>
+              </template>
+              <template #cell-node-percent="{ row }">
+                <span class="tabular-num muted-percent">{{ (row.percent || 0).toFixed(1) }}%</span>
+              </template>
+              <template #cell-node-usage="{ row }">
+                <span class="tabular-num usage-val">
+                  {{ formatBytes(row.total_bytes) }}
+                </span>
+              </template>
+            </CsTable>
+          </div>
+
+          <!-- 3. 最近礼品卡核销 -->
+          <div
+            v-else-if="activeTab === 'cards'"
+            class="ranking-tab-content"
+            :style="{ '--analytics-table-min-width': `${columnsMinWidth(cardColumns)}px` }"
+          >
+            <CsTable
+              compact
+              :items="rankSource?.recent_gift_cards || []"
+              :columns="cardColumns"
+              :wrap-lines="false"
+              track-by="code_masked"
+              empty-text="暂无核销记录"
+            >
+              <template #cell-card-code="{ row }">
+                <code class="aws-code-token">{{ row.code_masked }}</code>
+              </template>
+              <template #cell-card-face="{ row }">
+                <span class="tabular-num money-gain">
+                  +{{ formatMoney(row.face_value_cents) }}
+                </span>
+              </template>
+              <template #cell-card-time="{ row }">
+                <span class="user-sub-email tabular-num">
+                  {{ formatDateTimeMinute(row.used_at).slice(5) }}
+                </span>
+              </template>
+            </CsTable>
+          </div>
+
+          <!-- 4. 最近套餐订单 -->
+          <div
+            v-else-if="activeTab === 'orders'"
+            class="ranking-tab-content"
+            :style="{ '--analytics-table-min-width': `${columnsMinWidth(orderColumns)}px` }"
+          >
+            <CsTable
+              compact
+              :items="rankSource?.recent_orders || []"
+              :columns="orderColumns"
+              :wrap-lines="false"
+              track-by="order_no"
+              empty-text="暂无订单"
+            >
+              <template #cell-order-no="{ row }">
+                <code class="aws-code-token">{{ row.order_no }}</code>
+              </template>
+              <template #cell-order-amount="{ row }">
+                <span
+                  class="tabular-num font-semibold"
+                  :class="{ 'money-gain': row.order_type === 'recharge' && row.status === 'paid' }"
+                >
+                  {{
+                    row.amount_cents > 0 && row.order_type === 'recharge'
+                      ? `+${formatMoney(row.amount_cents)}`
+                      : row.amount_cents > 0
+                        ? `-${formatMoney(row.amount_cents)}`
+                        : formatMoney(0)
+                  }}
+                </span>
+              </template>
+              <template #cell-order-status="{ row }">
+                <span
+                  class="aws-order-status"
+                  :class="row.status === 'paid' ? 'status-paid' : (row.status === 'pending' ? 'status-pending' : 'status-cancel')"
+                >
+                  {{ row.status === 'paid' ? '已生效' : (row.status === 'pending' ? '待支付' : '已取消') }}
+                </span>
+              </template>
+            </CsTable>
+          </div>
         </CsTabs>
       </div>
     </div>
-  </CsDashboardWidget>
+  </DashboardBoardItem>
 </template>
 
 <style scoped lang="scss">
 .tabs-header-wrapper {
   width: 100%;
   padding: 0 16px;
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
-}
-
-/* 卡片是固定高度时让页签内容撑满剩余空间：否则表格只按内容高度渲染，
-   卡片下半截全是空白，纵向可读的行数也被浪费。 */
-:deep(.cs-tabs-root) {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-:deep(.cs-tabs-body) {
-  flex: 1;
-  min-height: 0;
-  display: flex !important;
-  flex-direction: column;
-}
-
-:deep([class*='tabs-content-wrapper']) {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-:deep([class*='tabs-content-active']) {
-  flex: 1;
-  min-height: 0;
-  display: flex !important;
-  flex-direction: column;
-  overflow: hidden;
 }
 
 .ranking-tab-container {
   width: 100%;
-  height: 100%;
-  min-height: 0;
   min-width: 0;
-  flex: 1;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
   box-sizing: border-box;
   padding-bottom: 16px;
 }
 
 .ranking-tab-content {
   width: 100%;
-  height: 100%;
-  min-height: 0;
   min-width: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: auto;
 }
 
 /* 窄卡片里页签标签不要折成两行：交给 CsTabs 的左右翻页按钮横向滚动 */
@@ -319,7 +271,8 @@ function columnsMinWidth(columns: TableColumn[]): number {
   white-space: nowrap;
 }
 
-/* 列宽合计作为表格下限，窄卡片里由 CsTable 自带的 wrapper 横向滚动 */
+/* 列宽合计作为表格下限，窄卡片里由 CsTable 自带的 wrapper 横向滚动，
+   纵向滚动统一交给 CsBoardItem 原生容器避免双滚动条 */
 .ranking-tab-content :deep(table) {
   min-inline-size: var(--analytics-table-min-width, 0);
 }

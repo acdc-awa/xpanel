@@ -14,7 +14,7 @@ import {
   CsSpinner,
   CsSpaceBetween,
   toast,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { cancelOrder, getOrder, payOrder } from '@/api/shop'
 import { errMsg } from '@/api/http'
 import type { Order, PaymentChannelInfo } from '@/api/types'

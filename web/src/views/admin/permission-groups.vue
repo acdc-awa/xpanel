@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { BP, MQ } from '@/utils/media'
-import { toast, messageBox } from '@/components/cloudscape'
+import { toast, messageBox } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import {
   CsButton,
@@ -22,7 +22,7 @@ import {
   CsSpinner,
   CsToolbar,
   CsTooltip,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import {
   createPermissionGroup,
   deletePermissionGroup,

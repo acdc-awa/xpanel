@@ -19,7 +19,7 @@ import {
   type SegmentedOption,
   type StepItem,
   type StepsStatus,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import {
   getAgentVersions,
   getServerUpgradeStatus,

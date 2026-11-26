@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { toast, messageBox, CsButton, CsModal } from '@/components/cloudscape'
+import { toast, messageBox, CsButton, CsModal } from '@acdc-awa/cloudscape-vue'
 import {
   createInbound,
   deleteInbound,

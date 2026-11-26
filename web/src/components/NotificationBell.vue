@@ -7,7 +7,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { CsBadge, CsIcon, CsPopover, type BadgeColor } from '@/components/cloudscape'
+import { CsBadge, CsIcon, CsPopover, type BadgeColor } from '@acdc-awa/cloudscape-vue'
 import { dismissNotification, getNotifications } from '@/api/admin'
 import type { AdminNotificationItem } from '@/api/types'
 

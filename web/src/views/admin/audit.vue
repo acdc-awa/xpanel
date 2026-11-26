@@ -15,13 +15,13 @@ import {
   CsTable,
   CsTabs,
   CsToolbar,
-} from '@/components/cloudscape'
-import type { TabItem, TableColumn } from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
+import type { TabItem, TableColumn } from '@acdc-awa/cloudscape-vue'
 import { exportAuditLogs, getAuditLog, getAuditLogs, type AuditLog } from '@/api/admin'
 import { getActionMeta, renderAudit, type AuditView } from '@/utils/auditRender'
 import { formatDateTime } from '@/utils/timezone'
 import { errMsg } from '@/api/http'
-import { toast } from '@/components/cloudscape'
+import { toast } from '@acdc-awa/cloudscape-vue'
 
 const list = ref<AuditLog[]>([])
 const total = ref(0)

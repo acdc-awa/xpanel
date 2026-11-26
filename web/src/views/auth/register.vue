@@ -8,7 +8,7 @@ import {
   CsInput,
   CsLink,
   toast,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
 import { errMsg } from '@/api/http'

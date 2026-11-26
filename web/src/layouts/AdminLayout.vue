@@ -6,13 +6,12 @@ import { adminMenuGroups, type MenuGroup } from '@/config/menu'
 import { useSiteStore } from '@/stores/site'
 import { useThemeStore } from '@/stores/theme'
 import { getSystemStatus } from '@/api/admin'
+import { provideAdminDrawers } from '@/composables/useAdminDrawers'
 import UserAvatarDropdown from '@/components/UserAvatarDropdown.vue'
 import NotificationBell from '@/components/NotificationBell.vue'
 import {
   CsAppLayout,
-  CsAppToolbar,
   CsBreadcrumbGroup,
-  CsDrawer,
   CsInput,
   CsSideNavigation,
   CsTopNavigation,
@@ -22,35 +21,40 @@ import {
   type SideNavigationItem,
   type TopNavigationIdentity,
   type TopNavigationUtility,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 
 const site = useSiteStore()
 const theme = useThemeStore()
 const router = useRouter()
 const route = useRoute()
 
+const {
+  drawers: registeredDrawers,
+  activeDrawerId,
+  drawerPortalEl,
+  onDrawerChange,
+} = provideAdminDrawers()
+
+// 响应式分级：<= 688px 对齐 CsAppLayout 内部 MOBILE_MAX_WIDTH；689px~1024px (Pad端) 默认收起导航
+const mobileMq = typeof window !== 'undefined' ? window.matchMedia('(max-width: 688px)') : null
+const tabletMq = typeof window !== 'undefined' ? window.matchMedia(MQ.content) : null
+
+const isMobile = ref(mobileMq?.matches ?? false)
+
 // 导航开合（官方 AppLayout 语义：开 = 固定列，关 = 完全收起 + 左侧圆钮）。
-// 持久化沿用旧 key，值为 '1' 表示收起。
+// 移动端初始收起避免挡住页面；桌面端持久化沿用旧 key，值为 '1' 表示收起。
 const storedCollapsed = localStorage.getItem('admin_sidebar_collapsed')
-const navigationOpen = ref(storedCollapsed !== '1')
+const navigationOpen = ref(isMobile.value ? false : storedCollapsed !== '1')
 
 function setNavigationOpen(value: boolean) {
   navigationOpen.value = value
-  localStorage.setItem('admin_sidebar_collapsed', value ? '0' : '1')
+  if (!isMobile.value) {
+    localStorage.setItem('admin_sidebar_collapsed', value ? '0' : '1')
+  }
 }
 
 function toggleNavigation() {
   setNavigationOpen(!navigationOpen.value)
-}
-
-// 顶栏汉堡：桌面切换侧栏展开/收起，移动端打开抽屉（与官方控制台一致）
-function onNavToggleClick() {
-  if (isMobile.value) {
-    // 抽屉从应用栏下沿展开，汉堡本身不被遮罩盖住，所以同一个按钮要能收起
-    drawerOpen.value = !drawerOpen.value
-    return
-  }
-  toggleNavigation()
 }
 
 // 侧边栏搜索过滤
@@ -147,7 +151,7 @@ function onNavFollow(detail: SideNavigationFollowDetail, event: MouseEvent) {
   event.preventDefault()
   if (!detail.href || detail.href === '#') return
   void router.push(detail.href)
-  if (isMobile.value) drawerOpen.value = false
+  if (isMobile.value) navigationOpen.value = false
 }
 
 function handleSearchKeydown(e: KeyboardEvent) {
@@ -159,11 +163,13 @@ function handleSearchKeydown(e: KeyboardEvent) {
         router.push(firstGroup.path)
         searchQuery.value = ''
         activeSearchInput()?.blur()
+        if (isMobile.value) navigationOpen.value = false
       }
     } else if (firstGroup.children[0]?.path) {
       router.push(firstGroup.children[0].path)
       searchQuery.value = ''
       activeSearchInput()?.blur()
+      if (isMobile.value) navigationOpen.value = false
     }
   } else if (e.key === 'Escape') {
     searchQuery.value = ''
@@ -181,8 +187,11 @@ function handleGlobalKeydown(e: KeyboardEvent) {
     toggleNavigation()
   } else if (isCtrlOrCmd && e.key.toLowerCase() === 'k') {
     e.preventDefault()
-    // 桌面端搜索框常驻顶栏；移动端搜索在抽屉里，需要先打开抽屉
-    if (isMobile.value) drawerOpen.value = true
+    // 桌面端搜索框常驻顶栏；移动端搜索在导航抽屉里，需要先打开抽屉
+    if (isMobile.value) {
+      if (activeDrawerId.value) activeDrawerId.value = null
+      navigationOpen.value = true
+    }
     nextTick(() => {
       activeSearchInput()?.focus()
       activeSearchInput()?.select()
@@ -194,7 +203,7 @@ function handleGlobalKeydown(e: KeyboardEvent) {
 watch(
   () => route.path,
   (path) => {
-    if (isMobile.value) drawerOpen.value = false
+    if (isMobile.value) navigationOpen.value = false
     const group = groupForPath(path)
     if (group) expandedGroups.value = new Set([...expandedGroups.value, group.title])
   }
@@ -245,14 +254,15 @@ function goDashboard() {
 const contentType = computed(() => (route.path === '/admin/dashboard' ? 'dashboard' : 'default'))
 
 /** 路由级宽度：`meta.contentWidth = 'full'` 用满导航右侧的剩余宽度（画布/大表格用）。 */
-const contentMaxWidth = computed(() => (route.meta.contentWidth === 'full' ? 'full' : undefined))
+const contentMaxWidth = computed<'full' | undefined>(() =>
+  route.meta.contentWidth === 'full' ? 'full' : undefined
+)
 
 // 顶栏已全尺寸固定为 56px（外加 1px 底边共 57px）；仍保留 ResizeObserver
 // 同步实际渲染高度，以兼容浏览器缩放下的像素取整并避免应用栏之间露出缝隙。
-const TOOLBAR_HEIGHT = 40
+// 工具栏已内建于 CsAppLayout，此处只传 topbarHeight（内置 toolbar 自行测量）。
 const topbarRef = ref<ComponentPublicInstance | null>(null)
 const topbarHeight = ref(57)
-const appHeaderHeight = computed(() => topbarHeight.value + TOOLBAR_HEIGHT)
 let topbarObserver: ResizeObserver | null = null
 
 function syncTopbarHeight() {
@@ -261,20 +271,18 @@ function syncTopbarHeight() {
   if (height > 0) topbarHeight.value = height
 }
 
-// 响应式分级：<768px 手机端走抽屉；768px~1024px (Pad端) 默认收起导航
-const mobileMq = typeof window !== 'undefined' ? window.matchMedia(MQ.tablet) : null
-const tabletMq = typeof window !== 'undefined' ? window.matchMedia(MQ.content) : null
-
-const isMobile = ref(mobileMq?.matches ?? false)
-const drawerOpen = ref(false)
-
 const onMobileMq = (e: MediaQueryListEvent | MediaQueryList) => {
   isMobile.value = e.matches
-  if (!e.matches) drawerOpen.value = false
+  if (e.matches) {
+    navigationOpen.value = false
+  } else {
+    const stored = localStorage.getItem('admin_sidebar_collapsed')
+    navigationOpen.value = stored !== null ? stored !== '1' : !(tabletMq?.matches ?? false)
+  }
 }
 
 const onTabletMq = (e: MediaQueryListEvent | MediaQueryList) => {
-  if (e.matches && localStorage.getItem('admin_sidebar_collapsed') === null) {
+  if (!isMobile.value && e.matches && localStorage.getItem('admin_sidebar_collapsed') === null) {
     navigationOpen.value = false
   }
 }
@@ -318,12 +326,13 @@ onUnmounted(() => {
     <CsTopNavigation
       ref="topbarRef"
       class="admin-topbar"
+      sticky
       :identity="topbarIdentity"
       :utilities="topbarUtilities"
       @identity-follow="goDashboard"
     >
       <template #search>
-        <!-- 窄屏顶栏放不下搜索框，改用抽屉内的搜索（Ctrl+K 会打开抽屉） -->
+        <!-- 窄屏顶栏放不下搜索框，改用导航抽屉内的搜索（Ctrl+K 会打开导航抽屉） -->
         <div v-if="!isMobile" class="admin-nav-search admin-topbar-search">
           <CsInput
             ref="searchInputRef"
@@ -345,57 +354,23 @@ onUnmounted(() => {
       </template>
     </CsTopNavigation>
 
-    <!-- 应用栏：汉堡 + 面包屑，横跨全宽（官方 universal toolbar） -->
-    <CsAppToolbar
-      :height="TOOLBAR_HEIGHT"
-      :sticky-top="topbarHeight"
-      :navigation-label="
-        isMobile ? (drawerOpen ? '关闭导航菜单' : '打开导航菜单') : navigationOpen ? '收起导航' : '展开导航'
-      "
-      @navigation-click="onNavToggleClick"
-    >
-      <!-- 面包屑在移动端也保留：抽屉已不遮应用栏，这里就是当前位置的唯一提示 -->
-      <CsBreadcrumbGroup v-if="breadcrumbs.length" :items="breadcrumbs" />
-    </CsAppToolbar>
-
     <CsAppLayout
       :navigation-open="navigationOpen"
       :navigation-width="236"
-      :header-height="appHeaderHeight"
-      :navigation-hide="isMobile"
+      :header-height="topbarHeight"
       :content-type="contentType"
       :max-content-width="contentMaxWidth"
-      navigation-toggle="external"
-      :reserve-navigation-toggle-row="false"
+      :drawers="registeredDrawers"
+      :active-drawer-id="activeDrawerId"
       @update:navigation-open="setNavigationOpen"
+      @drawer-change="onDrawerChange"
     >
-      <template #navigation>
-        <CsSideNavigation
-          v-if="!isMobile"
-          :items="navItems"
-          :active-href="route.path"
-          @follow="onNavFollow"
-          @change="onNavChange"
-        />
+      <template #breadcrumbs>
+        <CsBreadcrumbGroup v-if="breadcrumbs.length" :items="breadcrumbs" />
       </template>
 
-      <router-view />
-    </CsAppLayout>
-
-    <!-- 移动端抽屉：从应用栏下沿展开（不遮挡顶栏 / toolbar），与官方控制台一致。
-         站点名常驻顶栏，抽屉顶部不再有标题行；关闭靠汉堡（同一个按钮切换）、
-         点遮罩或 Esc。 -->
-    <CsDrawer
-      v-model:visible="drawerOpen"
-      placement="start"
-      :size="280"
-      :top-offset="appHeaderHeight"
-      header="导航"
-      hide-header
-      disable-content-paddings
-    >
-      <div class="admin-drawer-body">
-        <div class="admin-nav-search admin-drawer-search">
+      <template #navigation>
+        <div v-if="isMobile" class="admin-nav-search admin-drawer-search">
           <CsInput
             ref="mobileSearchInputRef"
             v-model="searchQuery"
@@ -407,16 +382,20 @@ onUnmounted(() => {
             @keydown="handleSearchKeydown"
           />
         </div>
-        <div class="admin-drawer-nav">
-          <CsSideNavigation
-            :items="navItems"
-            :active-href="route.path"
-            @follow="onNavFollow"
-            @change="onNavChange"
-          />
-        </div>
-      </div>
-    </CsDrawer>
+        <CsSideNavigation
+          :items="navItems"
+          :active-href="route.path"
+          @follow="onNavFollow"
+          @change="onNavChange"
+        />
+      </template>
+
+      <template #drawer>
+        <div ref="drawerPortalEl" class="admin-drawer-portal" />
+      </template>
+
+      <router-view />
+    </CsAppLayout>
   </div>
 </template>
 
@@ -428,7 +407,7 @@ onUnmounted(() => {
   background: var(--color-background-layout-main-y4565g, #ffffff);
 }
 
-/* 顶栏横跨全宽并常驻；AppLayout 以 --awsui-header-height 为下边界 */
+/* 顶栏横跨全宽并常驻；z-index 高于内置 toolbar(1000) 与移动端抽屉(1001) */
 .admin-topbar {
   position: sticky;
   inset-block-start: 0;
@@ -458,22 +437,17 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-.admin-drawer-body {
+/* 右侧预留 56px 避让 CsAppLayout 移动端内置关闭按钮（top: 14px, right: 16px） */
+.admin-drawer-search {
+  padding-block: 14px var(--space-xs-m9b7jf, 8px);
+  padding-inline: var(--space-m-n8iq8o, 16px) 56px;
+}
+
+.admin-drawer-portal {
+  height: 100%;
   display: flex;
   flex-direction: column;
-  min-block-size: 100%;
-  padding-block: 8px;
-}
-
-.admin-drawer-search {
-  padding-inline: var(--space-m-n8iq8o, 16px);
-  padding-block-end: var(--space-xs-m9b7jf, 8px);
-}
-
-.admin-drawer-nav {
-  flex: 1;
-  min-block-size: 0;
-  overflow-y: auto;
+  min-height: 0;
 }
 
 /* 铃铛与头像之间的竖线：与官方 utility-wrapper::after 同几何

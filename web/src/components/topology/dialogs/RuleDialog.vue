@@ -8,7 +8,7 @@ import {
   CsInput,
   CsInputNumber,
   CsModal,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { createServerRoutingRule } from '@/api/admin'
 import { errMsg } from '@/api/http'
 

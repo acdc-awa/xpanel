@@ -1,5 +1,5 @@
 import { computed, nextTick, onUnmounted, ref, type Ref } from 'vue'
-import { toast } from '@/components/cloudscape'
+import { toast } from '@acdc-awa/cloudscape-vue'
 import { errMsg } from '@/api/http'
 
 export interface TableRowDragOptions<T extends { id: number }> {

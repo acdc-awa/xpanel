@@ -15,7 +15,7 @@ import {
   CsSpaceBetween,
   CsStatusIndicator,
   toast,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
 import { buildSubscribeUrl } from '@/config/site'

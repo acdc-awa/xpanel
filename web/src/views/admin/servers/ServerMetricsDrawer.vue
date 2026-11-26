@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { toast } from '@/components/cloudscape'
+import { toast } from '@acdc-awa/cloudscape-vue'
 import { getServerMetrics } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { formatAxisTime } from '@/utils/timezone'
 import type { ServerMetricsData } from '@/api/types'
-import { CsButton, CsContainer, CsHeader, CsLineChart, CsModal, CsSegmentedControl } from '@/components/cloudscape'
-import type { LineSeries, SegmentedOption } from '@/components/cloudscape'
+import { CsButton, CsContainer, CsHeader, CsModal, CsSegmentedControl } from '@acdc-awa/cloudscape-vue'
+import { CsLineChart } from '@acdc-awa/cloudscape-vue/chart'
+import type { SegmentedOption } from '@acdc-awa/cloudscape-vue'
+import type { LineSeries } from '@acdc-awa/cloudscape-vue/chart'
 import TipIcon from '@/components/base/TipIcon.vue'
 
 const props = defineProps<{

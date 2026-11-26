@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
-import { CsDashboardWidget, CsSegmentedControl } from '@/components/cloudscape'
-import { rankPeriodOptions } from '../rank-period'
+import { CsSegmentedControl } from '@acdc-awa/cloudscape-vue'
 import { useThemeStore } from '@/stores/theme'
+import DashboardBoardItem from '../DashboardBoardItem.vue'
+import { rankPeriodOptions } from '../rank-period'
 import type { DashboardContext } from '../types'
-import type { WidgetLayoutItem } from '@/components/cloudscape'
 
-defineProps<{
-  layoutItem: WidgetLayoutItem
+const emit = defineEmits<{
+  (e: 'remove'): void
 }>()
 
 const ctx = inject<DashboardContext>('adminDashboardContext')!
@@ -181,17 +181,12 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <CsDashboardWidget
-    id="traffic-share"
+  <DashboardBoardItem
+    item-id="traffic-share"
     title="服务器流量分布"
-    :x="layoutItem.x"
-    :y="layoutItem.y"
-    :w="layoutItem.w"
-    :h="layoutItem.h"
-    :min-w="layoutItem.minW"
-    :min-h="layoutItem.minH"
     no-padding
     @refresh="ctx.refreshDashboard"
+    @remove="emit('remove')"
   >
     <template #actions>
       <CsSegmentedControl
@@ -203,7 +198,7 @@ onUnmounted(() => {
     <div class="chart-container">
       <div ref="chartRef" class="aws-echart"></div>
     </div>
-  </CsDashboardWidget>
+  </DashboardBoardItem>
 </template>
 
 <style scoped lang="scss">

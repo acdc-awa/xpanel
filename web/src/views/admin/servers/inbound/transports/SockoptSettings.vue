@@ -5,7 +5,7 @@ import {
   CsInputNumber,
   CsSelect,
   CsToggle,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import type { SockoptConfig } from '../types'
 

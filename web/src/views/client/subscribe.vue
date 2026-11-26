@@ -13,7 +13,7 @@ import {
   CsTabs,
   toast,
   messageBox,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import QRCode from 'qrcode'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'

@@ -21,7 +21,7 @@ import {
   toast,
   type BadgeColor,
   type TableColumn,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import OutboundConfigEditor from './servers/OutboundConfigEditor.vue'
 import { useServerInbounds, useServerScope } from '@/composables/useServerScope'
 import {

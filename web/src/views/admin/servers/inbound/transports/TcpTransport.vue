@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CsContainer, CsFormItem, CsInput, CsSelect, CsToggle } from '@/components/cloudscape'
+import { CsContainer, CsFormItem, CsInput, CsSelect, CsToggle } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import type { TcpConfig } from '../types'
 

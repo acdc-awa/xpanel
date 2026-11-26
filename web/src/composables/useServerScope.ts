@@ -2,7 +2,7 @@ import { computed, ref, type Ref } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { getInbounds, getServers, type InboundItem, type ServerItem } from '@/api/admin'
 import { errMsg } from '@/api/http'
-import { toast } from '@/components/cloudscape'
+import { toast } from '@acdc-awa/cloudscape-vue'
 
 export interface ServerScopeOptions {
   /**

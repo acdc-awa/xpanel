@@ -9,7 +9,7 @@ import {
   CsInput,
   CsSelect,
   toast,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { getXrayVlessEnc } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import TipIcon from '@/components/base/TipIcon.vue'

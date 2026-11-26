@@ -1,4 +1,4 @@
-import type { BadgeColor, StatusType } from '@/components/cloudscape'
+import type { BadgeColor, StatusType } from '@acdc-awa/cloudscape-vue'
 
 // 服务器状态芯片的唯一实现：服务器列表卡片与服务器设置弹窗共用。
 // 状态本身由后端推导（push_state / xray_state），这里只负责文案、配色与提示，

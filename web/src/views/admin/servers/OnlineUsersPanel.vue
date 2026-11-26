@@ -8,7 +8,7 @@ import {
   CsOption,
   CsSelect,
   CsSpinner,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import {
   getServerOnlineIPs,
   getServerUserRates,

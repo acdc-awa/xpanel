@@ -9,7 +9,7 @@ import {
   CsInputNumber,
   CsSelect,
   CsToggle,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import type { HysteriaConfig } from '../types'
 import { validateHysteriaFinalMask } from '../validate'
 import TipIcon from '@/components/base/TipIcon.vue'

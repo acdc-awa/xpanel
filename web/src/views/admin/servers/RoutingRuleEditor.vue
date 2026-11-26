@@ -19,7 +19,7 @@ import {
   CsSpaceBetween,
   CsToggle,
   type CheckboxGroupOption,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import {
   createServerRoutingRule,

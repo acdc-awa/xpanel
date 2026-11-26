@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, type Ref } from 'vue'
-import { toast, messageBox } from '@/components/cloudscape'
+import { toast, messageBox } from '@acdc-awa/cloudscape-vue'
 import {
   CsButton,
   CsContainer,
@@ -17,7 +17,7 @@ import {
   CsToggle,
   CsToolbar,
   CsTooltip,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import {
   getAdminNotices,
   createAdminNotice,

@@ -9,7 +9,7 @@ import {
   CsSegmentedControl,
   CsSelect,
   CsToggle,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { getInbounds, getServers, type InboundItem } from '@/api/admin'
 import TipIcon from '@/components/base/TipIcon.vue'
 import { protocolDisplayName } from '@/utils/protocol'

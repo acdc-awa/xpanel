@@ -17,7 +17,7 @@ import {
   toast,
   messageBox,
   type SegmentedOption,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import {
   createAccessPoint,
   updateAccessPoint,

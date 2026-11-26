@@ -9,7 +9,7 @@ import {
   CsStatusIndicator,
   CsTooltip,
   toast,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import { getInbounds, runServerCommand, type CommandResult, type InboundItem, type ServerItem } from '@/api/admin'
 import { errMsg } from '@/api/http'

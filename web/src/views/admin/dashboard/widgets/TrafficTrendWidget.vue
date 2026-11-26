@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue'
-import { CsBarChart, CsDashboardWidget, CsSegmentedControl } from '@/components/cloudscape'
-import type { BarSeries, SegmentedOption } from '@/components/cloudscape'
+import { CsSegmentedControl, type SegmentedOption } from '@acdc-awa/cloudscape-vue'
+import { CsBarChart, type BarSeries } from '@acdc-awa/cloudscape-vue/chart'
+import DashboardBoardItem from '../DashboardBoardItem.vue'
 import type { DashboardContext } from '../types'
-import type { WidgetLayoutItem } from '@/components/cloudscape'
 
-defineProps<{
-  layoutItem: WidgetLayoutItem
+const emit = defineEmits<{
+  (e: 'remove'): void
 }>()
 
 const ctx = inject<DashboardContext>('adminDashboardContext')!
@@ -45,17 +45,12 @@ const formatAxisValue = (value: number) => (value >= 1000 ? `${(value / 1000).to
 </script>
 
 <template>
-  <CsDashboardWidget
-    id="traffic-trend"
+  <DashboardBoardItem
+    item-id="traffic-trend"
     title="吞吐趋势"
-    :x="layoutItem.x"
-    :y="layoutItem.y"
-    :w="layoutItem.w"
-    :h="layoutItem.h"
-    :min-w="layoutItem.minW"
-    :min-h="layoutItem.minH"
     no-padding
     @refresh="ctx.refreshDashboard"
+    @remove="emit('remove')"
   >
     <template #actions>
       <CsSegmentedControl
@@ -75,7 +70,7 @@ const formatAxisValue = (value: number) => (value >= 1000 ? `${(value / 1000).to
         empty-text="暂无流量数据"
       />
     </div>
-  </CsDashboardWidget>
+  </DashboardBoardItem>
 </template>
 
 <style scoped lang="scss">

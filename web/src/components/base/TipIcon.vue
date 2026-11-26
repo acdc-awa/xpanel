@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import CsTooltip from '@/components/cloudscape/Tooltip.vue'
-import CsIcon from '@/components/cloudscape/Icon.vue'
+import { CsIcon, CsTooltip } from '@acdc-awa/cloudscape-vue'
 
 /**
  * 说明性小字收纳图标：常驻小字说明统一挂到图标上，悬停展示。

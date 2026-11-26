@@ -11,7 +11,7 @@ import {
   CsInputNumber,
   CsSelect,
   toast,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { getXrayKeys } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import type { RealityConfig } from '../types'

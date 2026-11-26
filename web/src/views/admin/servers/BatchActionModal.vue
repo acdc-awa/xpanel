@@ -9,7 +9,7 @@ import {
   CsTable,
   toast,
   type TableColumn,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import {
   getServerUpgradeStatuses,
   runServerCommand,

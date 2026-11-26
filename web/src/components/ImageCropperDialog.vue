@@ -1,10 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, nextTick, computed, onMounted, onUnmounted } from 'vue'
-import CsButton from '@/components/cloudscape/Button.vue'
-import CsIcon from '@/components/cloudscape/Icon.vue'
-import CsModal from '@/components/cloudscape/Modal.vue'
-import CsSlider from '@/components/cloudscape/Slider.vue'
-import { toast } from '@/components/cloudscape'
+import { CsButton, CsIcon, CsModal, CsSlider, toast } from '@acdc-awa/cloudscape-vue'
 
 const props = withDefaults(
   defineProps<{

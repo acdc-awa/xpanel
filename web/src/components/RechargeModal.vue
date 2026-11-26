@@ -9,7 +9,7 @@ import {
   CsModal,
   CsSpaceBetween,
   toast,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { createRecharge, getPaymentChannels } from '@/api/shop'
 import { errMsg } from '@/api/http'
 import type { PaymentChannelInfo } from '@/api/types'

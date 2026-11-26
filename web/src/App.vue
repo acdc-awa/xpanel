@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
-import { CsMessageBoxHost, CsToastHost } from '@/components/cloudscape'
+import { CsMessageBoxHost, CsToastHost } from '@acdc-awa/cloudscape-vue'
 import { useSiteStore } from '@/stores/site'
 
 const site = useSiteStore()

@@ -1,36 +1,50 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
-import { toast, messageBox } from '@/components/cloudscape'
-import { getDashboard, getDashboardRealtime } from '@/api/admin'
-import type { RankPeriod } from '@/api/admin'
-import { errMsg } from '@/api/http'
-import type { DashboardData, ServerMatrixItem } from '@/api/types'
-import ServerMetricsDrawer from './servers/ServerMetricsDrawer.vue'
-import OnlineUsersPanel from './servers/OnlineUsersPanel.vue'
-
 import {
   CsAlert,
+  CsBadge,
   CsBox,
   CsButton,
-  CsDashboardGrid,
+  CsContainer,
   CsHeader,
   CsModal,
   CsSelect,
   CsSpaceBetween,
   CsStatusIndicator,
-  loadSavedLayout,
-  saveLayout,
-  resetLayout,
-  WIDGET_DEFINITIONS,
-} from '@/components/cloudscape'
-import type { WidgetLayoutItem } from '@/components/cloudscape'
-
+  messageBox,
+  toast,
+  type AppLayoutDrawer,
+} from '@acdc-awa/cloudscape-vue'
+import {
+  CsBoard,
+  CsBoardItem,
+  CsItemsPalette,
+  type BoardItemsChangeDetail,
+} from '@acdc-awa/cloudscape-vue/board'
+import { getDashboard, getDashboardRealtime } from '@/api/admin'
+import type { RankPeriod } from '@/api/admin'
+import { errMsg } from '@/api/http'
+import type { DashboardData, ServerMatrixItem } from '@/api/types'
+import { useAdminDrawers } from '@/composables/useAdminDrawers'
+import ServerMetricsDrawer from './servers/ServerMetricsDrawer.vue'
+import OnlineUsersPanel from './servers/OnlineUsersPanel.vue'
+import {
+  BOARD_I18N_STRINGS,
+  BOARD_ITEM_I18N_STRINGS,
+  createBoardItemById,
+  getPaletteItems,
+  ITEMS_PALETTE_I18N_STRINGS,
+  loadSavedBoardItems,
+  resetBoardItems,
+  saveBoardItems,
+  type DashboardBoardItemData,
+  type DashboardWidgetData,
+} from './dashboard/board-layout'
 import KpiSummaryWidget from './dashboard/widgets/KpiSummaryWidget.vue'
 import TrafficTrendWidget from './dashboard/widgets/TrafficTrendWidget.vue'
 import TrafficShareWidget from './dashboard/widgets/TrafficShareWidget.vue'
 import ServerMatrixWidget from './dashboard/widgets/ServerMatrixWidget.vue'
 import AnalyticsRankingWidget from './dashboard/widgets/AnalyticsRankingWidget.vue'
-import AddWidgetDrawer from './dashboard/AddWidgetDrawer.vue'
 import type { DashboardContext } from './dashboard/types'
 
 const loading = ref(false)
@@ -46,10 +60,34 @@ const rankPeriod = ref<RankPeriod>('today')
 const rankingPeriod = ref<RankPeriod>('today')
 const rankingData = ref<DashboardData | null>(null)
 
-// 小组件网格布局状态
-const layout = ref<WidgetLayoutItem[]>(loadSavedLayout())
-const gridKey = ref(0)
-const addDrawerVisible = ref(false)
+// 官方 4 列看板布局状态与右侧组件调色板
+const boardItems = ref<DashboardBoardItemData[]>(loadSavedBoardItems())
+const paletteItems = computed(() => getPaletteItems(boardItems.value))
+
+const adminDrawers = useAdminDrawers()
+const registeredDrawers = computed<AppLayoutDrawer[]>(() => [
+  {
+    id: 'widget-palette',
+    trigger: { iconName: 'add-plus' },
+    resizable: true,
+    defaultSize: 340,
+    minSize: 280,
+    maxSize: 480,
+    badge: paletteItems.value.length > 0,
+    ariaLabels: {
+      drawerName: '组件调色板',
+      triggerButton: '打开组件调色板',
+      closeButton: '关闭组件调色板',
+      resizeHandle: '调整组件调色板宽度',
+      resizeHandleTooltipText: '拖拽调整组件调色板宽度',
+    },
+  },
+])
+const unregisterDrawers = adminDrawers?.registerDrawers(registeredDrawers)
+
+function openWidgetPalette() {
+  adminDrawers?.openDrawer('widget-palette')
+}
 
 // 抽屉监控
 const metricsOpen = ref(false)
@@ -88,19 +126,16 @@ function openServerMetrics(s: ServerMatrixItem) {
 }
 
 // 布局变更与管理事件处理
-function handleLayoutChange(newLayout: WidgetLayoutItem[]) {
-  layout.value = newLayout
-  saveLayout(newLayout)
-}
-
-function handleWidgetRemove(id: string) {
-  const def = WIDGET_DEFINITIONS[id]
-  const title = def ? def.title : id
-  layout.value = layout.value.filter((item) => item.id !== id)
-  saveLayout(layout.value)
-  toast.success(`已从大盘移除「${title}」，可随时在右上角「添加小组件」中恢复。`, {
-    duration: 3000,
-  })
+function handleItemsChange(detail: BoardItemsChangeDetail<DashboardWidgetData>) {
+  boardItems.value = [...detail.items]
+  saveBoardItems(boardItems.value)
+  if (detail.addedItem) {
+    toast.success(`已添加「${detail.addedItem.data.title}」至大盘`)
+  } else if (detail.removedItem) {
+    toast.success(`已从大盘移除「${detail.removedItem.data.title}」，可随时在右上角「添加小组件」中恢复。`, {
+      duration: 3000,
+    })
+  }
 }
 
 async function handleResetLayout() {
@@ -114,35 +149,21 @@ async function handleResetLayout() {
         type: 'warning',
       }
     )
-    layout.value = resetLayout()
-    gridKey.value++
+    boardItems.value = resetBoardItems()
     toast.success('已恢复为官方默认仪表盘布局')
   } catch {}
 }
 
-function handleAddWidget(id: string) {
-  const def = WIDGET_DEFINITIONS[id]
-  if (!def) return
-  if (layout.value.some((item) => item.id === id)) {
+function handleQuickAddWidget(id: string) {
+  if (boardItems.value.some((item) => item.id === id)) {
     toast.info('该小组件已在大盘中')
     return
   }
-
-  const maxY = layout.value.reduce((acc, cur) => Math.max(acc, (cur.y || 0) + (cur.h || 1)), 0)
-
-  layout.value.push({
-    id,
-    x: 0,
-    y: maxY,
-    w: def.defaultW,
-    h: def.defaultH,
-    minW: def.minW,
-    minH: def.minH,
-  })
-
-  saveLayout(layout.value)
-  gridKey.value++
-  toast.success(`已添加「${def.title}」至大盘`)
+  const newItem = createBoardItemById(id)
+  if (!newItem) return
+  boardItems.value = [...boardItems.value, newItem]
+  saveBoardItems(boardItems.value)
+  toast.success(`已添加「${newItem.data.title}」至大盘`)
 }
 
 // 提供全局上下文给所有 Widget
@@ -160,8 +181,8 @@ provide<DashboardContext>('adminDashboardContext', {
   setRankingPeriod,
 })
 
-let autoRefreshTimer: any = null
-let realtimeTimer: any = null
+let autoRefreshTimer: ReturnType<typeof setInterval> | null = null
+let realtimeTimer: ReturnType<typeof setInterval> | null = null
 let inFlight = false
 let reloadQueued = false
 let realtimeInFlight = false
@@ -383,6 +404,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  unregisterDrawers?.()
   stopPolling()
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
@@ -424,7 +446,7 @@ onUnmounted(() => {
             </div>
             <div class="dashboard-actions-buttons">
               <CsButton class="dashboard-action" icon-name="refresh" :loading="loading" @click="load()">刷新数据</CsButton>
-              <CsButton class="dashboard-action" icon-name="add-plus" @click="addDrawerVisible = true">添加小组件</CsButton>
+              <CsButton class="dashboard-action" icon-name="add-plus" @click="openWidgetPalette">添加小组件</CsButton>
               <CsButton class="dashboard-action" icon-name="undo" @click="handleResetLayout">重置布局</CsButton>
             </div>
           </div>
@@ -441,20 +463,36 @@ onUnmounted(() => {
         后台自动拉取接口暂时无响应，系统正在尝试重连。您也可以手动点击右上角「刷新数据」按钮。
       </CsAlert>
 
-      <CsDashboardGrid
-        :key="gridKey"
-        :layout="layout"
-        @layout-change="handleLayoutChange"
-        @widget-remove="handleWidgetRemove"
+      <CsBoard
+        :items="boardItems"
+        :i18n-strings="BOARD_I18N_STRINGS"
+        @items-change="handleItemsChange"
       >
-        <template v-for="item in layout" :key="item.id">
-          <KpiSummaryWidget v-if="item.id === 'kpi-summary'" :layout-item="item" />
-          <TrafficTrendWidget v-else-if="item.id === 'traffic-trend'" :layout-item="item" />
-          <TrafficShareWidget v-else-if="item.id === 'traffic-share'" :layout-item="item" />
-          <ServerMatrixWidget v-else-if="item.id === 'server-matrix'" :layout-item="item" />
-          <AnalyticsRankingWidget v-else-if="item.id === 'analytics-ranking'" :layout-item="item" />
+        <template #item="{ item, actions }">
+          <KpiSummaryWidget v-if="item.id === 'kpi-summary'" @remove="actions.removeItem()" />
+          <TrafficTrendWidget v-else-if="item.id === 'traffic-trend'" @remove="actions.removeItem()" />
+          <TrafficShareWidget v-else-if="item.id === 'traffic-share'" @remove="actions.removeItem()" />
+          <ServerMatrixWidget v-else-if="item.id === 'server-matrix'" @remove="actions.removeItem()" />
+          <AnalyticsRankingWidget v-else-if="item.id === 'analytics-ranking'" @remove="actions.removeItem()" />
         </template>
-      </CsDashboardGrid>
+
+        <template #empty>
+          <CsContainer class="board-empty-container">
+            <CsSpaceBetween size="m" align-items="center">
+              <CsSpaceBetween size="xxs" align-items="center">
+                <CsBox variant="h3" text-align="center">当前大盘暂无展示组件</CsBox>
+                <CsBox text-align="center" color="text-body-secondary" font-size="body-s">
+                  可打开右侧组件调色板拖拽或快捷添加小组件，也可恢复官方默认 4 列布局。
+                </CsBox>
+              </CsSpaceBetween>
+              <CsSpaceBetween direction="horizontal" size="xs">
+                <CsButton icon-name="add-plus" @click="openWidgetPalette">打开组件调色板</CsButton>
+                <CsButton variant="primary" icon-name="undo" @click="handleResetLayout">恢复默认布局</CsButton>
+              </CsSpaceBetween>
+            </CsSpaceBetween>
+          </CsContainer>
+        </template>
+      </CsBoard>
 
       <ServerMetricsDrawer
         v-model="metricsOpen"
@@ -474,13 +512,72 @@ onUnmounted(() => {
           <CsButton @click="closeOnlineUsers">关闭</CsButton>
         </template>
       </CsModal>
-
-      <AddWidgetDrawer
-        v-model:visible="addDrawerVisible"
-        :current-layout="layout"
-        @add-widget="handleAddWidget"
-      />
     </CsSpaceBetween>
+
+    <Teleport
+      v-if="adminDrawers?.drawerPortalEl.value && adminDrawers?.activeDrawerId.value === 'widget-palette'"
+      :to="adminDrawers.drawerPortalEl.value"
+    >
+      <div class="palette-drawer-body">
+        <CsSpaceBetween size="m">
+          <div class="palette-drawer-header">
+            <CsHeader
+              variant="h2"
+              :counter="paletteItems.length ? `${paletteItems.length}` : undefined"
+              description="拖拽手柄放入大盘，或点击右上角按钮直接添加"
+            >
+              组件调色板
+            </CsHeader>
+          </div>
+
+          <CsContainer v-if="paletteItems.length === 0">
+            <CsBox color="text-body-secondary" font-size="body-s">
+              全部预设小组件均已在当前大盘中。如需重新编排，可通过看板卡片右上角菜单移除任意小组件后再添回。
+            </CsBox>
+          </CsContainer>
+
+          <CsItemsPalette
+            v-else
+            :items="paletteItems"
+            :columns="1"
+            :i18n-strings="ITEMS_PALETTE_I18N_STRINGS"
+          >
+            <template #item="{ item, showPreview }">
+              <CsBoardItem
+                :item-id="item.id"
+                :i18n-strings="BOARD_ITEM_I18N_STRINGS"
+                class="palette-board-item"
+              >
+                <template #header>
+                  <CsHeader variant="h3">{{ item.data.title }}</CsHeader>
+                </template>
+                <template #settings>
+                  <CsButton
+                    variant="inline-link"
+                    icon-name="add-plus"
+                    @click="handleQuickAddWidget(item.id)"
+                  >
+                    添加
+                  </CsButton>
+                </template>
+                <CsSpaceBetween size="xs">
+                  <CsBox color="text-body-secondary" font-size="body-s">
+                    {{ item.data.description }}
+                  </CsBox>
+                  <CsBadge :color="showPreview ? 'blue' : 'grey'">
+                    {{
+                      showPreview
+                        ? '释放即可加入大盘'
+                        : `${item.definition?.defaultColumnSpan ?? 2} × ${item.definition?.defaultRowSpan ?? 2} 格`
+                    }}
+                  </CsBadge>
+                </CsSpaceBetween>
+              </CsBoardItem>
+            </template>
+          </CsItemsPalette>
+        </CsSpaceBetween>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -534,7 +631,34 @@ onUnmounted(() => {
   gap: 8px;
 }
 
+.board-empty-container {
+  inline-size: 100%;
+  max-inline-size: 560px;
+}
+
+.palette-drawer-body {
+  padding: 16px 20px 24px;
+  box-sizing: border-box;
+}
+
+/* 避开 CsAppLayout 原生右侧抽屉右上角的关闭按钮（top: 14px, right: 16px） */
+.palette-drawer-header {
+  padding-inline-end: 36px;
+}
+
+.palette-board-item :deep([class*='awsui_header-content_9ckv7']) {
+  min-inline-size: 0;
+}
+
+.palette-board-item :deep([class*='awsui_settings_9ckv7']) {
+  white-space: nowrap;
+}
+
 @media (max-width: $bp-tablet-max) {
+  .aws-console-page {
+    padding: 12px 0 24px;
+  }
+
   .dashboard-actions {
     inline-size: 100%;
     flex-direction: column;

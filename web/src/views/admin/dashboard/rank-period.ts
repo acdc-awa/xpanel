@@ -1,4 +1,4 @@
-import type { SegmentedOption } from '@/components/cloudscape'
+import type { SegmentedOption } from '@acdc-awa/cloudscape-vue'
 
 /**
  * 排行 / 流量分布卡片的统计粒度选项。两张卡片各自持有粒度（饼图用

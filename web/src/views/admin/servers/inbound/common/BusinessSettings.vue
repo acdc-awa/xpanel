@@ -9,7 +9,7 @@ import {
   CsKeyValuePairs,
   CsSelect,
   toast,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import type { AccessLayer } from '@/api/types'
 

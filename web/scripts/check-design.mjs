@@ -31,7 +31,6 @@ const SCOPE = [
   'src/layouts/AdminLayout.vue',
   'src/layouts/ClientLayout.vue',
   'src/components/base',
-  'src/components/cloudscape',
   'src/components/topology',
   'src/components/NotificationBell.vue',
   'src/components/ImageCropperDialog.vue',

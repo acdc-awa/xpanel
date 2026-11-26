@@ -9,7 +9,6 @@ import { useThemeStore } from '@/stores/theme'
 import UserAvatarDropdown from '@/components/UserAvatarDropdown.vue'
 import {
   CsAppLayout,
-  CsAppToolbar,
   CsBreadcrumbGroup,
   CsIcon,
   CsSideNavigation,
@@ -19,7 +18,7 @@ import {
   type SideNavigationItem,
   type TopNavigationIdentity,
   type TopNavigationUtility,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 
 const auth = useAuthStore()
 const site = useSiteStore()
@@ -107,14 +106,9 @@ const breadcrumbs = computed<BreadcrumbItem[]>(() => {
 })
 
 // 顶栏高度同步（向下取整避免高分屏/缩放下与工具栏之间出现 1px 缝隙）
-const TOOLBAR_HEIGHT = 42
 const topbarRef = ref<{ $el?: HTMLElement } | null>(null)
 const topbarHeight = ref(57)
 let topbarObserver: ResizeObserver | null = null
-
-const appHeaderHeight = computed(() =>
-  isMobile.value ? topbarHeight.value : topbarHeight.value + TOOLBAR_HEIGHT,
-)
 
 function syncTopbarHeight() {
   const el = topbarRef.value?.$el as HTMLElement | undefined
@@ -154,6 +148,7 @@ onUnmounted(() => {
     <CsTopNavigation
       ref="topbarRef"
       class="client-topbar"
+      sticky
       :identity="topbarIdentity"
       :utilities="topbarUtilities"
       @identity-follow="goDashboard"
@@ -163,24 +158,20 @@ onUnmounted(() => {
       </template>
     </CsTopNavigation>
 
-    <CsAppToolbar
-      v-if="!isMobile"
-      :height="TOOLBAR_HEIGHT"
-      :sticky-top="topbarHeight"
-    >
-      <CsBreadcrumbGroup v-if="breadcrumbs.length" :items="breadcrumbs" />
-    </CsAppToolbar>
-
     <CsAppLayout
       :navigation-open="true"
       :navigation-width="236"
-      :header-height="appHeaderHeight"
+      :header-height="topbarHeight"
       :navigation-hide="isMobile"
+      :hide-toolbar="isMobile"
+      navigation-toggle="none"
       content-type="default"
       :max-content-width="1280"
-      navigation-toggle="none"
-      :reserve-navigation-toggle-row="false"
     >
+      <template #breadcrumbs>
+        <CsBreadcrumbGroup v-if="!isMobile && breadcrumbs.length" :items="breadcrumbs" />
+      </template>
+
       <template #navigation>
         <CsSideNavigation
           v-if="!isMobile"

@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
-import { CsDashboardWidget } from '@/components/cloudscape'
-import { useSettleMeasure } from '@/components/cloudscape/grid/useSettleMeasure'
+import { useSettleMeasure } from '@/composables/useSettleMeasure'
 import { formatBytes, formatMoney, formatMoneyNumber } from '@/utils/format'
+import DashboardBoardItem from '../DashboardBoardItem.vue'
 import type { DashboardContext } from '../types'
-import type { WidgetLayoutItem } from '@/components/cloudscape'
 
-defineProps<{
-  layoutItem: WidgetLayoutItem
+const emit = defineEmits<{
+  (e: 'remove'): void
 }>()
 
 const ctx = inject<DashboardContext>('adminDashboardContext')!
@@ -67,8 +66,11 @@ function resolveColumnCount(width: number, height: number): number {
 }
 
 function syncColumnCount() {
-  const width = wrapRef.value?.clientWidth ?? 0
-  const height = wrapRef.value?.clientHeight ?? 0
+  const el = wrapRef.value
+  if (!el) return
+  const width = el.clientWidth
+  const viewportEl = el.closest<HTMLElement>("[class*='content-fit-height']")
+  const height = viewportEl ? Math.max(0, viewportEl.clientHeight - 24) : el.clientHeight
   if (width > 0) {
     wrapWidth.value = width
     columnCount.value = resolveColumnCount(width, height)
@@ -83,7 +85,7 @@ onMounted(() => {
     wrapObserver = new ResizeObserver(syncColumnCount)
     wrapObserver.observe(wrapRef.value)
   }
-  // 外壳定宽/GridStack 排版晚于挂载，ResizeObserver 在部分切换路径里只回调第一次
+  // 外壳定宽与看板排版可能晚于挂载，ResizeObserver 在部分切换路径里只回调第一次
   settle.start()
   window.addEventListener('resize', settle.start)
 })
@@ -96,17 +98,12 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <CsDashboardWidget
-    id="kpi-summary"
+  <DashboardBoardItem
+    item-id="kpi-summary"
     title="核心业务与运行指标"
     badge="实时采样"
-    :x="layoutItem.x"
-    :y="layoutItem.y"
-    :w="layoutItem.w"
-    :h="layoutItem.h"
-    :min-w="layoutItem.minW"
-    :min-h="layoutItem.minH"
     @refresh="ctx.refreshDashboard"
+    @remove="emit('remove')"
   >
     <div ref="wrapRef" class="kpi-wrap" :class="{ 'kpi-dense': dense }">
       <div class="kpi-grid" :style="{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }">
@@ -167,30 +164,26 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
-  </CsDashboardWidget>
+  </DashboardBoardItem>
 </template>
 
 <style scoped lang="scss">
-/* 一行 6 项：卡片默认全宽（w=6/6），6 列均分才装得下。桌面 gridstack 的高度是
-   固定的（h=3），一旦换行第 2 行就会被卡片内滚动条藏起来 —— 所以这里不换行，
-   用 minmax(0,1fr) 允许列收缩 + 文本省略。 */
+.kpi-wrap {
+  width: 100%;
+  flex: 1 0 auto;
+  height: auto;
+  min-height: 100%;
+}
+
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px;
   align-content: start;
   width: 100%;
-  height: 100%;
+  height: auto;
   box-sizing: border-box;
 }
-
-.kpi-wrap {
-  height: 100%;
-  min-height: 0;
-}
-
-/* 单列移动端的换行与窄屏兜底规则见文件末尾的全局块（scoped 块里的选择器
-   带不上祖先类，且 @container 会被 CSS 管线丢弃） */
 
 .kpi-tile {
   background: var(--color-background-cell-shaded-twxsbz, #f2f3f3);
@@ -286,14 +279,5 @@ onUnmounted(() => {
     font-size: 12px;
     line-height: 14px;
   }
-}
-</style>
-
-<!-- 非 scoped：需要命中 CsDashboardGrid 挂在祖先上的 .is-mobile-stack，
-     scoped 块里的选择器带不上祖先类。 -->
-<style lang="scss">
-/* 单列移动端（CsDashboardGrid 的 is-mobile-stack）卡片按内容撑高；列数由组件内的测量决定 */
-.is-mobile-stack .kpi-wrap .kpi-grid {
-  height: auto;
 }
 </style>

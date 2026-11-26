@@ -9,7 +9,7 @@ import {
   CsToggle,
   toast,
   type SegmentedOption,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { getServerConfigPreview, runServerCommand, type CommandResult, type ServerItem } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { maskUUIDs } from '@/utils/mask'

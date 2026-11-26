@@ -10,7 +10,7 @@ import {
   CsSpaceBetween,
   toast,
   messageBox,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { createOrder, getPublicPlans } from '@/api/shop'
 import RechargeModal from '@/components/RechargeModal.vue'
 import { useAuthStore } from '@/stores/auth'

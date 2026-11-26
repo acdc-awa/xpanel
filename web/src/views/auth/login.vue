@@ -10,7 +10,7 @@ import {
   CsModal,
   CsSpaceBetween,
   toast,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { useAuthStore } from '@/stores/auth'
 import { errMsg } from '@/api/http'
 import { useSiteStore } from '@/stores/site'

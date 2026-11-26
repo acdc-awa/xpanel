@@ -7,7 +7,7 @@ import {
   CsStatusIndicator,
   CsTooltip,
   type BadgeColor,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import SortHandle from '@/components/base/SortHandle.vue'
 import type { ServerItem, ServerNicTraffic } from '@/api/admin'
 import { compareVersion } from '@/utils/version'

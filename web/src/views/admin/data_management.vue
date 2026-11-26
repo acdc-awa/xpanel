@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { toast } from '@/components/cloudscape'
+import { toast } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import {
-  CsBarChart,
   CsBox,
   CsButton,
   CsConfirmDialog,
@@ -16,8 +15,10 @@ import {
   CsSegmentedControl,
   CsSelect,
   CsToolbar,
-} from '@/components/cloudscape'
-import type { BarSeries, SegmentedOption } from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
+import { CsBarChart } from '@acdc-awa/cloudscape-vue/chart'
+import type { SegmentedOption } from '@acdc-awa/cloudscape-vue'
+import type { BarSeries } from '@acdc-awa/cloudscape-vue/chart'
 import { getLogStats, cleanupLogs, vacuumDatabase, compactHistory, updateSettings } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import type { LogStats, CompactResult } from '@/api/admin'

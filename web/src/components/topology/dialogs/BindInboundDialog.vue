@@ -7,7 +7,7 @@ import {
   CsFormItem,
   CsModal,
   CsSelect,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { updateInbound } from '@/api/admin'
 import type { InboundItem } from '@/api/types'
 import { errMsg } from '@/api/http'

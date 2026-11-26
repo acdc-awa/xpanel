@@ -7,7 +7,7 @@
  */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { CsBadge, CsIcon, CsPopover, messageBox } from '@/components/cloudscape'
+import { CsBadge, CsIcon, CsPopover, messageBox } from '@acdc-awa/cloudscape-vue'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{

@@ -9,7 +9,7 @@ import {
   CsInputNumber,
   CsModal,
   CsSelect,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import { createLayer, updateLayer } from '@/api/admin'
 import type { AccessLayer } from '@/api/types'
 import { errMsg } from '@/api/http'

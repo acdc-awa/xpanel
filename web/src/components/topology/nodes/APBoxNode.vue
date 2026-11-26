@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { CsIcon } from '@/components/cloudscape'
+import { CsIcon } from '@acdc-awa/cloudscape-vue'
 import { Handle, Position } from '@vue-flow/core'
 import type { PermissionGroup, UserAccessPoint } from '@/api/types'
 import { protocolDisplayName } from '@/utils/protocol'

@@ -26,7 +26,7 @@ import {
   type SegmentedOption,
   type TabItem,
   type TableColumn,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import RoutingRuleEditor from './servers/RoutingRuleEditor.vue'
 import ServerSettingsModal from './servers/ServerSettingsModal.vue'

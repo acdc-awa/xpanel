@@ -13,7 +13,7 @@ import {
   CsSelect,
   toast,
   messageBox,
-} from '@/components/cloudscape'
+} from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import { deleteServer, resetServerSecret, updateServer, type NicQuotaDirection, type ServerItem } from '@/api/admin'
 import { errMsg } from '@/api/http'
