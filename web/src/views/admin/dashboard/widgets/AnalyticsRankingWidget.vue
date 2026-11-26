@@ -219,7 +219,18 @@ function columnsMinWidth(columns: TableColumn[]): number {
             <code class="aws-code-token">{{ row.order_no }}</code>
           </template>
           <template #cell-order-amount="{ row }">
-            <span class="tabular-num font-semibold">{{ formatMoney(row.amount_cents) }}</span>
+            <span
+              class="tabular-num font-semibold"
+              :class="{ 'money-gain': row.order_type === 'recharge' && row.status === 'paid' }"
+            >
+              {{
+                row.amount_cents > 0 && row.order_type === 'recharge'
+                  ? `+${formatMoney(row.amount_cents)}`
+                  : row.amount_cents > 0
+                    ? `-${formatMoney(row.amount_cents)}`
+                    : formatMoney(0)
+              }}
+            </span>
           </template>
           <template #cell-order-status="{ row }">
             <span

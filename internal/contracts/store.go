@@ -51,17 +51,21 @@ type BillingStore interface {
 	CreateOrder(ctx context.Context, o *models.Order) error
 	UpdateOrderPaymentInfo(ctx context.Context, id uint64, method, channel, tradeNo, payPayload string) error
 	MarkOrderPaid(ctx context.Context, id uint64, method, tradeNo string, paidAt time.Time) (bool, error)
+	ReviveAndMarkOrderPaid(ctx context.Context, id uint64, method, tradeNo string, paidAt time.Time) (bool, error)
 	CancelOrder(ctx context.Context, id uint64, reason string, at time.Time) (bool, error)
+	CancelPendingPlanOrdersByUser(ctx context.Context, userID uint64, reason string, at time.Time) (int64, error)
 	ExpirePendingOrders(ctx context.Context, now time.Time) (int64, error)
 	ListOrdersByUser(ctx context.Context, userID uint64, limit int) ([]models.Order, error)
+	ListOrdersByUserPaged(ctx context.Context, userID uint64, page, size int) ([]models.Order, int64, error)
 
 	// 礼品卡
 	CreateGiftCard(ctx context.Context, card *models.GiftCard) error
 	LockGiftCardByCode(ctx context.Context, code string) (*models.GiftCard, error) // 行锁读取
+	LockGiftCardByID(ctx context.Context, id uint64) (*models.GiftCard, error)     // 行锁读取
 	MarkGiftCardUsed(ctx context.Context, id, userID uint64, at time.Time) error
 	GetGiftCard(ctx context.Context, id uint64) (*models.GiftCard, error)
-	DisableGiftCard(ctx context.Context, id uint64) error
-	DeleteGiftCard(ctx context.Context, id uint64) error
+	DisableGiftCard(ctx context.Context, id uint64) (bool, error)
+	DeleteGiftCard(ctx context.Context, id uint64) (bool, error)
 	ListGiftCards(ctx context.Context, q GiftCardQuery) ([]models.GiftCard, int64, error)
 
 	// 余额流水

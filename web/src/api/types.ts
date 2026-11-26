@@ -39,6 +39,7 @@ export interface LoginResult {
 
 export interface DashboardSummary {
   today_revenue_cents: number
+  today_recharge_count?: number
   today_used_cards_count: number
   month_revenue_cents: number
   total_revenue_cents: number
@@ -116,6 +117,7 @@ export interface RecentGiftCardItem {
 export interface RecentOrderItem {
   id: number
   order_no: string
+  order_type?: string
   email: string
   plan_name: string
   amount_cents: number

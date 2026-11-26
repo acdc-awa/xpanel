@@ -3,6 +3,8 @@ package db
 
 import (
 	"fmt"
+	"log"
+	"os"
 	"strings"
 	"time"
 
@@ -37,9 +39,16 @@ func SqliteDSN(dsn string) string {
 
 // Open 按配置打开数据库连接，返回 *gorm.DB。
 func Open(cfg *config.DB) (*gorm.DB, error) {
-	gcfg := &gorm.Config{}
-	if cfg.Driver == "sqlite" {
-		gcfg.Logger = logger.Default.LogMode(logger.Warn)
+	gcfg := &gorm.Config{
+		Logger: logger.New(
+			log.New(os.Stdout, "\r\n", log.LstdFlags),
+			logger.Config{
+				SlowThreshold:             200 * time.Millisecond,
+				LogLevel:                  logger.Warn,
+				IgnoreRecordNotFoundError: true,
+				Colorful:                  false,
+			},
+		),
 	}
 
 	var dialector gorm.Dialector

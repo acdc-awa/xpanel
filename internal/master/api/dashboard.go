@@ -19,6 +19,7 @@ import (
 type DashboardData struct {
 	Summary struct {
 		TodayRevenueCents   int64   `json:"today_revenue_cents"`
+		TodayRechargeCount  int64   `json:"today_recharge_count"`
 		TodayUsedCardsCount int64   `json:"today_used_cards_count"`
 		MonthRevenueCents   int64   `json:"month_revenue_cents"`
 		TotalRevenueCents   int64   `json:"total_revenue_cents"`
@@ -167,6 +168,7 @@ type RecentGiftCardItem struct {
 type RecentOrderItem struct {
 	ID            uint64     `json:"id"`
 	OrderNo       string     `json:"order_no"`
+	OrderType     string     `json:"order_type"`
 	Email         string     `json:"email"`
 	PlanName      string     `json:"plan_name"`
 	AmountCents   int64      `json:"amount_cents"`
@@ -211,32 +213,37 @@ func (d *Deps) AdminDashboard(c *gin.Context) {
 	data.RankLabel = rankWin.Label
 	data.RankSince = rankWin.StartDate
 
-	// 1. 财务数据（Mini Financial System）
-	// 今日卡密激活金额与张数
+	// 1. 财务数据（实收现金流 = 已支付充值单，涵括卡密与在线充值；按 paid_at 统计）
 	var todayRev struct {
 		Total int64
 		Count int64
 	}
-	d.DB.Model(&models.GiftCard{}).
-		Select("COALESCE(SUM(face_value_cents), 0) as total, COUNT(id) as count").
-		Where("status = ? AND used_at >= ?", models.GiftCardUsed, todayStartUTC).
+	d.DB.Model(&models.Order{}).
+		Select("COALESCE(SUM(amount_cents), 0) as total, COUNT(id) as count").
+		Where("order_type = ? AND status = ? AND COALESCE(paid_at, created_at) >= ?",
+			models.OrderTypeRecharge, models.OrderPaid, todayStartUTC).
 		Scan(&todayRev)
 	data.Summary.TodayRevenueCents = todayRev.Total
-	data.Summary.TodayUsedCardsCount = todayRev.Count
+	data.Summary.TodayRechargeCount = todayRev.Count
 
-	// 本月卡密激活金额
-	var monthRev int64
+	var todayUsedCards int64
 	d.DB.Model(&models.GiftCard{}).
-		Select("COALESCE(SUM(face_value_cents), 0)").
-		Where("status = ? AND used_at >= ?", models.GiftCardUsed, monthStartUTC).
+		Where("status = ? AND used_at >= ?", models.GiftCardUsed, todayStartUTC).
+		Count(&todayUsedCards)
+	data.Summary.TodayUsedCardsCount = todayUsedCards
+
+	var monthRev int64
+	d.DB.Model(&models.Order{}).
+		Select("COALESCE(SUM(amount_cents), 0)").
+		Where("order_type = ? AND status = ? AND COALESCE(paid_at, created_at) >= ?",
+			models.OrderTypeRecharge, models.OrderPaid, monthStartUTC).
 		Scan(&monthRev)
 	data.Summary.MonthRevenueCents = monthRev
 
-	// 累计卡密激活金额
 	var totalRev int64
-	d.DB.Model(&models.GiftCard{}).
-		Select("COALESCE(SUM(face_value_cents), 0)").
-		Where("status = ?", models.GiftCardUsed).
+	d.DB.Model(&models.Order{}).
+		Select("COALESCE(SUM(amount_cents), 0)").
+		Where("order_type = ? AND status = ?", models.OrderTypeRecharge, models.OrderPaid).
 		Scan(&totalRev)
 	data.Summary.TotalRevenueCents = totalRev
 
@@ -247,8 +254,10 @@ func (d *Deps) AdminDashboard(c *gin.Context) {
 	d.DB.Model(&models.User{}).Count(&data.Summary.TotalUsers)
 	d.DB.Model(&models.User{}).Where("status = 1").Count(&data.Summary.ActiveUsers)
 
-	d.DB.Model(&models.Order{}).Count(&data.Summary.TotalOrders)
-	d.DB.Model(&models.Order{}).Where("created_at >= ?", todayStartUTC).Count(&data.Summary.TodayOrders)
+	d.DB.Model(&models.Order{}).Where("status = ?", models.OrderPaid).Count(&data.Summary.TotalOrders)
+	d.DB.Model(&models.Order{}).
+		Where("status = ? AND COALESCE(paid_at, created_at) >= ?", models.OrderPaid, todayStartUTC).
+		Count(&data.Summary.TodayOrders)
 
 	// 3. 流量汇总与趋势（天粒度，范围可调 3/7/30 天，默认 30）
 	trendDays := 30
@@ -522,7 +531,7 @@ func (d *Deps) AdminDashboard(c *gin.Context) {
 	// 今日那一天叠加 max(daily, logs) 修正——每日汇总每 5 分钟才落盘，最近窗口尚未聚合；
 	// 取 max 而非相加，保持单一数据源不双计（同 ISSUE-06 口径）。
 	var plans []models.Plan
-	d.DB.Find(&plans)
+	d.DB.Unscoped().Find(&plans)
 	planMap := make(map[uint64]string, len(plans))
 	for _, p := range plans {
 		planMap[p.ID] = p.Name
@@ -642,7 +651,7 @@ func (d *Deps) AdminDashboard(c *gin.Context) {
 		}
 		if len(ids) > 0 {
 			var usedBy []models.User
-			d.DB.Select("id, email").Where("id IN ?", ids).Find(&usedBy)
+			d.DB.Unscoped().Select("id, email").Where("id IN ?", ids).Find(&usedBy)
 			for _, u := range usedBy {
 				userMap[u.ID] = u.Email
 			}
@@ -667,14 +676,38 @@ func (d *Deps) AdminDashboard(c *gin.Context) {
 		})
 	}
 
-	// 8. 最近套餐订单流水 Top 5
+	// 8. 最近订单流水 Top 5（按成交/下单时间倒序，独立批量补齐用户信息）
 	var recentOrders []models.Order
-	d.DB.Order("id DESC").Limit(5).Find(&recentOrders)
+	d.DB.Order("COALESCE(paid_at, created_at) DESC, id DESC").Limit(5).Find(&recentOrders)
+	orderUserIDs := make([]uint64, 0, len(recentOrders))
+	orderUserSeen := make(map[uint64]bool, len(recentOrders))
 	for _, ord := range recentOrders {
+		if ord.UserID > 0 && !orderUserSeen[ord.UserID] {
+			orderUserSeen[ord.UserID] = true
+			orderUserIDs = append(orderUserIDs, ord.UserID)
+		}
+	}
+	orderUserMap := make(map[uint64]string, len(orderUserIDs))
+	if len(orderUserIDs) > 0 {
+		var orderUsers []models.User
+		d.DB.Unscoped().Select("id, email").Where("id IN ?", orderUserIDs).Find(&orderUsers)
+		for _, u := range orderUsers {
+			orderUserMap[u.ID] = u.Email
+		}
+	}
+	for _, ord := range recentOrders {
+		orderType := ord.OrderType
+		if orderType == "" {
+			orderType = models.OrderTypePlan
+		}
 		// 订单自带套餐名快照（2026-10-25）：套餐归档后 planMap 里查不到，仍要显示原名称。
 		pName := ord.PlanName
 		if pName == "" {
-			pName = planMap[ord.PlanID]
+			if orderType == models.OrderTypeRecharge {
+				pName = "账户充值"
+			} else {
+				pName = planMap[ord.PlanID]
+			}
 		}
 		if pName == "" {
 			pName = fmt.Sprintf("套餐 #%d", ord.PlanID)
@@ -682,7 +715,8 @@ func (d *Deps) AdminDashboard(c *gin.Context) {
 		data.RecentOrders = append(data.RecentOrders, RecentOrderItem{
 			ID:            ord.ID,
 			OrderNo:       ord.OrderNo,
-			Email:         userMap[ord.UserID],
+			OrderType:     orderType,
+			Email:         orderUserMap[ord.UserID],
 			PlanName:      pName,
 			AmountCents:   ord.AmountCents,
 			PaymentMethod: ord.PaymentMethod,

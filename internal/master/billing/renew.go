@@ -85,7 +85,7 @@ func (s *AutoRenewService) RunExpiryOnce(ctx context.Context) {
 		       u.status, u.auto_renew_expire
 		FROM users u
 		LEFT JOIN plans p ON p.id = u.plan_id
-		WHERE u.deleted_at IS NULL AND u.plan_id > 0
+		WHERE u.deleted_at IS NULL AND (u.plan_id > 0 OR u.permission_group_id > 0)
 		  AND u.expire_at IS NOT NULL AND u.expire_at <= ?
 		ORDER BY u.id ASC`, now).Scan(&rows).Error; err != nil {
 		log.Printf("billing: 读取到期处置候选失败，本轮跳过: %v", err)
@@ -94,13 +94,15 @@ func (s *AutoRenewService) RunExpiryOnce(ctx context.Context) {
 
 	var cleared []uint64
 	for _, r := range rows {
-		// 被禁用的账号不应为其扣费：按「未开启」处理，直接退订。
-		if r.Status == models.StatusActive && r.AutoRenewExpire {
-			// RenewWithBalance 在行锁内复核持有关系：扫描后被改套餐会返回 ErrPlanChanged，
+		// 被禁用的账号与无套餐仅挂手动权限组的账号不为其扣费：直接退订清理授权。
+		if r.PlanID > 0 && r.Status == models.StatusActive && r.AutoRenewExpire {
+			// RenewWithBalanceEx 在行锁内复核持有关系：扫描后被改套餐会返回 ErrPlanChanged，
 			// 本轮跳过，下一轮按新套餐处理（不能把旧套餐当新购卖出覆盖新套餐）。
-			order, err := s.Orders.RenewWithBalance(r.UserID, r.PlanID)
+			order, charged, err := s.Orders.RenewWithBalanceEx(r.UserID, r.PlanID)
 			if err == nil {
-				s.auditRenew(r.UserID, r.PlanID, order.OrderNo, "expire")
+				if charged {
+					s.auditRenew(r.UserID, r.PlanID, order.OrderNo, "expire")
+				}
 				continue
 			}
 			if errors.Is(err, ErrPlanChanged) {
@@ -119,6 +121,8 @@ func (s *AutoRenewService) RunExpiryOnce(ctx context.Context) {
 		reason := "未开启到期自动续费"
 		if r.Status != models.StatusActive {
 			reason = "账号已禁用"
+		} else if r.PlanID == 0 {
+			reason = "手动授权已到期"
 		}
 		s.clearExpired(r, reason, &cleared)
 	}
@@ -151,13 +155,15 @@ func (s *AutoRenewService) RunExhaustOnce(ctx context.Context) {
 		return
 	}
 	for userID, planID := range exhaust {
-		order, err := s.Orders.RenewWithBalance(userID, planID)
+		order, charged, err := s.Orders.RenewWithBalanceEx(userID, planID)
 		if err != nil {
 			// 余额不足/停售停续/套餐变更等：本轮放弃，等下轮（开关不关闭）
 			log.Printf("billing: 自动续费未执行 user=%d plan=%d reason=exhausted: %v", userID, planID, err)
 			continue
 		}
-		s.auditRenew(userID, planID, order.OrderNo, "exhausted")
+		if charged {
+			s.auditRenew(userID, planID, order.OrderNo, "exhausted")
+		}
 	}
 }
 
@@ -174,13 +180,15 @@ func (s *AutoRenewService) exhaustCandidates(ctx context.Context) (map[uint64]ui
 	err := s.DB.WithContext(ctx).Raw(`
 		SELECT u.id AS user_id, u.plan_id
 		FROM users u
-		WHERE u.status = ? AND u.auto_renew_exhaust = ? AND u.plan_id > 0 AND u.plan_traffic_bytes > 0
+		WHERE u.deleted_at IS NULL
+		  AND u.status = ? AND u.auto_renew_exhaust = ? AND u.plan_id > 0 AND u.plan_traffic_bytes > 0
+		  AND (u.expire_at IS NULL OR u.expire_at > ?)
 		  AND (
 		    SELECT COALESCE(SUM(`+models.CycleUsageSQL+`), 0)
 		    FROM traffic_logs l
 		    WHERE l.user_id = u.id
 		  ) >= u.plan_traffic_bytes`,
-		models.StatusActive, true).Scan(&rows).Error
+		models.StatusActive, true, time.Now()).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

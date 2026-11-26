@@ -5,12 +5,13 @@ export function getPublicPlans() {
   return http.get<ApiResp<{ items: Plan[] }>>('/plans')
 }
 
-export function payOrderByBalance(planId: number) {
-  return http.post<ApiResp<{ order: Order }>>('/user/orders/pay-balance', { plan_id: planId })
-}
-
-export function getMyOrders() {
-  return http.get<ApiResp<{ items: Order[] }>>('/user/orders')
+export function getMyOrders(page?: number, size?: number) {
+  const params: Record<string, number> = {}
+  if (page) params.page = page
+  if (size) params.size = size
+  return http.get<ApiResp<{ items: Order[]; total?: number; page?: number; size?: number }>>('/user/orders', {
+    params: Object.keys(params).length > 0 ? params : undefined,
+  })
 }
 
 export function createOrder(planId: number, replacePending = false) {

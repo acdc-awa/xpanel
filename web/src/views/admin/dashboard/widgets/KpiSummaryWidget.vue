@@ -113,7 +113,14 @@ onUnmounted(() => {
         <div class="kpi-tile">
           <div class="kpi-label">今日营收</div>
           <div class="kpi-value"><span class="kpi-unit">¥</span>{{ formatMoneyNumber(dashData?.summary.today_revenue_cents || 0) }}</div>
-          <div class="kpi-sub">已核销 {{ dashData?.summary.today_used_cards_count || 0 }} 张礼品卡</div>
+          <div class="kpi-sub">
+            <template v-if="dashData?.summary.today_recharge_count !== undefined">
+              今日入账 {{ dashData.summary.today_recharge_count }} 笔（含 {{ dashData.summary.today_used_cards_count || 0 }} 张卡密）
+            </template>
+            <template v-else>
+              已核销 {{ dashData?.summary.today_used_cards_count || 0 }} 张礼品卡
+            </template>
+          </div>
         </div>
 
         <div class="kpi-tile">
@@ -156,7 +163,7 @@ onUnmounted(() => {
         <div class="kpi-tile">
           <div class="kpi-label">用户与订单</div>
           <div class="kpi-value">{{ dashData?.summary.active_users || 0 }}<span class="kpi-unit"> / {{ dashData?.summary.total_users || 0 }}</span></div>
-          <div class="kpi-sub kpi-flow"><span>今日 {{ dashData?.summary.today_orders || 0 }} 单</span><span class="kpi-sub-dim">累计 {{ dashData?.summary.total_orders || 0 }} 单</span></div>
+          <div class="kpi-sub kpi-flow"><span>今日成交 {{ dashData?.summary.today_orders || 0 }} 单</span><span class="kpi-sub-dim">累计 {{ dashData?.summary.total_orders || 0 }} 单</span></div>
         </div>
       </div>
     </div>

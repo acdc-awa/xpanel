@@ -55,6 +55,7 @@ var (
 	ErrInvalidRechargeAmount = errors.New("充值金额必须大于 0")
 	ErrUnsupportedChannel    = errors.New("不支持的支付渠道")
 	ErrChannelDisabled       = errors.New("该支付渠道暂未启用")
+	ErrChannelMismatch       = errors.New("支付渠道与订单不匹配")
 	ErrAmountMismatch        = errors.New("支付金额与订单金额不一致")
 	ErrUnsupportedOrderPay   = errors.New("当前订单类型不支持该支付方式")
 	ErrInvalidPlanSnapshot   = errors.New("订单套餐快照无效")
@@ -76,17 +77,24 @@ func IsRenewalRejection(err error) bool {
 // PayWithBalance 用户使用账户余额直接支付套餐（原子扣款、生成已支付订单、重算套餐周期、记流水）。
 // 幂等：同用户+同套餐在 payIdempotentWindow 内已有 paid 订单 → 直接返回该订单（不重复扣款）。
 func (s *OrderService) PayWithBalance(userID, planID uint64) (*models.Order, error) {
-	return s.pay(userID, planID, false)
+	o, _, err := s.pay(userID, planID, false)
+	return o, err
 }
 
 // RenewWithBalance 自动续费专用：仅当用户当前仍持有 planID 时扣款。
 // 扫描到扣款之间用户可能已改套餐（手动购买/管理员调整），按旧套餐扣款会把它当成新购卖出
 // 并覆盖刚生效的新套餐；此时返回 ErrPlanChanged 让调用方跳过，下一轮按新套餐重新判定。
 func (s *OrderService) RenewWithBalance(userID, planID uint64) (*models.Order, error) {
+	o, _, err := s.pay(userID, planID, true)
+	return o, err
+}
+
+// RenewWithBalanceEx 自动续费扩展版：额外返回 charged 标记本次是否真实新扣款（幂等复用为 false）。
+func (s *OrderService) RenewWithBalanceEx(userID, planID uint64) (*models.Order, bool, error) {
 	return s.pay(userID, planID, true)
 }
 
-func (s *OrderService) pay(userID, planID uint64, renewalOnly bool) (*models.Order, error) {
+func (s *OrderService) pay(userID, planID uint64, renewalOnly bool) (*models.Order, bool, error) {
 	var order *models.Order
 	paid := false // 本次是否真实扣款（幂等复用旧订单不算新支付，不发布事件）
 	ctx := context.Background()
@@ -185,12 +193,16 @@ func (s *OrderService) pay(userID, planID uint64, renewalOnly bool) (*models.Ord
 		if err := tx.UpdateSubscription(ctx, userID, plan, newExpire, now); err != nil {
 			return err
 		}
+		// 清理该用户残留的待支付套餐单，防止自动续费/直付成交后用户回到收银台二次扣款。
+		if _, err := tx.CancelPendingPlanOrdersByUser(ctx, userID, "replaced", now); err != nil {
+			return err
+		}
 
 		paid = true
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// Stage 5：事务提交后发布支付事件（如热更新用户到在线节点）。
 	// 事件失败不回滚已提交事务，仅记录日志（验收：事件发布不改变支付事务语义）。
@@ -206,12 +218,12 @@ func (s *OrderService) pay(userID, planID uint64, renewalOnly bool) (*models.Ord
 			log.Printf("billing: 订单 #%s 支付事件发布失败（订单已生效）: %v", order.OrderNo, err)
 		}
 	}
-	return order, nil
+	return order, paid, nil
 }
 
 // ClearExpiredSubscription 到期退订（幂等）：清空套餐、快照与生效权限组，并归零当前账期用量。
 //
-// 必须在行锁内复核「仍持有套餐且已到期」才写库：用户可能在本轮扫描出候选后完成支付
+// 必须在行锁内复核「仍持有套餐或手动授权且已到期」才写库：用户可能在本轮扫描出候选后完成支付
 // （expire_at 已推进到未来）或管理员刚换了套餐，此时直接调用方看到的旧候选清空会吞掉
 // 已付费用的权益。复核不通过返回 false，调用方按「无需处理」对待。
 func (s *OrderService) ClearExpiredSubscription(userID uint64) (bool, error) {
@@ -222,7 +234,7 @@ func (s *OrderService) ClearExpiredSubscription(userID uint64) (bool, error) {
 		if err != nil {
 			return err
 		}
-		if user.PlanID == 0 || user.ExpireAt == nil || time.Now().Before(*user.ExpireAt) {
+		if (user.PlanID == 0 && user.PermissionGroupID == 0) || user.ExpireAt == nil || time.Now().Before(*user.ExpireAt) {
 			return nil
 		}
 		if err := tx.ClearSubscription(ctx, userID); err != nil {
@@ -240,6 +252,17 @@ func (s *OrderService) ClearExpiredSubscription(userID uint64) (bool, error) {
 // ListByUser 用户订单列表。
 func (s *OrderService) ListByUser(userID uint64) ([]models.Order, error) {
 	return s.store.ListOrdersByUser(context.Background(), userID, 50)
+}
+
+// ListByUserPaged 用户订单分页列表。
+func (s *OrderService) ListByUserPaged(userID uint64, page, size int) ([]models.Order, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 20
+	}
+	return s.store.ListOrdersByUserPaged(context.Background(), userID, page, size)
 }
 
 // CreateOrder 创建待支付订单（下单即锁价；0 元套餐自动完成支付）。
@@ -496,6 +519,38 @@ func (s *OrderService) ExpirePendingOrders() (int64, error) {
 	return s.store.ExpirePendingOrders(context.Background(), time.Now())
 }
 
+const orderExpireSweepInterval = time.Minute
+
+// StartExpireCron 启动待支付订单超时关单定时任务（每分钟一次）。
+func (s *OrderService) StartExpireCron(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	sweep := func() {
+		n, err := s.ExpirePendingOrders()
+		if err != nil {
+			log.Printf("billing: 关闭超时待支付订单失败: %v", err)
+			return
+		}
+		if n > 0 {
+			log.Printf("billing: 已自动关闭 %d 笔超时待支付订单", n)
+		}
+	}
+	sweep()
+	ticker := time.NewTicker(orderExpireSweepInterval)
+	go func() {
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				sweep()
+			}
+		}
+	}()
+}
+
 // CreateRechargeOrder 创建待支付充值订单（按 recharge 类型独立互斥）。
 func (s *OrderService) CreateRechargeOrder(userID uint64, channel string, amountCents int64, replacePending bool) (*models.Order, error) {
 	if amountCents <= 0 {
@@ -568,11 +623,14 @@ func (s *OrderService) UpdateOrderPaymentInfo(orderID uint64, method, channel, t
 	return s.store.UpdateOrderPaymentInfo(context.Background(), orderID, method, channel, tradeNo, payPayload)
 }
 
-// CompleteRechargeOrder 结算待支付充值订单（幂等：已支付直接返回；支持回调或主动查单触发）。
-// paidAmountCents 为外部实际支付金额（分），必须严格大于 0 且等于订单金额，否则拒绝入账。
-func (s *OrderService) CompleteRechargeOrder(orderNo, channel, tradeNo string, paidAmountCents int64) (*models.Order, error) {
+// CompleteRechargeOrder 结算待支付充值订单（幂等：已支付直接返回 settledNow=false；支持回调或主动查单触发）。
+// paidAmountCents 为外部实际支付金额（分），必须严格大于 0 且等于订单金额，否则拒绝入账；
+// 对因 timeout 超时自动关闭后才到达的合法回调（渠道匹配且金额一致），允许原子补账复活为 paid。
+func (s *OrderService) CompleteRechargeOrder(orderNo, channel, tradeNo string, paidAmountCents int64) (*models.Order, bool, error) {
 	ctx := context.Background()
 	var order *models.Order
+	settledNow := false
+	revived := false
 
 	err := s.store.Transaction(ctx, func(tx contracts.BillingStore) error {
 		o, err := tx.GetOrderByNo(ctx, orderNo)
@@ -583,13 +641,21 @@ func (s *OrderService) CompleteRechargeOrder(orderNo, channel, tradeNo string, p
 			return ErrOrderNotFound
 		}
 		order = o
+		if o.PaymentChannel != "" && channel != "" && o.PaymentChannel != channel {
+			return ErrChannelMismatch
+		}
 		if paidAmountCents <= 0 || paidAmountCents != o.AmountCents {
 			return ErrAmountMismatch
 		}
 		if o.Status == models.OrderPaid {
 			return nil
 		}
-		if o.Status != models.OrderPending {
+
+		switch {
+		case o.Status == models.OrderPending:
+		case o.Status == models.OrderCancelled && o.CancelReason == "timeout":
+			revived = true
+		default:
 			return ErrOrderNotPending
 		}
 
@@ -602,7 +668,12 @@ func (s *OrderService) CompleteRechargeOrder(orderNo, channel, tradeNo string, p
 		if method == "" {
 			method = o.PaymentMethod
 		}
-		ok, err := tx.MarkOrderPaid(ctx, o.ID, method, tradeNo, now)
+		var ok bool
+		if revived {
+			ok, err = tx.ReviveAndMarkOrderPaid(ctx, o.ID, method, tradeNo, now)
+		} else {
+			ok, err = tx.MarkOrderPaid(ctx, o.ID, method, tradeNo, now)
+		}
 		if err != nil {
 			return err
 		}
@@ -617,22 +688,39 @@ func (s *OrderService) CompleteRechargeOrder(orderNo, channel, tradeNo string, p
 
 		o.Status = models.OrderPaid
 		o.PaymentMethod = method
-		o.TradeNo = tradeNo
+		if tradeNo != "" {
+			o.TradeNo = tradeNo
+		}
 		o.PaidAt = &now
+		if revived {
+			o.CancelReason = ""
+			o.CancelledAt = nil
+		}
 
+		remark := "在线充值订单 #" + o.OrderNo
+		if revived {
+			remark += "（超时回调补账）"
+		}
 		entry := models.BalanceLog{
 			UserID:       o.UserID,
 			AmountCents:  o.AmountCents,
 			BalanceAfter: newBalance,
 			Type:         "recharge_" + method,
 			RelatedID:    o.ID,
-			Remark:       "在线充值订单 #" + o.OrderNo,
+			Remark:       remark,
 			CreatedAt:    now,
 		}
-		return tx.CreateBalanceLog(ctx, &entry)
+		if err := tx.CreateBalanceLog(ctx, &entry); err != nil {
+			return err
+		}
+		settledNow = true
+		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return order, nil
+	if settledNow && revived {
+		log.Printf("billing: 超时充值订单 #%s 收到合法回调，已补账复活（channel=%s trade=%s）", order.OrderNo, order.PaymentMethod, order.TradeNo)
+	}
+	return order, settledNow, nil
 }

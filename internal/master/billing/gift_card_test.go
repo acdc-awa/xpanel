@@ -176,14 +176,15 @@ func TestOrder_PayWithBalance(t *testing.T) {
 
 	// 7. 余额不足测试（模拟幂等窗口过期后再购买）
 	// 窗口过期 → 真实再次购买（扣 2500 -> 0）
-	db.Model(&models.Order{}).Where("id = ?", order.ID).Update("created_at", time.Now().Add(-time.Minute))
+	pastWin := time.Now().Add(-time.Minute)
+	db.Model(&models.Order{}).Where("id = ?", order.ID).Updates(map[string]any{"created_at": pastWin, "paid_at": pastWin})
 	_, err = orderSvc.PayWithBalance(user.ID, plan.ID)
 	if err != nil {
 		t.Fatalf("purchase after window should succeed: %v", err)
 	}
 	// 把全部订单移出幂等窗口（模拟时间流逝），余额 0 < 2500 应该失败
 	db.Model(&models.Order{}).Where("user_id = ? AND plan_id = ?", user.ID, plan.ID).
-		Update("created_at", time.Now().Add(-time.Minute))
+		Updates(map[string]any{"created_at": pastWin, "paid_at": pastWin})
 	_, err = orderSvc.PayWithBalance(user.ID, plan.ID)
 	if err == nil {
 		t.Errorf("expected error for insufficient balance, got nil")
@@ -285,9 +286,10 @@ func TestOrder_PayWithBalance_PublishesEvent(t *testing.T) {
 		t.Fatalf("扣空余额失败: %v", err)
 	}
 	pub.events = nil
-	// 构造窗口外：把旧订单 created_at 拨回 1 分钟前，绕开幂等窗口
+	// 构造窗口外：把旧订单 created_at 与 paid_at 拨回 1 分钟前，绕开幂等窗口
+	pastWin := time.Now().Add(-time.Minute)
 	if err := db.Model(&models.Order{}).Where("id = ?", order.ID).
-		Update("created_at", time.Now().Add(-time.Minute)).Error; err != nil {
+		Updates(map[string]any{"created_at": pastWin, "paid_at": pastWin}).Error; err != nil {
 		t.Fatalf("拨回订单时间失败: %v", err)
 	}
 	if _, err := orderSvc.PayWithBalance(user.ID, plan.ID); err == nil {

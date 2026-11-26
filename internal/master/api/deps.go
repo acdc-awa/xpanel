@@ -2,6 +2,8 @@
 package api
 
 import (
+	"sync"
+
 	"gorm.io/gorm"
 
 	"github.com/acdc-awa/xpanel/internal/config"
@@ -26,6 +28,20 @@ type Deps struct {
 	Payments  *contracts.PaymentRegistry
 	Backup    contracts.BackupService
 	SubServer *SubscribeServer
+
+	orderPayLocks [64]sync.Mutex
+}
+
+// lockOrderPay 按订单号分片加锁，序列化同一笔订单的并发支付发起请求。
+func (d *Deps) lockOrderPay(orderNo string) func() {
+	var h uint64 = 14695981039346656037
+	for i := 0; i < len(orderNo); i++ {
+		h ^= uint64(orderNo[i])
+		h *= 1099511628211
+	}
+	mu := &d.orderPayLocks[h%uint64(len(d.orderPayLocks))]
+	mu.Lock()
+	return mu.Unlock
 }
 
 // audit 记录一条审计事件（Audit 未注入时静默跳过，便于测试与精简部署）。

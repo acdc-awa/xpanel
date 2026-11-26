@@ -93,7 +93,7 @@ func (d *Deps) AdminCreatePlan(c *gin.Context) {
 	var req struct {
 		Name              string `json:"name" binding:"required,max=64"`
 		Description       string `json:"description"`
-		PriceCents        int64  `json:"price_cents" binding:"required,min=0"`
+		PriceCents        *int64 `json:"price_cents" binding:"required,min=0"`
 		TrafficGB         int64  `json:"traffic_gb" binding:"required,min=1"`
 		DurationDays      int    `json:"duration_days" binding:"required,min=1"`
 		PermissionGroupID uint64 `json:"permission_group_id"` // 0=不绑定
@@ -128,7 +128,7 @@ func (d *Deps) AdminCreatePlan(c *gin.Context) {
 		sortOrder = *req.SortOrder
 	}
 	plan := models.Plan{
-		Name: req.Name, Description: req.Description, PriceCents: req.PriceCents, TrafficGB: req.TrafficGB,
+		Name: req.Name, Description: req.Description, PriceCents: *req.PriceCents, TrafficGB: req.TrafficGB,
 		DurationDays:      req.DurationDays,
 		PermissionGroupID: req.PermissionGroupID, SortOrder: sortOrder, IsFeatured: req.IsFeatured,
 		Purchasable: purchasable, Renewable: renewable,

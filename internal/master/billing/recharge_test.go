@@ -112,18 +112,20 @@ func TestRechargeAndPlanPendingOrderIsolation(t *testing.T) {
 	assert.Equal(t, int64(5000), rechargeOrder.AmountCents)
 
 	// 2.5 金额不匹配或非正数时必须拒绝结算
-	_, err = orderSvc.CompleteRechargeOrder(rechargeOrder.OrderNo, "mockpay", "EXT-BAD", 0)
+	_, _, err = orderSvc.CompleteRechargeOrder(rechargeOrder.OrderNo, "mockpay", "EXT-BAD", 0)
 	assert.ErrorIs(t, err, ErrAmountMismatch)
-	_, err = orderSvc.CompleteRechargeOrder(rechargeOrder.OrderNo, "mockpay", "EXT-BAD", 100)
+	_, _, err = orderSvc.CompleteRechargeOrder(rechargeOrder.OrderNo, "mockpay", "EXT-BAD", 100)
 	assert.ErrorIs(t, err, ErrAmountMismatch)
 
 	// 3. 结算充值订单并验证幂等性
-	settled, err := orderSvc.CompleteRechargeOrder(rechargeOrder.OrderNo, "mockpay", "EXT-999", 5000)
+	settled, settledNow, err := orderSvc.CompleteRechargeOrder(rechargeOrder.OrderNo, "mockpay", "EXT-999", 5000)
 	require.NoError(t, err)
+	assert.True(t, settledNow)
 	assert.Equal(t, models.OrderPaid, settled.Status)
 
-	settledAgain, err := orderSvc.CompleteRechargeOrder(rechargeOrder.OrderNo, "mockpay", "EXT-999", 5000)
+	settledAgain, settledAgainNow, err := orderSvc.CompleteRechargeOrder(rechargeOrder.OrderNo, "mockpay", "EXT-999", 5000)
 	require.NoError(t, err)
+	assert.False(t, settledAgainNow)
 	assert.Equal(t, settled.ID, settledAgain.ID)
 
 	var refreshed models.User

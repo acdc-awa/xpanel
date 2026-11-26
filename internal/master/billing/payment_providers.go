@@ -81,7 +81,7 @@ func (p *GiftCardProvider) Info() contracts.PaymentChannelInfo {
 		Description:      "输入充值卡密，核销后按面值即时计入账户余额",
 		FlowType:         contracts.PaymentFlowSync,
 		SupportsRecharge: true,
-		SupportsPlanPay:  true,
+		SupportsPlanPay:  false,
 		RequiresAmount:   false,
 		Enabled:          true,
 	}

@@ -9,9 +9,7 @@ import {
   CsButton,
   CsColumnLayout,
   CsContainer,
-  CsFormField,
   CsHeader,
-  CsInput,
   CsLink,
   CsSpinner,
   CsSpaceBetween,
@@ -34,10 +32,9 @@ const paying = ref(false)
 const cancelling = ref(false)
 const order = ref<Order | null>(null)
 const balanceCents = ref(0)
-const availableMethods = ref<string[]>(['balance', 'gift_card'])
+const availableMethods = ref<string[]>(['balance'])
 const channels = ref<PaymentChannelInfo[]>([])
 const selectedMethod = ref<string>('balance')
-const giftCode = ref('')
 const rechargeModalOpen = ref(false)
 const payUrl = ref('')
 const qrCodeText = ref('')
@@ -96,8 +93,8 @@ async function load(silent = false) {
         } else if (availableMethods.value.length > 0) {
           selectedMethod.value = availableMethods.value[0]
         }
-      } else if (!balanceEnough.value && availableMethods.value.includes('gift_card')) {
-        selectedMethod.value = 'gift_card'
+      } else {
+        selectedMethod.value = 'balance'
       }
     }
   } catch (e: unknown) {
@@ -163,23 +160,14 @@ watch(orderNo, () => {
   payUrl.value = ''
   qrCodeText.value = ''
   order.value = null
-  giftCode.value = ''
   load()
 })
 
 async function handlePay() {
   if (!order.value || order.value.status !== 'pending') return
-  if (selectedMethod.value === 'gift_card' && !giftCode.value.trim()) {
-    toast.warning('请输入卡密')
-    return
-  }
   paying.value = true
   try {
-    const res = await payOrder(
-      order.value.order_no,
-      selectedMethod.value,
-      selectedMethod.value === 'gift_card' ? giftCode.value.trim() : undefined,
-    )
+    const res = await payOrder(order.value.order_no, selectedMethod.value)
     const payload = res.data.data
     if (payload.paid) {
       order.value = payload.order
@@ -336,23 +324,7 @@ onUnmounted(() => {
                   </CsBadge>
                 </CsSpaceBetween>
                 <CsBox v-if="!balanceEnough" variant="small" color="text-body-secondary">
-                  余额不足，还差 {{ formatMoney(diffCents) }}
-                </CsBox>
-              </button>
-
-              <button
-                v-if="!isRecharge && availableMethods.includes('gift_card')"
-                type="button"
-                class="method-card"
-                :class="{ active: selectedMethod === 'gift_card' }"
-                @click="selectedMethod = 'gift_card'"
-              >
-                <CsSpaceBetween direction="horizontal" size="xs" align-items="center">
-                  <strong>卡密充值并支付</strong>
-                  <CsBadge color="blue">自动抵扣</CsBadge>
-                </CsSpaceBetween>
-                <CsBox variant="small" color="text-body-secondary">
-                  卡密核销后自动充入余额并完成订单支付，多余金额保留在账户余额中
+                  余额不足，还差 {{ formatMoney(diffCents) }}，请先充值后使用余额完成支付
                 </CsBox>
               </button>
 
@@ -374,9 +346,13 @@ onUnmounted(() => {
               </button>
             </div>
 
-            <CsFormField v-if="selectedMethod === 'gift_card'" label="输入卡密">
-              <CsInput v-model="giftCode" placeholder="请输入礼品卡 / 充值卡密" />
-            </CsFormField>
+            <CsAlert
+              v-if="!isRecharge && !balanceEnough"
+              type="warning"
+              :header="`账户余额不足，还差 ${formatMoney(diffCents)}`"
+            >
+              请先通过充值入口（如卡密兑换）补足账户余额，到账后即可完成订单支付。
+            </CsAlert>
 
             <CsAlert v-if="payUrl" type="info" header="已生成支付链接">
               请在新窗口完成支付；如未自动跳转，可
@@ -393,25 +369,23 @@ onUnmounted(() => {
 
             <CsSpaceBetween direction="horizontal" size="s">
               <CsButton
+                v-if="!isRecharge && !balanceEnough"
                 variant="primary"
+                @click="rechargeModalOpen = true"
+              >
+                立即充值
+              </CsButton>
+              <CsButton
+                :variant="!isRecharge && !balanceEnough ? 'normal' : 'primary'"
                 :loading="paying"
                 :disabled="selectedMethod === 'balance' && !balanceEnough"
                 @click="handlePay"
               >
                 {{
-                  selectedMethod === 'balance'
-                    ? `确认支付 ${formatMoney(order.amount_cents)}`
-                    : selectedMethod === 'gift_card'
-                      ? (isRecharge ? '确认兑换' : '核销卡密并支付')
-                      : `立即支付 ${formatMoney(order.amount_cents)}`
+                  isRecharge
+                    ? `立即支付 ${formatMoney(order.amount_cents)}`
+                    : `确认支付 ${formatMoney(order.amount_cents)}`
                 }}
-              </CsButton>
-              <CsButton
-                v-if="!isRecharge && !balanceEnough"
-                variant="normal"
-                @click="rechargeModalOpen = true"
-              >
-                去充值
               </CsButton>
               <CsButton variant="normal" :loading="cancelling" @click="handleCancel">
                 取消订单

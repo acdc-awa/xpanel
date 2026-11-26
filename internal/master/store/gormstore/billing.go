@@ -127,9 +127,9 @@ func (s *BillingStore) ClearSubscription(ctx context.Context, userID uint64) err
 func (s *BillingStore) FindRecentPaidOrder(ctx context.Context, userID, planID uint64, since time.Time) (*models.Order, error) {
 	var o models.Order
 	err := s.with(ctx).
-		Where("user_id = ? AND plan_id = ? AND status = ? AND created_at >= ?",
-			userID, planID, models.OrderPaid, since).
-		Order("id DESC").First(&o).Error
+		Where("user_id = ? AND plan_id = ? AND order_type = ? AND status = ? AND paid_at >= ?",
+			userID, planID, models.OrderTypePlan, models.OrderPaid, since).
+		Order("paid_at DESC, id DESC").First(&o).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -194,7 +194,9 @@ func (s *BillingStore) UpdateOrderPaymentInfo(ctx context.Context, id uint64, me
 	if payPayload != "" {
 		updates["pay_payload"] = payPayload
 	}
-	return s.with(ctx).Model(&models.Order{}).Where("id = ?", id).Updates(updates).Error
+	return s.with(ctx).Model(&models.Order{}).
+		Where("id = ? AND status = ?", id, models.OrderPending).
+		Updates(updates).Error
 }
 
 func (s *BillingStore) MarkOrderPaid(ctx context.Context, id uint64, method, tradeNo string, paidAt time.Time) (bool, error) {
@@ -212,6 +214,23 @@ func (s *BillingStore) MarkOrderPaid(ctx context.Context, id uint64, method, tra
 	return res.RowsAffected == 1, res.Error
 }
 
+func (s *BillingStore) ReviveAndMarkOrderPaid(ctx context.Context, id uint64, method, tradeNo string, paidAt time.Time) (bool, error) {
+	updates := map[string]any{
+		"status":         models.OrderPaid,
+		"payment_method": method,
+		"paid_at":        paidAt,
+		"cancel_reason":  "",
+		"cancelled_at":   nil,
+	}
+	if tradeNo != "" {
+		updates["trade_no"] = tradeNo
+	}
+	res := s.with(ctx).Model(&models.Order{}).
+		Where("id = ? AND status = ? AND cancel_reason = ?", id, models.OrderCancelled, "timeout").
+		Updates(updates)
+	return res.RowsAffected == 1, res.Error
+}
+
 func (s *BillingStore) CancelOrder(ctx context.Context, id uint64, reason string, at time.Time) (bool, error) {
 	res := s.with(ctx).Model(&models.Order{}).
 		Where("id = ? AND status = ?", id, models.OrderPending).
@@ -221,6 +240,17 @@ func (s *BillingStore) CancelOrder(ctx context.Context, id uint64, reason string
 			"cancelled_at":  at,
 		})
 	return res.RowsAffected == 1, res.Error
+}
+
+func (s *BillingStore) CancelPendingPlanOrdersByUser(ctx context.Context, userID uint64, reason string, at time.Time) (int64, error) {
+	res := s.with(ctx).Model(&models.Order{}).
+		Where("user_id = ? AND order_type = ? AND status = ?", userID, models.OrderTypePlan, models.OrderPending).
+		Updates(map[string]any{
+			"status":        models.OrderCancelled,
+			"cancel_reason": reason,
+			"cancelled_at":  at,
+		})
+	return res.RowsAffected, res.Error
 }
 
 func (s *BillingStore) ExpirePendingOrders(ctx context.Context, now time.Time) (int64, error) {
@@ -236,10 +266,24 @@ func (s *BillingStore) ExpirePendingOrders(ctx context.Context, now time.Time) (
 
 func (s *BillingStore) ListOrdersByUser(ctx context.Context, userID uint64, limit int) ([]models.Order, error) {
 	var list []models.Order
-	if err := s.with(ctx).Where("user_id = ?", userID).Order("id DESC").Limit(limit).Find(&list).Error; err != nil {
+	if err := s.with(ctx).Where("user_id = ?", userID).Order("COALESCE(paid_at, created_at) DESC, id DESC").Limit(limit).Find(&list).Error; err != nil {
 		return nil, err
 	}
 	return list, nil
+}
+
+func (s *BillingStore) ListOrdersByUserPaged(ctx context.Context, userID uint64, page, size int) ([]models.Order, int64, error) {
+	q := s.with(ctx).Model(&models.Order{}).Where("user_id = ?", userID)
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var list []models.Order
+	if err := q.Order("COALESCE(paid_at, created_at) DESC, id DESC").
+		Offset((page - 1) * size).Limit(size).Find(&list).Error; err != nil {
+		return nil, 0, err
+	}
+	return list, total, nil
 }
 
 func (s *BillingStore) CreateGiftCard(ctx context.Context, card *models.GiftCard) error {
@@ -249,6 +293,14 @@ func (s *BillingStore) CreateGiftCard(ctx context.Context, card *models.GiftCard
 func (s *BillingStore) LockGiftCardByCode(ctx context.Context, code string) (*models.GiftCard, error) {
 	var card models.GiftCard
 	if err := db.LockForUpdate(s.with(ctx)).Where("code = ?", code).First(&card).Error; err != nil {
+		return nil, err
+	}
+	return &card, nil
+}
+
+func (s *BillingStore) LockGiftCardByID(ctx context.Context, id uint64) (*models.GiftCard, error) {
+	var card models.GiftCard
+	if err := db.LockForUpdate(s.with(ctx)).First(&card, id).Error; err != nil {
 		return nil, err
 	}
 	return &card, nil
@@ -271,13 +323,18 @@ func (s *BillingStore) GetGiftCard(ctx context.Context, id uint64) (*models.Gift
 	return &card, nil
 }
 
-func (s *BillingStore) DisableGiftCard(ctx context.Context, id uint64) error {
-	return s.with(ctx).Model(&models.GiftCard{}).Where("id = ?", id).
-		Update("status", models.GiftCardDisabled).Error
+func (s *BillingStore) DisableGiftCard(ctx context.Context, id uint64) (bool, error) {
+	res := s.with(ctx).Model(&models.GiftCard{}).
+		Where("id = ? AND status != ?", id, models.GiftCardUsed).
+		Update("status", models.GiftCardDisabled)
+	return res.RowsAffected == 1, res.Error
 }
 
-func (s *BillingStore) DeleteGiftCard(ctx context.Context, id uint64) error {
-	return s.with(ctx).Delete(&models.GiftCard{}, id).Error
+func (s *BillingStore) DeleteGiftCard(ctx context.Context, id uint64) (bool, error) {
+	res := s.with(ctx).
+		Where("id = ? AND status != ?", id, models.GiftCardUsed).
+		Delete(&models.GiftCard{})
+	return res.RowsAffected == 1, res.Error
 }
 
 func (s *BillingStore) ListGiftCards(ctx context.Context, query contracts.GiftCardQuery) ([]models.GiftCard, int64, error) {

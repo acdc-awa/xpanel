@@ -156,8 +156,9 @@ func TestPayUserOrderNonPendingStatusGuard(t *testing.T) {
 	// 1. 已支付充值单：重复调 PayUserOrder 幂等返回 200 且不调 Initiate
 	paidOrder, err := deps.Order.CreateRechargeOrder(user.ID, "stubpay", 2000, false)
 	require.NoError(t, err)
-	_, err = deps.Order.CompleteRechargeOrder(paidOrder.OrderNo, "stubpay", "T-PAID", 2000)
+	_, settledNow, err := deps.Order.CompleteRechargeOrder(paidOrder.OrderNo, "stubpay", "T-PAID", 2000)
 	require.NoError(t, err)
+	assert.True(t, settledNow)
 
 	wPaid := callUserJSON(deps.PayUserOrder, user.ID, http.MethodPost, "/user/orders/"+paidOrder.OrderNo+"/pay",
 		gin.Params{{Key: "orderNo", Value: paidOrder.OrderNo}},
@@ -228,10 +229,13 @@ func TestPaymentCallbackAmountAndStatusValidation(t *testing.T) {
 	assert.Equal(t, int64(5000), u.BalanceCents)
 }
 
-// TestPlanCheckoutHidesThirdPartyProviders 回归：套餐收银台现阶段只暴露余额与卡密渠道。
+// TestPlanCheckoutHidesThirdPartyProviders 回归：两段式资金流下套餐收银台仅暴露账户余额渠道，且禁止直接传 gift_card 支付套餐单。
 func TestPlanCheckoutHidesThirdPartyProviders(t *testing.T) {
 	online := &stubOnlineProvider{id: "stubpay", supportsPlanPay: true}
 	db, deps, user := setupOrderAPITest(t, online)
+
+	cards, err := deps.GiftCard.BatchGenerate(1, 1, "卡密测试", 2000, nil)
+	require.NoError(t, err)
 
 	plan := models.Plan{Name: "月付", PriceCents: 1000, TrafficGB: 10, DurationDays: 30, Purchasable: true}
 	require.NoError(t, db.Create(&plan).Error)
@@ -248,7 +252,25 @@ func TestPlanCheckoutHidesThirdPartyProviders(t *testing.T) {
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.ElementsMatch(t, []string{models.PaymentMethodBalance, models.PaymentMethodGiftCard}, resp.Data.AvailableMethods)
+	assert.ElementsMatch(t, []string{models.PaymentMethodBalance}, resp.Data.AvailableMethods)
+
+	// 尝试用 gift_card 支付套餐订单必须被拒，卡密不核销、余额不变、订单仍为 pending
+	wGift := callUserJSON(deps.PayUserOrder, user.ID, http.MethodPost, "/user/orders/"+planOrder.OrderNo+"/pay",
+		gin.Params{{Key: "orderNo", Value: planOrder.OrderNo}},
+		map[string]any{"method": models.PaymentMethodGiftCard, "code": cards[0].Code})
+	assert.Equal(t, http.StatusBadRequest, wGift.Code, wGift.Body.String())
+
+	var gotCard models.GiftCard
+	require.NoError(t, db.First(&gotCard, cards[0].ID).Error)
+	assert.Equal(t, models.GiftCardUnused, gotCard.Status)
+
+	var gotUser models.User
+	require.NoError(t, db.First(&gotUser, user.ID).Error)
+	assert.Equal(t, int64(0), gotUser.BalanceCents)
+
+	var gotOrder models.Order
+	require.NoError(t, db.First(&gotOrder, planOrder.ID).Error)
+	assert.Equal(t, models.OrderPending, gotOrder.Status)
 }
 
 func TestPayUserOrder_WritesAuditLog(t *testing.T) {

@@ -196,31 +196,49 @@ func (s *GiftCardService) ListCards(page, size int, status, search string) ([]mo
 // 已兑换的卡不能作废（余额已经发出去了，作废只会造成账实不符）；重复作废幂等。
 func (s *GiftCardService) Disable(cardID uint64) error {
 	ctx := context.Background()
-	card, err := s.store.GetGiftCard(ctx, cardID)
-	if err != nil {
-		return errors.New("礼品卡不存在")
-	}
-	switch card.Status {
-	case models.GiftCardUsed:
-		return errors.New("已使用的礼品卡不可作废")
-	case models.GiftCardDisabled:
+	return s.store.Transaction(ctx, func(tx contracts.BillingStore) error {
+		card, err := tx.LockGiftCardByID(ctx, cardID)
+		if err != nil {
+			return errors.New("礼品卡不存在")
+		}
+		switch card.Status {
+		case models.GiftCardUsed:
+			return errors.New("已使用的礼品卡不可作废")
+		case models.GiftCardDisabled:
+			return nil
+		}
+		ok, err := tx.DisableGiftCard(ctx, cardID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("已使用的礼品卡不可作废")
+		}
 		return nil
-	}
-	return s.store.DisableGiftCard(ctx, cardID)
+	})
 }
 
 // Purge 彻底删除礼品卡（管理员确认后的第二动作）：只允许未使用/已作废。
 // 已兑换的卡必须留痕——余额流水仍指向它，删掉就断了账。
 func (s *GiftCardService) Purge(cardID uint64) error {
 	ctx := context.Background()
-	card, err := s.store.GetGiftCard(ctx, cardID)
-	if err != nil {
-		return errors.New("礼品卡不存在")
-	}
-	if card.Status == models.GiftCardUsed {
-		return errors.New("已使用的礼品卡不可删除")
-	}
-	return s.store.DeleteGiftCard(ctx, cardID)
+	return s.store.Transaction(ctx, func(tx contracts.BillingStore) error {
+		card, err := tx.LockGiftCardByID(ctx, cardID)
+		if err != nil {
+			return errors.New("礼品卡不存在")
+		}
+		if card.Status == models.GiftCardUsed {
+			return errors.New("已使用的礼品卡不可删除")
+		}
+		ok, err := tx.DeleteGiftCard(ctx, cardID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("已使用的礼品卡不可删除")
+		}
+		return nil
+	})
 }
 
 // ListBalanceLogs 查询用户余额流水。

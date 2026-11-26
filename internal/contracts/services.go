@@ -90,11 +90,12 @@ type TrafficService interface {
 // OrderService 订单/余额支付服务接口。
 type OrderService interface {
 	ListByUser(userID uint64) ([]models.Order, error)
+	ListByUserPaged(userID uint64, page, size int) ([]models.Order, int64, error)
 	PayWithBalance(userID, planID uint64) (*models.Order, error)
 	CreateOrder(userID, planID uint64, replacePending bool) (*models.Order, error)
 	CreateRechargeOrder(userID uint64, channel string, amountCents int64, replacePending bool) (*models.Order, error)
 	UpdateOrderPaymentInfo(orderID uint64, method, channel, tradeNo, payPayload string) error
-	CompleteRechargeOrder(orderNo, channel, tradeNo string, paidAmountCents int64) (*models.Order, error)
+	CompleteRechargeOrder(orderNo, channel, tradeNo string, paidAmountCents int64) (*models.Order, bool, error)
 	GetOrder(userID uint64, orderNo string) (*models.Order, error)
 	PayOrderWithBalance(userID uint64, orderNo string) (*models.Order, error)
 	CancelOrder(userID uint64, orderNo string) (*models.Order, error)

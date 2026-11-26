@@ -2,6 +2,7 @@ package api
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -10,61 +11,6 @@ import (
 	"github.com/acdc-awa/xpanel/internal/models"
 	"github.com/acdc-awa/xpanel/internal/pkg/util"
 )
-
-// UserRedeemGiftCard POST /api/v1/user/gift-cards/redeem —— 用户卡密兑换充值。
-func (d *Deps) UserRedeemGiftCard(c *gin.Context) {
-	uid := middleware.CurrentUser(c)
-	var req struct {
-		Code string `json:"code" binding:"required"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		util.BadRequest(c, "请输入卡密")
-		return
-	}
-
-	card, newBalance, err := d.GiftCard.Redeem(uid, req.Code)
-	if err != nil {
-		util.BadRequest(c, err.Error())
-		return
-	}
-
-	d.Audit.Log("user", uid, "gift_card.redeem", "兑换礼品卡 "+card.Code+" (+¥"+strconv.FormatFloat(float64(card.FaceValueCents)/100, 'f', 2, 64)+")", util.ClientIPFromContext(c))
-	util.OK(c, gin.H{
-		"face_value_cents": card.FaceValueCents,
-		"balance_cents":    newBalance,
-		"card_name":        card.Name,
-	})
-}
-
-// UserPayOrderByBalance POST /api/v1/user/orders/pay-balance —— 余额直付购买/续费套餐。
-func (d *Deps) UserPayOrderByBalance(c *gin.Context) {
-	uid := middleware.CurrentUser(c)
-	var req struct {
-		PlanID uint64 `json:"plan_id" binding:"required"`
-	}
-	if !util.BindJSON(c, &req) {
-		return
-	}
-
-	order, err := d.Order.PayWithBalance(uid, req.PlanID)
-	if err != nil {
-		util.BadRequest(c, err.Error())
-		return
-	}
-
-	// 用户热更新已由 Stage 5 事件驱动（billing 发布 OrderPaidEvent → 订阅方 SyncUsersToAll），
-	// 此处不再直调 Hub——任何新增支付路径自动获得同步能力。
-
-	ov := d.toOrderViews([]models.Order{*order})[0]
-	detail := "余额直付购买套餐"
-	if ov.PlanName != "" {
-		detail += "「" + ov.PlanName + "」"
-	}
-	d.Audit.Log("user", uid, "order.pay_balance", detail+" #"+strconv.FormatUint(req.PlanID, 10)+" (订单 #"+order.OrderNo+")", util.ClientIPFromContext(c))
-	util.OK(c, gin.H{
-		"order": ov,
-	})
-}
 
 // UserBalanceLogs GET /api/v1/user/balance-logs —— 个人余额变动明细。
 func (d *Deps) UserBalanceLogs(c *gin.Context) {
@@ -110,7 +56,7 @@ func (d *Deps) AdminGiftCards(c *gin.Context) {
 	nameByUsed := make(map[uint64]string, len(usedIDs))
 	if len(usedIDs) > 0 {
 		var users []models.User
-		if err := d.DB.Select("id", "email").Where("id IN ?", usedIDs).Find(&users).Error; err == nil {
+		if err := d.DB.Unscoped().Select("id", "email").Where("id IN ?", usedIDs).Find(&users).Error; err == nil {
 			for _, u := range users {
 				nameByUsed[u.ID] = u.Email
 			}
@@ -145,11 +91,18 @@ func (d *Deps) AdminBatchCreateGiftCards(c *gin.Context) {
 	}
 
 	var exp *time.Time
-	if req.ExpiresAt != "" {
-		t, err := time.Parse(time.RFC3339, req.ExpiresAt)
-		if err == nil {
-			exp = utcPtr(&t)
+	if trimmedExp := strings.TrimSpace(req.ExpiresAt); trimmedExp != "" {
+		t, err := time.Parse(time.RFC3339, trimmedExp)
+		if err != nil {
+			util.BadRequest(c, "过期时间格式无效")
+			return
 		}
+		utc := t.UTC()
+		if !utc.After(time.Now()) {
+			util.BadRequest(c, "过期时间必须晚于当前时间")
+			return
+		}
+		exp = &utc
 	}
 
 	adminID := middleware.CurrentUser(c)

@@ -106,11 +106,8 @@ const recordTabs = [
 const orders = ref<Order[]>([])
 const orderPage = ref(1)
 const orderPageSize = ref(10)
-const orderTotalPages = computed(() => Math.max(1, Math.ceil(orders.value.length / orderPageSize.value)))
-const pagedOrders = computed(() => {
-  const start = (orderPage.value - 1) * orderPageSize.value
-  return orders.value.slice(start, start + orderPageSize.value)
-})
+const orderTotal = ref(0)
+const orderTotalPages = computed(() => Math.max(1, Math.ceil(orderTotal.value / orderPageSize.value)))
 const orderStatusMap: Record<string, { className: string; text: string }> = {
   pending: { className: 'order-status-pending', text: '待支付' },
   paid: { className: 'order-status-paid', text: '已支付' },
@@ -123,6 +120,7 @@ const orderColumns: TableColumn[] = [
   { id: 'amount', header: '金额' },
   { id: 'payment_method', header: '支付方式' },
   { id: 'created_at', header: '创建时间' },
+  { id: 'paid_at', header: '支付时间' },
   { id: 'order_no', header: '订单号' },
   { id: 'actions', header: '操作', width: '1%' },
 ]
@@ -148,7 +146,7 @@ const logPageSize = ref(10)
 const logTotal = ref(0)
 const recordPageSizeOptions = [10, 20, 50].map((size) => ({ label: `${size} 条/页`, value: size }))
 const activeRecordTotal = computed(() =>
-  activeRecordTab.value === 'orders' ? orders.value.length : logTotal.value,
+  activeRecordTab.value === 'orders' ? orderTotal.value : logTotal.value,
 )
 const activeRecordPageSize = computed(() =>
   activeRecordTab.value === 'orders' ? orderPageSize.value : logPageSize.value,
@@ -159,6 +157,7 @@ function onRecordPageSizeChange(value: string | number | (string | number)[] | '
   if (activeRecordTab.value === 'orders') {
     orderPageSize.value = size
     orderPage.value = 1
+    void loadOrders()
   } else {
     logPageSize.value = size
     logPage.value = 1
@@ -167,6 +166,7 @@ function onRecordPageSizeChange(value: string | number | (string | number)[] | '
 }
 const logColumns: TableColumn[] = [
   { id: 'amount', header: '变动金额' },
+  { id: 'balance_after', header: '变动后余额' },
   { id: 'type', header: '类型' },
   { id: 'remark', header: '说明' },
   { id: 'created_at', header: '时间' },
@@ -174,11 +174,13 @@ const logColumns: TableColumn[] = [
 
 async function loadOrders() {
   try {
-    const { data } = await getMyOrders()
+    const { data } = await getMyOrders(orderPage.value, orderPageSize.value)
     if (data.code === 0) {
       orders.value = data.data.items
+      orderTotal.value = data.data.total ?? data.data.items.length
       if (orderPage.value > orderTotalPages.value) {
         orderPage.value = 1
+        await loadOrders()
       }
     }
   } catch {
@@ -735,7 +737,7 @@ async function onResetSubscribe() {
             <CsTable
               compact
               :wrap-lines="false"
-              :items="pagedOrders"
+              :items="orders"
               :columns="orderColumns"
               track-by="id"
               empty-text="暂无订单记录"
@@ -768,6 +770,10 @@ async function onResetSubscribe() {
               <template #cell-created_at="{ row }">
                 <span class="cell-mono">{{ formatDateTimeMinute(row.created_at) }}</span>
               </template>
+              <template #cell-paid_at="{ row }">
+                <span v-if="row.paid_at" class="cell-mono">{{ formatDateTimeMinute(row.paid_at) }}</span>
+                <span v-else class="cell-muted">—</span>
+              </template>
               <template #cell-actions="{ row }">
                 <div v-if="row.status === 'pending'" class="order-actions">
                   <CsButton variant="primary" :wrap-text="false" @click="router.push(`/checkout/${row.order_no}`)">
@@ -781,18 +787,19 @@ async function onResetSubscribe() {
               </template>
             </CsTable>
 
-            <div v-if="orders.length > 0" class="record-footer-bar">
+            <div v-if="orderTotal > 0" class="record-footer-bar">
               <CsPagination
                 v-model:current-page="orderPage"
                 v-model:page-size="orderPageSize"
-                :total="orders.length"
+                :total="orderTotal"
                 :page-sizes="[10, 20, 50]"
                 layout="prev, pager, next"
                 simple
                 class="record-footer-pager"
-                @size-change="orderPage = 1"
+                @current-change="loadOrders"
+                @size-change="() => { orderPage = 1; loadOrders() }"
               />
-              <span class="record-total record-footer-total">共 {{ orders.length }} 条</span>
+              <span class="record-total record-footer-total">共 {{ orderTotal }} 条</span>
             </div>
           </CsSpaceBetween>
         </div>
@@ -821,6 +828,9 @@ async function onResetSubscribe() {
                 <span class="log-amount cell-mono" :class="{ 'is-plus': row.amount_cents > 0 }">
                   {{ formatSignedMoney(row.amount_cents) }}
                 </span>
+              </template>
+              <template #cell-balance_after="{ row }">
+                <span class="cell-mono">{{ formatMoney(row.balance_after) }}</span>
               </template>
               <template #cell-created_at="{ row }">
                 <span class="cell-mono">{{ formatDateTimeMinute(row.created_at) }}</span>

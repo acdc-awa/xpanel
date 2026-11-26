@@ -68,8 +68,9 @@ func TestBillingStore_GiftCardListAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LockGiftCardByCode: %v", err)
 	}
-	if err := store.DeleteGiftCard(ctx, card.ID); err != nil {
-		t.Fatalf("DeleteGiftCard: %v", err)
+	ok, err := store.DeleteGiftCard(ctx, card.ID)
+	if err != nil || !ok {
+		t.Fatalf("DeleteGiftCard: ok=%v err=%v", ok, err)
 	}
 	if _, err := store.GetGiftCard(ctx, card.ID); err == nil {
 		t.Fatal("删除后 GetGiftCard 应报错")

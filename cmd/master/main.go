@@ -171,6 +171,7 @@ func main() {
 	trafficSvc.StartTrafficResetCron(context.Background())
 	trafficSvc.StartRetentionCron(context.Background())
 	orderSvc := billing.NewOrderService(billingStore)
+	orderSvc.StartExpireCron(context.Background())
 	// 订阅周期处置：到期自动续费/到期退订（每分钟）+ 流量耗尽自动续费（每 5 分钟）
 	autoRenewSvc := billing.NewAutoRenewService(database, orderSvc)
 	autoRenewSvc.StartCron(context.Background())

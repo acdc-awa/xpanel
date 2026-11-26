@@ -1,14 +1,6 @@
 import { http } from './http'
 import type { ApiResp, BalanceLog, GiftCard } from './types'
 
-// 用户端：卡密兑换
-export function redeemGiftCard(code: string) {
-  return http.post<ApiResp<{ face_value_cents: number; balance_cents: number; card_name: string }>>(
-    '/user/gift-cards/redeem',
-    { code },
-  )
-}
-
 // 用户端：查询余额流水
 export function getMyBalanceLogs(page = 1, size = 20) {
   return http.get<ApiResp<{ items: BalanceLog[]; total: number; page: number; size: number }>>(

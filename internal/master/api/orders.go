@@ -63,7 +63,7 @@ func (d *Deps) toOrderViews(orders []models.Order) []orderView {
 	emailByID := make(map[uint64]string, len(userIDs))
 	if len(userIDs) > 0 {
 		var users []models.User
-		if err := d.DB.Select("id, email").Where("id IN ?", userIDs).Find(&users).Error; err == nil {
+		if err := d.DB.Unscoped().Select("id, email").Where("id IN ?", userIDs).Find(&users).Error; err == nil {
 			for _, u := range users {
 				emailByID[u.ID] = u.Email
 			}
@@ -107,15 +107,32 @@ func (d *Deps) toOrderViews(orders []models.Order) []orderView {
 	return items
 }
 
-// UserOrders GET /api/v1/user/orders —— 我的订单（余额直付记录，只读）。
+// UserOrders GET /api/v1/user/orders —— 我的订单（支持服务端分页，按成交/下单时间倒序）。
 func (d *Deps) UserOrders(c *gin.Context) {
 	uid := middleware.CurrentUser(c)
-	list, err := d.Order.ListByUser(uid)
+	defaultSize := 50
+	if c.Query("page") != "" || c.Query("size") != "" {
+		defaultSize = 20
+	}
+	page := atoiDefault(c.Query("page"), 1)
+	size := atoiDefault(c.Query("size"), defaultSize)
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = defaultSize
+	}
+	list, total, err := d.Order.ListByUserPaged(uid, page, size)
 	if err != nil {
 		util.ServerError(c, "查询失败")
 		return
 	}
-	util.OK(c, gin.H{"items": d.toOrderViews(list)})
+	util.OK(c, gin.H{
+		"items": d.toOrderViews(list),
+		"total": total,
+		"page":  page,
+		"size":  size,
+	})
 }
 
 // AdminOrders GET /api/v1/admin/orders —— 订单列表（分页，只读支付记录）。
@@ -136,11 +153,10 @@ func (d *Deps) AdminOrders(c *gin.Context) {
 		q = q.Where("status = ?", st)
 	}
 	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
-		// 用子查询匹配邮箱，避免把命中的用户 ID 全量拉回再拼 IN：
-		// 关键词命中大量用户时会生成超长占位符列表（SQLite 变量上限）且多一次往返。
+		// 用子查询匹配邮箱（含已软删用户的历史订单），避免把命中的用户 ID 全量拉回再拼 IN
 		pat := "%" + kw + "%"
 		q = q.Where(
-			"(order_no LIKE ? OR user_id IN (SELECT id FROM users WHERE email LIKE ? AND deleted_at IS NULL))",
+			"(order_no LIKE ? OR user_id IN (SELECT id FROM users WHERE email LIKE ?))",
 			pat, pat,
 		)
 	}
@@ -150,7 +166,7 @@ func (d *Deps) AdminOrders(c *gin.Context) {
 		return
 	}
 	var list []models.Order
-	if err := q.Order("id DESC").Offset((page - 1) * size).Limit(size).Find(&list).Error; err != nil {
+	if err := q.Order("COALESCE(paid_at, created_at) DESC, id DESC").Offset((page - 1) * size).Limit(size).Find(&list).Error; err != nil {
 		util.ServerError(c, "查询失败")
 		return
 	}
@@ -214,8 +230,8 @@ func (d *Deps) enabledChannelsForPurpose(purpose string) []contracts.PaymentChan
 				continue
 			}
 		case "plan":
-			// 当前阶段收敛为「先充值进余额，再余额购套餐」，套餐收银台仅开放内置余额与卡密渠道
-			if !info.SupportsPlanPay || (info.ID != models.PaymentMethodBalance && info.ID != models.PaymentMethodGiftCard) {
+			// 严格两段式资金流：外部资产仅经充值入口进余额，套餐消费只走账户余额
+			if !info.SupportsPlanPay || info.ID != models.PaymentMethodBalance {
 				continue
 			}
 		}
@@ -374,7 +390,7 @@ func (d *Deps) PayUserOrder(c *gin.Context) {
 		return
 	}
 
-	// 充值订单支付分支：走标准 PaymentProvider 插件（仅允许需要指定金额的在线渠道）
+	// 充值订单支付分支：走标准 PaymentProvider 插件（仅允许需要指定金额的在线渠道，按订单号加锁防双击重复建单）
 	if order.OrderType == models.OrderTypeRecharge {
 		if method == models.PaymentMethodBalance {
 			util.BadRequest(c, "充值订单不支持余额支付")
@@ -389,6 +405,41 @@ func (d *Deps) PayUserOrder(c *gin.Context) {
 			util.BadRequest(c, "该渠道仅支持通过充值入口直接兑换，不能用于支付待支付充值订单")
 			return
 		}
+
+		unlock := d.lockOrderPay(orderNo)
+		defer unlock()
+
+		order, err = d.Order.GetOrder(uid, orderNo)
+		if err != nil {
+			handleOrderPayError(c, err)
+			return
+		}
+		if order.Status == models.OrderPaid {
+			views := d.toOrderViews([]models.Order{*order})
+			util.OK(c, gin.H{"order": views[0], "paid": true})
+			return
+		}
+		if order.Status != models.OrderPending {
+			util.BadRequest(c, billing.ErrOrderNotPending.Error())
+			return
+		}
+		if order.PayPayload != "" && order.PaymentChannel == method {
+			var cached contracts.PaymentInitiateResult
+			if json.Unmarshal([]byte(order.PayPayload), &cached) == nil &&
+				(cached.PayURL != "" || cached.QRCode != "" || cached.HTML != "") {
+				views := d.toOrderViews([]models.Order{*order})
+				util.OK(c, gin.H{
+					"order":   views[0],
+					"paid":    false,
+					"flow":    cached.Flow,
+					"pay_url": cached.PayURL,
+					"qr_code": cached.QRCode,
+					"html":    cached.HTML,
+				})
+				return
+			}
+		}
+
 		res, err := provider.Initiate(c.Request.Context(), contracts.PaymentInitiateRequest{
 			Order:  order,
 			UserID: uid,
@@ -399,12 +450,14 @@ func (d *Deps) PayUserOrder(c *gin.Context) {
 			return
 		}
 		if res.Paid {
-			settled, err := d.Order.CompleteRechargeOrder(orderNo, method, res.TradeNo, order.AmountCents)
+			settled, settledNow, err := d.Order.CompleteRechargeOrder(orderNo, method, res.TradeNo, order.AmountCents)
 			if err != nil {
 				handleOrderPayError(c, err)
 				return
 			}
-			d.auditRechargeCompleted(c, "user", uid, settled, method)
+			if settledNow {
+				d.auditRechargeCompleted(c, "user", uid, settled, method)
+			}
 			views := d.toOrderViews([]models.Order{*settled})
 			util.OK(c, gin.H{"order": views[0], "paid": true, "flow": res.Flow})
 			return
@@ -437,40 +490,8 @@ func (d *Deps) PayUserOrder(c *gin.Context) {
 		views := d.toOrderViews([]models.Order{*paidOrder})
 		d.auditPlanOrderPaid(c, uid, paidOrder, views[0])
 		util.OK(c, gin.H{"order": views[0], "paid": true})
-	case models.PaymentMethodGiftCard:
-		code := strings.TrimSpace(req.Code)
-		if code == "" {
-			util.BadRequest(c, "请输入卡密")
-			return
-		}
-		// 先核销卡密充入余额（同时生成充值订单），再尝试用余额完成套餐订单扣款
-		card, _, err := d.GiftCard.Redeem(uid, code)
-		if err != nil {
-			util.BadRequest(c, err.Error())
-			return
-		}
-		d.auditGiftCardRedeemed(c, uid, card, orderNo)
-		paidOrder, err := d.Order.PayOrderWithBalance(uid, orderNo)
-		if err != nil {
-			if errors.Is(err, billing.ErrInsufficientBalance) {
-				var user models.User
-				_ = d.DB.Select("balance_cents").Where("id = ?", uid).First(&user).Error
-				c.JSON(http.StatusPaymentRequired, gin.H{
-					"code":          http.StatusPaymentRequired,
-					"message":       "卡密已充入余额，但当前余额仍不足以支付该订单",
-					"balance_cents": user.BalanceCents,
-					"paid":          false,
-				})
-				return
-			}
-			handleOrderPayError(c, err)
-			return
-		}
-		views := d.toOrderViews([]models.Order{*paidOrder})
-		d.auditPlanOrderPaid(c, uid, paidOrder, views[0])
-		util.OK(c, gin.H{"order": views[0], "paid": true})
 	default:
-		util.BadRequest(c, "不支持的支付方式")
+		util.BadRequest(c, "套餐订单仅支持账户余额支付，请先通过充值入口充值")
 	}
 }
 
@@ -488,13 +509,17 @@ func (d *Deps) PaymentCallback(c *gin.Context) {
 		return
 	}
 	if cb != nil && cb.Paid && cb.OrderNo != "" {
-		settled, err := d.Order.CompleteRechargeOrder(cb.OrderNo, channel, cb.TradeNo, cb.AmountCents)
+		settled, settledNow, err := d.Order.CompleteRechargeOrder(cb.OrderNo, channel, cb.TradeNo, cb.AmountCents)
 		if err != nil {
 			switch {
 			case errors.Is(err, billing.ErrAmountMismatch):
 				log.Printf("payment callback rejected (amount mismatch): channel=%s order_no=%s trade_no=%s paid_cents=%d",
 					channel, cb.OrderNo, cb.TradeNo, cb.AmountCents)
 				c.String(http.StatusBadRequest, "amount mismatch")
+			case errors.Is(err, billing.ErrChannelMismatch):
+				log.Printf("payment callback rejected (channel mismatch): channel=%s order_no=%s trade_no=%s",
+					channel, cb.OrderNo, cb.TradeNo)
+				c.String(http.StatusBadRequest, "channel mismatch")
 			case errors.Is(err, billing.ErrOrderNotPending), errors.Is(err, billing.ErrOrderNotFound):
 				log.Printf("payment callback rejected (order not pending): channel=%s order_no=%s trade_no=%s err=%v",
 					channel, cb.OrderNo, cb.TradeNo, err)
@@ -506,7 +531,9 @@ func (d *Deps) PaymentCallback(c *gin.Context) {
 			}
 			return
 		}
-		d.auditRechargeCompleted(c, "system", settled.UserID, settled, channel)
+		if settledNow {
+			d.auditRechargeCompleted(c, "system", settled.UserID, settled, channel)
+		}
 	}
 	status := http.StatusOK
 	body := "success"
@@ -530,6 +557,7 @@ func handleOrderPayError(c *gin.Context, err error) {
 		errors.Is(err, billing.ErrOrderExpired),
 		errors.Is(err, billing.ErrPlanNotFound),
 		errors.Is(err, billing.ErrAmountMismatch),
+		errors.Is(err, billing.ErrChannelMismatch),
 		errors.Is(err, billing.ErrUnsupportedOrderPay),
 		errors.Is(err, billing.ErrInvalidPlanSnapshot):
 		util.BadRequest(c, err.Error())
