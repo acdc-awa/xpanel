@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"strconv"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -56,6 +57,7 @@ var (
 	ErrChannelDisabled       = errors.New("该支付渠道暂未启用")
 	ErrAmountMismatch        = errors.New("支付金额与订单金额不一致")
 	ErrUnsupportedOrderPay   = errors.New("当前订单类型不支持该支付方式")
+	ErrInvalidPlanSnapshot   = errors.New("订单套餐快照无效")
 )
 
 // OrderPendingTTL 待支付订单默认有效期（30 分钟）。
@@ -376,11 +378,8 @@ func (s *OrderService) PayOrderWithBalance(userID uint64, orderNo string) (*mode
 			return ErrInsufficientBalance
 		}
 
-		plan, err := tx.GetPlan(ctx, o.PlanID)
+		plan, err := resolveOrderPlan(ctx, tx, o)
 		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrPlanNotFound
-			}
 			return err
 		}
 
@@ -438,6 +437,31 @@ func (s *OrderService) PayOrderWithBalance(userID uint64, orderNo string) (*mode
 		}
 	}
 	return order, nil
+}
+
+// resolveOrderPlan 按订单锁定的 PlanSnapshot 解析履约套餐（快照为空的历史旧单平滑回退 GetPlan）。
+func resolveOrderPlan(ctx context.Context, tx contracts.BillingStore, o *models.Order) (*models.Plan, error) {
+	if strings.TrimSpace(o.PlanSnapshot) != "" {
+		plan, err := models.ParsePlanOrderSnapshot(o.PlanSnapshot)
+		if err != nil {
+			return nil, ErrInvalidPlanSnapshot
+		}
+		if o.PlanID > 0 && plan.ID != o.PlanID {
+			return nil, ErrInvalidPlanSnapshot
+		}
+		if plan.Name == "" {
+			plan.Name = o.PlanName
+		}
+		return plan, nil
+	}
+	plan, err := tx.GetPlan(ctx, o.PlanID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrPlanNotFound
+		}
+		return nil, err
+	}
+	return plan, nil
 }
 
 // CancelOrder 用户手动取消待支付订单。

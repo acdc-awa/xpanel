@@ -144,3 +144,31 @@ func TestSubscribePathFallbackWhenDBInvalid(t *testing.T) {
 		t.Fatalf("非法存量 subscribe_path 应回退 /sub, got %q", got)
 	}
 }
+
+// TestAgentSettingsDefaults 验证节点上报周期默认值：report_interval=30s, heartbeat=5s, metrics=3s。
+func TestAgentSettingsDefaults(t *testing.T) {
+	db := newSiteTestDB(t)
+
+	if got := AgentReportIntervalSec(db); got != 30 {
+		t.Fatalf("default AgentReportIntervalSec = %d, want 30", got)
+	}
+	if got := AgentHeartbeatIntervalSec(db); got != 5 {
+		t.Fatalf("default AgentHeartbeatIntervalSec = %d, want 5", got)
+	}
+	if got := AgentMetricsIntervalSec(db); got != 3 {
+		t.Fatalf("default AgentMetricsIntervalSec = %d, want 3", got)
+	}
+	grp := AgentSettingsGroup(db)
+	if grp[SettingAgentReportInterval] != "30" {
+		t.Fatalf("AgentSettingsGroup[%s] = %q, want \"30\"", SettingAgentReportInterval, grp[SettingAgentReportInterval])
+	}
+
+	if err := SaveAgentSettingsGroup(db, map[string]string{
+		SettingAgentReportInterval: "60",
+	}); err != nil {
+		t.Fatalf("SaveAgentSettingsGroup: %v", err)
+	}
+	if got := AgentReportIntervalSec(db); got != 60 {
+		t.Fatalf("updated AgentReportIntervalSec = %d, want 60", got)
+	}
+}

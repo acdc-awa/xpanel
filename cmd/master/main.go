@@ -205,17 +205,7 @@ func main() {
 		go hub.PushPending(serverID)
 	}
 
-	// Stage 5 事件订阅：订单支付成功 → 热更新用户到所有在线节点（原 api 层直调 Hub 的收口）。
-	eventBus.Subscribe(contracts.EventOrderPaid, func(ctx context.Context, ev contracts.DomainEvent) error {
-		hub.SyncUsersToAll()
-		return nil
-	})
-
-	// 到期退订（清空套餐/权限组）→ 立即把用户从在线节点摘除，不必等 1 小时校准。
-	eventBus.Subscribe(contracts.EventSubscriptionCleared, func(ctx context.Context, ev contracts.DomainEvent) error {
-		hub.SyncUsersToAll()
-		return nil
-	})
+	subscribeHubEvents(eventBus, hub)
 
 	backupSvc, err := backup.New(cfg.DB.DSN, cfg.DB.Driver, cfg.Backup, auditSvc)
 	if err != nil {
@@ -297,6 +287,27 @@ func main() {
 	hub.Shutdown()
 	wg.Wait()
 	log.Println("已退出")
+}
+
+// subscribeHubEvents 绑定资金/订阅生命周期事件到节点网关（清理节流 + 热更新在线节点）。
+func subscribeHubEvents(eventBus *contracts.EventBus, hub *nodegate.Hub) {
+	if eventBus == nil || hub == nil {
+		return
+	}
+	eventBus.Subscribe(contracts.EventOrderPaid, func(ctx context.Context, ev contracts.DomainEvent) error {
+		if paid, ok := ev.(contracts.OrderPaidEvent); ok && paid.UserID > 0 {
+			hub.ClearEnforcedThrottle(paid.UserID)
+		}
+		hub.SyncUsersToAll()
+		return nil
+	})
+	eventBus.Subscribe(contracts.EventSubscriptionCleared, func(ctx context.Context, ev contracts.DomainEvent) error {
+		if cleared, ok := ev.(contracts.SubscriptionClearedEvent); ok && len(cleared.UserIDs) > 0 {
+			hub.ClearEnforcedThrottle(cleared.UserIDs...)
+		}
+		hub.SyncUsersToAll()
+		return nil
+	})
 }
 
 // cleanupUpdateMarker 清理容器自更新遗留的待确认标记与回滚备份

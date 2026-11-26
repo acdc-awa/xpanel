@@ -530,7 +530,8 @@ func handleOrderPayError(c *gin.Context, err error) {
 		errors.Is(err, billing.ErrOrderExpired),
 		errors.Is(err, billing.ErrPlanNotFound),
 		errors.Is(err, billing.ErrAmountMismatch),
-		errors.Is(err, billing.ErrUnsupportedOrderPay):
+		errors.Is(err, billing.ErrUnsupportedOrderPay),
+		errors.Is(err, billing.ErrInvalidPlanSnapshot):
 		util.BadRequest(c, err.Error())
 	default:
 		util.ServerError(c, "支付失败")

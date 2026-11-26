@@ -34,7 +34,7 @@ const (
 
 	// 节点上报周期（2026-09-01，设置页「节点上报」；agent_settings 消息下发到节点）。
 	// 缩短上报周期可加快超额/到期用户的踢除时效（配合事件驱动处置，最坏延迟≈上报周期）。
-	SettingAgentReportInterval    = "agent_report_interval"    // 流量上报周期（秒，默认 60）
+	SettingAgentReportInterval    = "agent_report_interval"    // 流量上报周期（秒，默认 30）
 	SettingAgentHeartbeatInterval = "agent_heartbeat_interval" // 节点状态心跳周期（秒，默认 5）
 	// SettingAgentMetricsInterval 快车道实时指标周期（秒，2026-11-01）：CPU/网速/连接数/
 	// 每用户速率单独走 metrics 帧，默认 3。旧 agent 忽略该设置，继续按 yaml 兜底。
@@ -130,9 +130,9 @@ func GetSetting(db *gorm.DB, key string) string {
 	return s.Value
 }
 
-// AgentReportIntervalSec 节点流量上报周期（秒；缺省 60，clamp 5–1800，与 agent 端 clamp 一致）。
+// AgentReportIntervalSec 节点流量上报周期（秒；缺省 30，clamp 5–1800，与 agent 端 clamp 一致）。
 func AgentReportIntervalSec(db *gorm.DB) int {
-	return clampIntervalSec(GetSetting(db, SettingAgentReportInterval), 60)
+	return clampIntervalSec(GetSetting(db, SettingAgentReportInterval), 30)
 }
 
 // AgentHeartbeatIntervalSec 节点状态心跳周期（秒；缺省 5，clamp 3–1800）。

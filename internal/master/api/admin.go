@@ -278,6 +278,7 @@ func (d *Deps) AdminCreateUser(c *gin.Context) {
 
 	// 用户变更 → 纯 gRPC 内存热更新在线节点（不重启 Xray 进程，秒级对齐）
 	if d.Hub != nil {
+		d.Hub.ClearEnforcedThrottle(user.ID)
 		d.Hub.SyncUsersToAll()
 	}
 
@@ -440,6 +441,7 @@ func (d *Deps) AdminUpdateUser(c *gin.Context) {
 	}
 	// 邮箱变更审计由中间件统一落库（envelope body 带新邮箱；旧→新对比待二期 diff）
 	if d.Hub != nil {
+		d.Hub.ClearEnforcedThrottle(user.ID)
 		d.Hub.SyncUsersToAll()
 	}
 	d.DB.First(&user, id)
@@ -488,6 +490,9 @@ func (d *Deps) AdminToggleUser(c *gin.Context) {
 		return
 	}
 	if d.Hub != nil {
+		if newStatus == models.StatusActive {
+			d.Hub.ClearEnforcedThrottle(user.ID)
+		}
 		d.Hub.SyncUsersToAll()
 	}
 	util.OK(c, gin.H{"id": id, "status": newStatus})
@@ -527,6 +532,7 @@ func (d *Deps) AdminResetUserTraffic(c *gin.Context) {
 	}
 	// 立即推送新账期 ID：节点收到后才会从此刻起按新账期打标
 	if d.Hub != nil {
+		d.Hub.ClearEnforcedThrottle(user.ID)
 		d.Hub.SyncUsersToAll()
 	}
 	util.OK(c, gin.H{"ok": true})
@@ -619,6 +625,7 @@ func (d *Deps) AdminDeleteUser(c *gin.Context) {
 		return
 	}
 	if d.Hub != nil {
+		d.Hub.ClearEnforcedThrottle(user.ID)
 		d.Hub.SyncUsersToAll()
 	}
 	util.OK(c, gin.H{"deleted": id})

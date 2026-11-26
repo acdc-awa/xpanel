@@ -248,6 +248,12 @@ func (d *Deps) AdminUpdatePlan(c *gin.Context) {
 				util.ServerError(c, "同步存量用户套餐数据失败")
 				return
 			}
+			if d.Hub != nil {
+				var uids []uint64
+				if err := d.DB.Model(&models.User{}).Where("plan_id = ?", plan.ID).Pluck("id", &uids).Error; err == nil && len(uids) > 0 {
+					d.Hub.ClearEnforcedThrottle(uids...)
+				}
+			}
 			d.TriggerUserChange()
 		}
 	}

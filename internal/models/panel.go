@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -215,20 +216,23 @@ type Plan struct {
 	UpdatedAt time.Time      `json:"updated_at"`
 }
 
+// OrderPlanSnapshot 订单上的套餐快照结构（JSON 序列化载体）。
+type OrderPlanSnapshot struct {
+	ID                uint64 `json:"id"`
+	Name              string `json:"name"`
+	PriceCents        int64  `json:"price_cents"`
+	TrafficGB         int64  `json:"traffic_gb"`
+	DurationDays      int    `json:"duration_days"`
+	PermissionGroupID uint64 `json:"permission_group_id"`
+}
+
 // PlanOrderSnapshot 订单上的套餐快照（JSON）。下单时点固化，套餐归档/改名后旧订单仍可
-// 展示「当时买的是什么」。仅作历史可读性用途，不参与计费判定（计费读用户行快照）。
+// 展示「当时买的是什么」，并在待支付订单履约时作为权益发放依据。
 func PlanOrderSnapshot(p *Plan) string {
 	if p == nil {
 		return ""
 	}
-	b, err := json.Marshal(struct {
-		ID                uint64 `json:"id"`
-		Name              string `json:"name"`
-		PriceCents        int64  `json:"price_cents"`
-		TrafficGB         int64  `json:"traffic_gb"`
-		DurationDays      int    `json:"duration_days"`
-		PermissionGroupID uint64 `json:"permission_group_id"`
-	}{
+	b, err := json.Marshal(OrderPlanSnapshot{
 		ID: p.ID, Name: p.Name, PriceCents: p.PriceCents, TrafficGB: p.TrafficGB,
 		DurationDays: p.DurationDays, PermissionGroupID: p.PermissionGroupID,
 	})
@@ -236,6 +240,25 @@ func PlanOrderSnapshot(p *Plan) string {
 		return ""
 	}
 	return string(b)
+}
+
+// ParsePlanOrderSnapshot 反序列化并校验订单套餐快照，还原为履约可用的 Plan 结构。
+func ParsePlanOrderSnapshot(raw string) (*Plan, error) {
+	var snap OrderPlanSnapshot
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		return nil, err
+	}
+	if snap.ID == 0 || snap.DurationDays <= 0 || snap.TrafficGB < 0 || snap.PriceCents < 0 {
+		return nil, errors.New("订单套餐快照缺少必要字段")
+	}
+	return &Plan{
+		ID:                snap.ID,
+		Name:              snap.Name,
+		PriceCents:        snap.PriceCents,
+		TrafficGB:         snap.TrafficGB,
+		DurationDays:      snap.DurationDays,
+		PermissionGroupID: snap.PermissionGroupID,
+	}, nil
 }
 
 // Order 订单（统一承载套餐订单与充值订单；支持 pending -> paid / cancelled 完整状态机）。

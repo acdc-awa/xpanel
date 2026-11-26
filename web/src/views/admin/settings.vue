@@ -119,7 +119,7 @@ const emptyCaptcha = (): CaptchaGroup => ({
   turnstile_secret_key_clear: '',
 })
 const emptyAgent = (): AgentGroup => ({
-  agent_report_interval: '60',
+  agent_report_interval: '30',
   agent_heartbeat_interval: '5',
   agent_metrics_interval: '3',
 })
@@ -204,9 +204,9 @@ const timezoneOptions = computed<string[]>(() => {
 
 // 节点上报周期：表单存字符串（与 settings 表一致），输入控件要数字——computed 桥接
 const agentReportSec = computed<number>({
-  get: () => Number(form.agent.agent_report_interval) || 60,
+  get: () => Number(form.agent.agent_report_interval) || 30,
   set: (v) => {
-    form.agent.agent_report_interval = String(v ?? 60)
+    form.agent.agent_report_interval = String(v ?? 30)
   },
 })
 // 订阅更新间隔（小时）：同上桥接，缺省 24

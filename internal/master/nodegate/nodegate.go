@@ -39,9 +39,9 @@ const (
 	PongWait          = 60 * time.Second // 等待 pong 回复超时
 	PingPeriod        = (PongWait * 9) / 10
 
-	// enforcedThrottle 事件驱动超额/到期处置的节流窗口：同一用户命中后 3 分钟内不重复
-	// 触发全节点同步（用户被移除后不再产生上报，正常只触发一次；此为重试/多节点并发兜底）。
-	enforcedThrottle = 3 * time.Minute
+	// enforcedThrottle 事件驱动超额/到期处置的节流窗口：同一用户命中后 30 秒内不重复
+	// 触发全节点同步（仅在全在线节点同步成功后才记录；用户被移除后不再产生上报，正常只触发一次）。
+	enforcedThrottle = 30 * time.Second
 
 	// nodeReportSampleInterval node_reports 落库采样间隔。心跳仍按 heartbeat_interval（默认 30s）
 	// 保活并即时更新 servers.last_seen_at/status，但监控指标行按此间隔抽稀落库——30s 一行会让
@@ -193,8 +193,9 @@ type Hub struct {
 	upgradeMu     sync.RWMutex
 	upgradeStatus map[uint64]*protocol.UpgradeProgressPayload // server_id → 最新升级进度
 
-	enforcedMu sync.Mutex
-	enforcedAt map[uint64]time.Time // 事件驱动处置节流：userID → 上次触发时刻（watchdog 定期清理）
+	enforcedMu  sync.Mutex
+	enforcedAt  map[uint64]time.Time // 事件驱动处置节流：userID → 上次同步成功时刻（watchdog 定期清理）
+	enforcedSeq uint64               // ClearEnforcedThrottle 递增序列，防在途同步完成后写回陈旧节流记录
 
 	// 服务器网卡日聚合（2026-11-15）：按累计字节差分成日累加，60s 落库一次。
 	// nicMu 只保护 map/计数器的读写（帧路径与 watchdog 并发），DB 写入在锁外完成。
@@ -204,6 +205,7 @@ type Hub struct {
 	nicFlushMu   sync.Mutex // 串行化 flush（watchdog 与 Shutdown 可能先后触发）
 
 	pushLocks sync.Map // map[uint64]*sync.Mutex：按 serverID 串行化 PushPending，防上线/定时器/编辑并发重入
+	syncLocks sync.Map // map[uint64]*sync.Mutex：按 serverID 串行化 SyncUsers，防并发热更旧快照覆盖新快照
 }
 
 // nicAccumulator 单个服务器的网卡累计计数器状态。
@@ -606,22 +608,37 @@ func (h *Hub) handleTrafficReport(conn *Conn, msg *protocol.Message) {
 	if len(violators) == 0 {
 		return
 	}
-	// 节流：同一用户 3 分钟内不重复触发（用户被移除后不再产生上报，正常只触发一次）
+	// 节流：同一用户 30 秒内不重复触发（仅在全部在线节点实际同步成功后才写入，失败不记录）。
 	now := time.Now()
-	fire := false
+	var fireIDs []uint64
 	h.enforcedMu.Lock()
+	startSeq := h.enforcedSeq
 	for _, id := range violators {
-		if last, ok := h.enforcedAt[id]; !ok || now.Sub(last) > enforcedThrottle {
-			h.enforcedAt[id] = now
-			fire = true
+		if last, ok := h.enforcedAt[id]; !ok || now.Sub(last) >= enforcedThrottle {
+			fireIDs = append(fireIDs, id)
 		}
 	}
 	h.enforcedMu.Unlock()
-	if !fire {
+	if len(fireIDs) == 0 {
 		return
 	}
-	log.Printf("nodegate: 流量上报触发违规处置（超额/到期）共 %d 用户，热更全节点用户列表: %v", len(violators), violators)
-	h.SyncUsersToAll()
+	log.Printf("nodegate: 流量上报触发违规处置（超额/到期）共 %d 用户，热更全节点用户列表: %v", len(fireIDs), fireIDs)
+	h.syncUsersToAll(func(allOK bool) {
+		if !allOK {
+			return
+		}
+		doneAt := time.Now()
+		h.enforcedMu.Lock()
+		if h.enforcedSeq == startSeq {
+			if h.enforcedAt == nil {
+				h.enforcedAt = make(map[uint64]time.Time)
+			}
+			for _, id := range fireIDs {
+				h.enforcedAt[id] = doneAt
+			}
+		}
+		h.enforcedMu.Unlock()
+	})
 }
 
 // ackTraffic 回流量批次落库回执（审计 F1）。batchID 为空（旧 agent 不带批次号）时静默跳过。
@@ -642,6 +659,19 @@ func (h *Hub) ackTraffic(conn *Conn, batchID string, ok bool, errMsg string) {
 	case <-time.After(time.Second):
 		log.Printf("nodegate: 流量回执入队超时 (server=%d batch=%s ok=%v)", conn.ServerID, batchID, ok)
 	}
+}
+
+// ClearEnforcedThrottle 清理指定用户的超额/到期处置节流记录（续费、重置流量或恢复订阅/状态时调用）。
+func (h *Hub) ClearEnforcedThrottle(userIDs ...uint64) {
+	if len(userIDs) == 0 {
+		return
+	}
+	h.enforcedMu.Lock()
+	h.enforcedSeq++
+	for _, id := range userIDs {
+		delete(h.enforcedAt, id)
+	}
+	h.enforcedMu.Unlock()
 }
 
 // pruneEnforced 清理过期的处置节流记录，防 map 无界增长（watchdog 15s tick 调用）。
@@ -1208,6 +1238,11 @@ func (h *Hub) serverPushLock(serverID uint64) *sync.Mutex {
 	return v.(*sync.Mutex)
 }
 
+func (h *Hub) serverSyncLock(serverID uint64) *sync.Mutex {
+	v, _ := h.syncLocks.LoadOrStore(serverID, &sync.Mutex{})
+	return v.(*sync.Mutex)
+}
+
 // PushPending 若存在待推送配置且节点在线，则下发并标记已推送（非阻塞，调用方用 goroutine）。
 // 按 serverID 串行化：避免 ServeWS / 定时补推 / API 编辑同时对同一节点并发发起冷推。
 // 2026-08-31：失败路径补日志——此前 Ask 出错/节点拒绝均静默，生成后"没推送"无从诊断。
@@ -1419,10 +1454,14 @@ func (h *Hub) recordPushFailure(pendingID uint64, reason string) {
 }
 
 // SyncUsers 计算指定节点最新有效用户并发送 MsgSyncUsers。
+// 按 serverID 串行化：防止 ServeWS / SyncUsersToAll / handleTrafficReport / watchdog 并发下发导致旧用户快照覆盖新快照。
 func (h *Hub) SyncUsers(serverID uint64) error {
 	if h.Config == nil {
 		return errors.New("配置服务未初始化")
 	}
+	smu := h.serverSyncLock(serverID)
+	smu.Lock()
+	defer smu.Unlock()
 	payload, err := h.buildSyncPayload(serverID)
 	if err != nil {
 		return err
@@ -1489,6 +1528,10 @@ func (h *Hub) repairDisk(serverID uint64) {
 // SyncUsersToAll 广播给所有在线节点增量/全量同步最新用户列表（非阻塞）。
 // 广播前将所有在线连接的 usersSynced 标志置为 false，若异步下发失败将由看门狗 2 分钟重试兜底。
 func (h *Hub) SyncUsersToAll() {
+	h.syncUsersToAll(nil)
+}
+
+func (h *Hub) syncUsersToAll(onDone func(allOK bool)) {
 	h.mu.RLock()
 	var conns []*Conn
 	for _, c := range h.conns {
@@ -1497,12 +1540,30 @@ func (h *Hub) SyncUsersToAll() {
 	}
 	h.mu.RUnlock()
 
+	if len(conns) == 0 {
+		if onDone != nil {
+			onDone(true)
+		}
+		return
+	}
+
+	var wg sync.WaitGroup
+	var failed atomic.Bool
 	for _, c := range conns {
+		wg.Add(1)
 		go func(conn *Conn) {
+			defer wg.Done()
 			if err := h.SyncUsers(conn.ServerID); err != nil {
+				failed.Store(true)
 				log.Printf("nodegate: 向节点 %d 动态同步用户失败: %v（将由看门狗自动重试）", conn.ServerID, err)
 			}
 		}(c)
+	}
+	if onDone != nil {
+		go func() {
+			wg.Wait()
+			onDone(!failed.Load())
+		}()
 	}
 }
 
