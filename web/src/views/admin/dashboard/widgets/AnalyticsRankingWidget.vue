@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue'
+import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue'
+import * as echarts from 'echarts'
 import {
+  CsBox,
   CsSegmentedControl,
   CsTable,
   CsTabs,
   type TableColumn,
 } from '@acdc-awa/cloudscape-vue'
+import { CsBarChart, type BarSeries } from '@acdc-awa/cloudscape-vue/chart'
 import type { RankPeriod } from '@/api/admin'
+import { useThemeStore } from '@/stores/theme'
 import { formatBytes, formatMoney } from '@/utils/format'
-import { formatDateTimeMinute } from '@/utils/timezone'
 import DashboardBoardItem from '../DashboardBoardItem.vue'
+import { CHART_FONT_FAMILY, escapeChartHtml, getChartPalette, readChartToken } from '../chart-theme'
 import { rankPeriodOptions } from '../rank-period'
 import type { DashboardContext } from '../types'
 
@@ -18,6 +22,7 @@ const emit = defineEmits<{
 }>()
 
 const ctx = inject<DashboardContext>('adminDashboardContext')!
+const theme = useThemeStore()
 
 /**
  * 只认自己的数据：`rankingData` 由 dashboard.vue 维护，粒度与饼图相同时它指向
@@ -35,8 +40,7 @@ function onPeriodChange(detail: { selectedId: string | number }) {
 const dashboardTabs = computed(() => [
   { id: 'users', label: '用户排行' },
   { id: 'nodes', label: '服务器排行' },
-  { id: 'cards', label: '卡密核销' },
-  { id: 'orders', label: '订单流水' },
+  { id: 'revenue', label: '收入趋势' },
 ])
 
 const userColumns = computed<TableColumn[]>(() => [
@@ -53,20 +57,6 @@ const nodeColumns = computed<TableColumn[]>(() => [
   { id: 'node-usage', header: '用量', minWidth: 105 },
 ])
 
-const cardColumns: TableColumn[] = [
-  { id: 'card-code', header: '卡密', minWidth: 110 },
-  { id: 'card-user', header: '使用人', minWidth: 85, key: 'used_by_email' },
-  { id: 'card-face', header: '面值', minWidth: 90 },
-  { id: 'card-time', header: '核销时间', minWidth: 95 },
-]
-
-const orderColumns: TableColumn[] = [
-  { id: 'order-no', header: '订单号', minWidth: 110 },
-  { id: 'order-user', header: '用户', minWidth: 85, key: 'email' },
-  { id: 'order-amount', header: '金额', minWidth: 80 },
-  { id: 'order-status', header: '状态', minWidth: 80 },
-]
-
 /**
  * 列宽合计作为表格最小宽度：不设时 table 会把每列挤到几十像素（文字逐字换行），
  * 既难读也永远不会产生横向滚动。设了之后窄卡片里由表格自带的 wrapper 横向滚动。
@@ -74,13 +64,209 @@ const orderColumns: TableColumn[] = [
 function columnsMinWidth(columns: TableColumn[]): number {
   return columns.reduce((sum, column) => sum + Number(column.minWidth ?? 120), 0)
 }
+
+const isRevenueTab = computed(() => activeTab.value === 'revenue')
+const isTodayRevenue = computed(() => ctx.rankingPeriod.value === 'today')
+const revenueBreakdown = computed(() => rankSource.value?.revenue_breakdown || [])
+
+/** 7天 / 30天 柱状图序列：按支付渠道拆色堆叠（渠道顺序与金额总榜一致）。 */
+const revenueBarSeries = computed<BarSeries[]>(() => {
+  const trend = rankSource.value?.revenue_trend || []
+  if (!trend.length) return []
+
+  const channelNames = new Map<string, string>()
+  const channelTotals = new Map<string, number>()
+
+  for (const item of revenueBreakdown.value) {
+    channelNames.set(item.channel, item.channel_name)
+    channelTotals.set(item.channel, item.amount_cents)
+  }
+  for (const pt of trend) {
+    for (const ch of pt.by_channel || []) {
+      if (!channelNames.has(ch.channel)) {
+        channelNames.set(ch.channel, ch.channel_name)
+      }
+      if (!channelTotals.has(ch.channel)) {
+        channelTotals.set(ch.channel, (channelTotals.get(ch.channel) || 0) + ch.amount_cents)
+      }
+    }
+  }
+
+  const orderedChannels = Array.from(channelNames.keys()).sort((a, b) => {
+    const diff = (channelTotals.get(b) || 0) - (channelTotals.get(a) || 0)
+    return diff !== 0 ? diff : a.localeCompare(b)
+  })
+  if (!orderedChannels.length) return []
+
+  return orderedChannels.map((channel) => ({
+    type: 'bar',
+    title: channelNames.get(channel) || channel,
+    data: trend.map((pt) => {
+      const hit = pt.by_channel?.find((item) => item.channel === channel)
+      return {
+        x: pt.date.slice(5),
+        y: Number(((hit?.amount_cents || 0) / 100).toFixed(2)),
+      }
+    }),
+    valueFormatter: (value) => `¥${value.toFixed(2)}`,
+  }))
+})
+
+const formatRevenueAxis = (value: number) => (value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value))
+
+/** 今日模式环形饼图（同服务器流量分布图风格） */
+const pieChartRef = ref<HTMLDivElement | null>(null)
+let pieChart: echarts.ECharts | null = null
+let pieRo: ResizeObserver | null = null
+let lastNarrow: boolean | null = null
+
+function disposePieChart() {
+  pieRo?.disconnect()
+  pieRo = null
+  pieChart?.dispose()
+  pieChart = null
+  lastNarrow = null
+}
+
+function updatePieChart() {
+  const el = pieChartRef.value
+  if (!el || !isRevenueTab.value || !isTodayRevenue.value || !revenueBreakdown.value.length) {
+    return
+  }
+  if (el.clientWidth <= 0 || el.clientHeight <= 0) {
+    return
+  }
+  if (!pieChart) {
+    pieChart = echarts.init(el)
+  }
+
+  const hostEl = document.body || el
+  const textColor = readChartToken(hostEl, '--color-text-body-secondary-66ygbb', '--x-text-2')
+  const titleColor = readChartToken(hostEl, '--color-text-body-default-b2us04', '--x-text')
+  const accentColor = readChartToken(hostEl, '--color-text-link-default-qabnuk', '--x-primary')
+  const tooltipBg = readChartToken(hostEl, '--color-background-container-content-mjfil9', '--x-card')
+  const tooltipBorder = readChartToken(hostEl, '--color-border-divider-default-diwd4w', '--x-border')
+  const chartPalette = getChartPalette(hostEl)
+
+  const pieData = revenueBreakdown.value.map((item) => ({
+    name: item.channel_name || item.channel,
+    value: Number((item.amount_cents / 100).toFixed(2)),
+    amountCents: item.amount_cents,
+    count: item.count,
+    percent: item.percent,
+  }))
+
+  const isNarrow = el.clientWidth < 420
+  lastNarrow = isNarrow
+
+  pieChart.setOption({
+    animationDuration: 300,
+    color: chartPalette,
+    tooltip: {
+      trigger: 'item',
+      backgroundColor: tooltipBg,
+      borderColor: tooltipBorder,
+      borderWidth: 1,
+      textStyle: { color: titleColor, fontSize: 12, fontFamily: CHART_FONT_FAMILY },
+      formatter: (params: any) => {
+        const item = params.data
+        const pct = item.percent !== undefined ? item.percent.toFixed(1) : params.percent
+        return `<div style="font-weight:700;margin-bottom:4px;color:${titleColor}">${escapeChartHtml(params.name)}</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px">
+          <span style="color:${textColor};font-size:12px">实收金额</span>
+          <b style="color:${titleColor};font-variant-numeric:tabular-nums">${escapeChartHtml(formatMoney(item.amountCents || 0))}</b>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:2px">
+          <span style="color:${textColor};font-size:12px">入账笔数</span>
+          <b style="color:${titleColor};font-variant-numeric:tabular-nums">${item.count || 0} 笔</b>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:2px">
+          <span style="color:${textColor};font-size:12px">渠道占比</span>
+          <b style="color:${accentColor};font-variant-numeric:tabular-nums">${pct}%</b>
+        </div>`
+      },
+    },
+    legend: isNarrow
+      ? {
+          orient: 'horizontal',
+          bottom: 4,
+          left: 'center',
+          itemWidth: 8,
+          itemHeight: 8,
+          textStyle: { color: textColor, fontSize: 12, fontFamily: CHART_FONT_FAMILY },
+        }
+      : {
+          orient: 'vertical',
+          right: '8%',
+          top: 'middle',
+          itemWidth: 9,
+          itemHeight: 9,
+          textStyle: { color: textColor, fontSize: 12, fontFamily: CHART_FONT_FAMILY },
+        },
+    series: [
+      {
+        name: '今日收入分布',
+        type: 'pie',
+        radius: isNarrow ? ['46%', '72%'] : ['58%', '84%'],
+        center: isNarrow ? ['50%', '38%'] : ['34%', '52%'],
+        avoidLabelOverlap: false,
+        itemStyle: {
+          borderRadius: 3,
+          borderColor: tooltipBg,
+          borderWidth: 2,
+        },
+        label: { show: false },
+        labelLine: { show: false },
+        emphasis: {
+          scale: true,
+          scaleSize: 5,
+        },
+        data: pieData,
+      },
+    ],
+  }, true)
+}
+
+watch(
+  [pieChartRef, isRevenueTab, isTodayRevenue, revenueBreakdown, () => theme.isDark],
+  ([el, revTab, todayMode, breakdown]) => {
+    if (!el || !revTab || !todayMode || !breakdown.length) {
+      disposePieChart()
+      return
+    }
+    void nextTick(() => {
+      updatePieChart()
+      if (pieChartRef.value && !pieRo) {
+        pieRo = new ResizeObserver(() => {
+          if (!pieChartRef.value) return
+          if (!pieChart) {
+            updatePieChart()
+            return
+          }
+          const narrow = pieChartRef.value.clientWidth < 420
+          if (lastNarrow !== null && narrow !== lastNarrow) {
+            updatePieChart()
+          }
+          pieChart.resize()
+        })
+        pieRo.observe(pieChartRef.value)
+      }
+    })
+  },
+  { flush: 'post' },
+)
+
+onUnmounted(() => {
+  disposePieChart()
+})
 </script>
 
 <template>
   <DashboardBoardItem
     item-id="analytics-ranking"
-    title="数据洞察与业务流水"
+    title="排行榜"
     no-padding
+    :fit-content="isRevenueTab"
     @refresh="ctx.refreshDashboard"
     @remove="emit('remove')"
   >
@@ -92,7 +278,7 @@ function columnsMinWidth(columns: TableColumn[]): number {
         @change="onPeriodChange"
       />
     </template>
-    <div class="ranking-tab-container">
+    <div class="ranking-tab-container" :class="{ 'is-chart-tab': isRevenueTab }">
       <div class="tabs-header-wrapper">
         <CsTabs v-model="activeTab" :tabs="dashboardTabs" disable-content-paddings>
           <!-- 1. 用户流量排行 -->
@@ -165,76 +351,24 @@ function columnsMinWidth(columns: TableColumn[]): number {
             </CsTable>
           </div>
 
-          <!-- 3. 最近礼品卡核销 -->
-          <div
-            v-else-if="activeTab === 'cards'"
-            class="ranking-tab-content"
-            :style="{ '--analytics-table-min-width': `${columnsMinWidth(cardColumns)}px` }"
-          >
-            <CsTable
-              compact
-              :items="rankSource?.recent_gift_cards || []"
-              :columns="cardColumns"
-              :wrap-lines="false"
-              track-by="code_masked"
-              empty-text="暂无核销记录"
-            >
-              <template #cell-card-code="{ row }">
-                <code class="aws-code-token">{{ row.code_masked }}</code>
-              </template>
-              <template #cell-card-face="{ row }">
-                <span class="tabular-num money-gain">
-                  +{{ formatMoney(row.face_value_cents) }}
-                </span>
-              </template>
-              <template #cell-card-time="{ row }">
-                <span class="user-sub-email tabular-num">
-                  {{ formatDateTimeMinute(row.used_at).slice(5) }}
-                </span>
-              </template>
-            </CsTable>
-          </div>
-
-          <!-- 4. 最近套餐订单 -->
-          <div
-            v-else-if="activeTab === 'orders'"
-            class="ranking-tab-content"
-            :style="{ '--analytics-table-min-width': `${columnsMinWidth(orderColumns)}px` }"
-          >
-            <CsTable
-              compact
-              :items="rankSource?.recent_orders || []"
-              :columns="orderColumns"
-              :wrap-lines="false"
-              track-by="order_no"
-              empty-text="暂无订单"
-            >
-              <template #cell-order-no="{ row }">
-                <code class="aws-code-token">{{ row.order_no }}</code>
-              </template>
-              <template #cell-order-amount="{ row }">
-                <span
-                  class="tabular-num font-semibold"
-                  :class="{ 'money-gain': row.order_type === 'recharge' && row.status === 'paid' }"
-                >
-                  {{
-                    row.amount_cents > 0 && row.order_type === 'recharge'
-                      ? `+${formatMoney(row.amount_cents)}`
-                      : row.amount_cents > 0
-                        ? `-${formatMoney(row.amount_cents)}`
-                        : formatMoney(0)
-                  }}
-                </span>
-              </template>
-              <template #cell-order-status="{ row }">
-                <span
-                  class="aws-order-status"
-                  :class="row.status === 'paid' ? 'status-paid' : (row.status === 'pending' ? 'status-pending' : 'status-cancel')"
-                >
-                  {{ row.status === 'paid' ? '已生效' : (row.status === 'pending' ? '待支付' : '已取消') }}
-                </span>
-              </template>
-            </CsTable>
+          <!-- 3. 收入趋势（今日：渠道环形饼图；7天/30天：按渠道分色堆叠柱状图） -->
+          <div v-else-if="activeTab === 'revenue'" class="revenue-chart-wrap">
+            <template v-if="isTodayRevenue">
+              <div v-if="revenueBreakdown.length" ref="pieChartRef" class="aws-echart"></div>
+              <div v-else class="revenue-empty">
+                <CsBox color="text-body-secondary" font-size="body-s">今日暂无收入数据</CsBox>
+              </div>
+            </template>
+            <CsBarChart
+              v-else
+              :series="revenueBarSeries"
+              stacked-bars
+              fit-height
+              y-title="¥"
+              :y-tick-formatter="formatRevenueAxis"
+              aria-label="收入趋势"
+              empty-text="暂无收入数据"
+            />
           </div>
         </CsTabs>
       </div>
@@ -249,6 +383,7 @@ function columnsMinWidth(columns: TableColumn[]): number {
   flex: 1 0 auto;
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
 }
 
 .ranking-tab-container {
@@ -261,9 +396,60 @@ function columnsMinWidth(columns: TableColumn[]): number {
   padding-bottom: 16px;
 }
 
+.ranking-tab-container.is-chart-tab {
+  flex: 1 1 0;
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 12px;
+
+  .tabs-header-wrapper {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  /* vendor 规则带 :not(#\9) 设了 display: block，必须用 !important 覆盖为纵向 flex 才能让图表撑满卡片高度 */
+  :deep(.cs-tabs-root),
+  :deep(.cs-tabs-body),
+  :deep([class*='tabs-content-wrapper']),
+  :deep([class*='tabs-content-active']) {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 1 1 0 !important;
+    min-height: 0 !important;
+  }
+}
+
 .ranking-tab-content {
   width: 100%;
   min-width: 0;
+}
+
+.revenue-chart-wrap {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-top: 8px;
+  box-sizing: border-box;
+}
+
+.aws-echart {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+}
+
+.revenue-empty {
+  width: 100%;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* 窄卡片里页签标签不要折成两行：交给 CsTabs 的左右翻页按钮横向滚动 */
@@ -328,23 +514,6 @@ function columnsMinWidth(columns: TableColumn[]): number {
   font-size: 12px;
 }
 
-.aws-code-token {
-  font-family: ui-monospace, Menlo, Consolas, monospace;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  background: var(--color-background-container-header-irktp5, #f2f3f3);
-  color: var(--color-text-body-default-b2us04, #0f141a);
-  padding: 1px 5px;
-  border-radius: 4px;
-  border: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-}
-
-.money-gain {
-  color: var(--color-text-status-success-1i2jf8, #1d8102);
-  font-weight: 700;
-}
-
 .deleted-tag {
   display: inline-block;
   margin-inline-start: 6px;
@@ -356,27 +525,5 @@ function columnsMinWidth(columns: TableColumn[]): number {
   vertical-align: 1px;
   background: var(--color-background-container-header-irktp5, #f2f3f3);
   color: var(--color-text-status-inactive-fqjc97, #879596);
-}
-
-.aws-order-status {
-  font-size: 12px;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: 4px;
-
-  &.status-paid {
-    background: var(--color-background-status-success-1woffs, #f2f8f0);
-    color: var(--color-text-status-success-1i2jf8, #1d8102);
-  }
-
-  &.status-pending {
-    background: var(--color-background-status-warning-52cylj, #fff8e1);
-    color: var(--color-text-status-warning-fabq6h, #b7791f);
-  }
-
-  &.status-cancel {
-    background: var(--color-background-container-header-irktp5, #f2f3f3);
-    color: var(--color-text-status-inactive-fqjc97, #879596);
-  }
 }
 </style>

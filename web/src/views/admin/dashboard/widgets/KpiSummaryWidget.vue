@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { CsLink } from '@acdc-awa/cloudscape-vue'
 import { useSettleMeasure } from '@/composables/useSettleMeasure'
 import { formatBytes, formatMoney, formatMoneyNumber } from '@/utils/format'
 import DashboardBoardItem from '../DashboardBoardItem.vue'
@@ -9,18 +11,16 @@ const emit = defineEmits<{
   (e: 'remove'): void
 }>()
 
+const router = useRouter()
 const ctx = inject<DashboardContext>('adminDashboardContext')!
 const dashData = ctx.dashData
 
 const onlineServersCount = computed(() => dashData.value?.summary.online_servers || 0)
 const totalServersCount = computed(() => dashData.value?.summary.total_servers || 0)
+const offlineServersCount = computed(() => Math.max(0, totalServersCount.value - onlineServersCount.value))
 const onlineServersRatio = computed(() => {
   if (!totalServersCount.value) return 100
   return Math.round((onlineServersCount.value / totalServersCount.value) * 100)
-})
-const isClusterHealthy = computed(() => {
-  if (!totalServersCount.value) return true
-  return onlineServersCount.value === totalServersCount.value
 })
 
 function formatBandwidth(bytesPerSec: number): string {
@@ -37,30 +37,31 @@ function formatCompactRate(bytesPerSec: number): string {
   return `${mbps.toFixed(2)} M`
 }
 
+function goRoute(path: string, event: Event) {
+  const me = event as MouseEvent
+  if (me.metaKey || me.ctrlKey || me.shiftKey || me.altKey) return
+  event.preventDefault()
+  void router.push(path)
+}
+
 /**
- * 列数按卡片实际宽度算，而不是按视口：卡片在桌面也能被拖窄，
- * 写死 6 列会把「实时网络吞吐 0.00 Mbps」这类值挤成省略号。
+ * 依据卡片实际可用宽高在 4 / 2 / 1 列间切换：
+ * 宽屏 4 列排成一排；固定高度卡片放不下两行时优先保 4 列，避免换行后把内容挤进滚动条。
  */
 const wrapRef = ref<HTMLElement | null>(null)
-const columnCount = ref(6)
+const columnCount = ref<4 | 2 | 1>(4)
 const wrapWidth = ref(0)
 let wrapObserver: ResizeObserver | null = null
 
-/** 6 列但每列较窄时收紧字号，避免「0.00 Mbps」被省略号截断。 */
-const dense = computed(() => columnCount.value === 6 && wrapWidth.value > 0 && wrapWidth.value < 860)
+const dense = computed(() => columnCount.value === 4 && wrapWidth.value > 0 && wrapWidth.value < 820)
 
-/** 单块指标卡（含间距）的经验高度；用于判断固定高度的卡片能放下几行。 */
-const TILE_ROW_HEIGHT = 87
-const SIX_COLUMN_MIN_WIDTH = 700
+const TWO_ROW_MIN_HEIGHT = 156
+const FOUR_COLUMN_MIN_WIDTH = 620
 
-function resolveColumnCount(width: number, height: number): number {
-  let columns = width >= 940 ? 6 : width >= 540 ? 3 : width >= 250 ? 2 : 1
-  // 固定高度的卡片放不下多行时，宁可一排 6 项（≥700px 才保证数值不被省略），
-  // 也不要把第二行藏进卡片内滚动条。
-  if (columns < 6 && width >= SIX_COLUMN_MIN_WIDTH && height > 0) {
-    const rows = Math.ceil(6 / columns)
-    const maxRows = Math.max(1, Math.floor((height + 8) / TILE_ROW_HEIGHT))
-    if (maxRows < rows) columns = 6
+function resolveColumnCount(width: number, height: number): 4 | 2 | 1 {
+  let columns: 4 | 2 | 1 = width >= 760 ? 4 : width >= 380 ? 2 : 1
+  if (columns < 4 && width >= FOUR_COLUMN_MIN_WIDTH && height > 0 && height < TWO_ROW_MIN_HEIGHT) {
+    columns = 4
   }
   return columns
 }
@@ -85,7 +86,6 @@ onMounted(() => {
     wrapObserver = new ResizeObserver(syncColumnCount)
     wrapObserver.observe(wrapRef.value)
   }
-  // 外壳定宽与看板排版可能晚于挂载，ResizeObserver 在部分切换路径里只回调第一次
   settle.start()
   window.addEventListener('resize', settle.start)
 })
@@ -100,67 +100,79 @@ onUnmounted(() => {
 <template>
   <DashboardBoardItem
     item-id="kpi-summary"
-    title="核心业务与运行指标"
+    title="数据总览"
     badge="实时采样"
     @refresh="ctx.refreshDashboard"
     @remove="emit('remove')"
   >
     <div ref="wrapRef" class="kpi-wrap" :class="{ 'kpi-dense': dense }">
-      <div class="kpi-grid" :style="{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }">
-        <div class="kpi-tile">
-          <div class="kpi-label">今日营收</div>
-          <div class="kpi-value"><span class="kpi-unit">¥</span>{{ formatMoneyNumber(dashData?.summary.today_revenue_cents || 0) }}</div>
+      <div
+        class="kpi-grid"
+        :class="`is-cols-${columnCount}`"
+        :style="{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }"
+      >
+        <div class="kpi-item">
+          <div class="kpi-label">
+            <CsLink href="/admin/orders" font-size="body-s" @follow="(_, e) => goRoute('/admin/orders', e)">
+              营收概览
+            </CsLink>
+          </div>
+          <div class="kpi-value">
+            <span class="kpi-currency">¥</span>{{ formatMoneyNumber(dashData?.summary.today_revenue_cents || 0) }}
+          </div>
           <div class="kpi-sub">
-            <template v-if="dashData?.summary.today_recharge_count !== undefined">
-              今日入账 {{ dashData.summary.today_recharge_count }} 笔（含 {{ dashData.summary.today_used_cards_count || 0 }} 张卡密）
-            </template>
-            <template v-else>
-              已核销 {{ dashData?.summary.today_used_cards_count || 0 }} 张礼品卡
-            </template>
+            <span>本月 {{ formatMoney(dashData?.summary.month_revenue_cents || 0) }}</span>
+            <span class="kpi-sep">｜</span>
+            <span>累计 {{ formatMoney(dashData?.summary.total_revenue_cents || 0) }}</span>
           </div>
         </div>
 
-        <div class="kpi-tile">
-          <div class="kpi-label">本月营收</div>
-          <div class="kpi-value"><span class="kpi-unit">¥</span>{{ formatMoneyNumber(dashData?.summary.month_revenue_cents || 0) }}</div>
-          <div class="kpi-sub">累计 {{ formatMoney(dashData?.summary.total_revenue_cents || 0) }}</div>
-        </div>
-
-        <div class="kpi-tile">
-          <div class="kpi-label">今日流量</div>
-          <div class="kpi-value">{{ formatBytes(dashData?.summary.today_traffic_total || 0) }}</div>
-          <div class="kpi-sub kpi-flow">
-            <span>↓ {{ formatBytes(dashData?.summary.today_traffic_down || 0) }}</span>
-            <span>↑ {{ formatBytes(dashData?.summary.today_traffic_up || 0) }}</span>
+        <div class="kpi-item">
+          <div class="kpi-label">
+            <CsLink href="/admin/servers" font-size="body-s" @follow="(_, e) => goRoute('/admin/servers', e)">
+              网络与流量
+            </CsLink>
           </div>
-        </div>
-
-        <div class="kpi-tile">
-          <div class="kpi-label">实时网络吞吐</div>
           <div class="kpi-value">
             {{ formatBandwidth((dashData?.summary.realtime_rx_rate || 0) + (dashData?.summary.realtime_tx_rate || 0)) }}
           </div>
-          <div class="kpi-sub kpi-flow">
-            <span>↓ {{ formatCompactRate(dashData?.summary.realtime_rx_rate || 0) }}</span>
-            <span>↑ {{ formatCompactRate(dashData?.summary.realtime_tx_rate || 0) }}</span>
+          <div class="kpi-sub">
+            <span>↓ {{ formatCompactRate(dashData?.summary.realtime_rx_rate || 0) }} ↑ {{ formatCompactRate(dashData?.summary.realtime_tx_rate || 0) }}</span>
+            <span class="kpi-sep">｜</span>
+            <span>今日 {{ formatBytes(dashData?.summary.today_traffic_total || 0) }}</span>
           </div>
         </div>
 
-        <div class="kpi-tile">
-          <div class="kpi-label">服务器在线</div>
-          <div class="kpi-value">{{ onlineServersCount }}<span class="kpi-unit"> / {{ totalServersCount }}</span></div>
-          <div class="kpi-progress">
-            <div class="kpi-progress-track">
-              <div class="kpi-progress-fill" :class="{ 'is-warning': !isClusterHealthy }" :style="{ width: `${onlineServersRatio}%` }"></div>
-            </div>
-            <span class="kpi-sub">{{ onlineServersRatio }}%</span>
+        <div class="kpi-item">
+          <div class="kpi-label">
+            <CsLink href="/admin/servers" font-size="body-s" @follow="(_, e) => goRoute('/admin/servers', e)">
+              服务器在线
+            </CsLink>
+          </div>
+          <div class="kpi-value">
+            {{ onlineServersCount }}<span class="kpi-unit"> / {{ totalServersCount }}</span>
+          </div>
+          <div class="kpi-sub">
+            <span>离线 {{ offlineServersCount }}</span>
+            <span class="kpi-sep">｜</span>
+            <span>在线率 {{ onlineServersRatio }}%</span>
           </div>
         </div>
 
-        <div class="kpi-tile">
-          <div class="kpi-label">用户与订单</div>
-          <div class="kpi-value">{{ dashData?.summary.active_users || 0 }}<span class="kpi-unit"> / {{ dashData?.summary.total_users || 0 }}</span></div>
-          <div class="kpi-sub kpi-flow"><span>今日成交 {{ dashData?.summary.today_orders || 0 }} 单</span><span class="kpi-sub-dim">累计 {{ dashData?.summary.total_orders || 0 }} 单</span></div>
+        <div class="kpi-item">
+          <div class="kpi-label">
+            <CsLink href="/admin/users" font-size="body-s" @follow="(_, e) => goRoute('/admin/users', e)">
+              有效用户与订单
+            </CsLink>
+          </div>
+          <div class="kpi-value">
+            {{ dashData?.summary.active_users || 0 }}<span class="kpi-unit"> / {{ dashData?.summary.total_users || 0 }}</span>
+          </div>
+          <div class="kpi-sub">
+            <span>今日成交 {{ dashData?.summary.today_orders || 0 }} 单</span>
+            <span class="kpi-sep">｜</span>
+            <span>累计 {{ dashData?.summary.total_orders || 0 }} 单</span>
+          </div>
         </div>
       </div>
     </div>
@@ -173,38 +185,78 @@ onUnmounted(() => {
   flex: 1 0 auto;
   height: auto;
   min-height: 100%;
+  display: flex;
+  align-items: center;
 }
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
-  align-content: start;
   width: 100%;
-  height: auto;
+  align-content: start;
+  box-sizing: border-box;
+  row-gap: 16px;
+}
+
+.kpi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--color-text-body-default-b2us04, #0f141a);
   box-sizing: border-box;
 }
 
-.kpi-tile {
-  background: var(--color-background-cell-shaded-twxsbz, #f2f3f3);
-  border-radius: var(--border-radius-container-33hhdh, 16px);
-  padding: 12px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  color: var(--color-text-body-default-b2us04, #0f141a);
+/* 类似 Cloudscape ColumnLayout text-grid：列间使用细垂直分割线，不套内层底色卡片 */
+.kpi-grid.is-cols-4 {
+  .kpi-item {
+    padding-inline: 20px;
+
+    &:first-child {
+      padding-inline-start: 0;
+    }
+
+    &:last-child {
+      padding-inline-end: 0;
+    }
+
+    &:not(:first-child) {
+      border-inline-start: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
+    }
+  }
+}
+
+.kpi-grid.is-cols-2 {
+  .kpi-item {
+    &:nth-child(odd) {
+      padding-inline-end: 16px;
+    }
+
+    &:nth-child(even) {
+      padding-inline-start: 16px;
+      border-inline-start: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
+    }
+  }
+}
+
+.kpi-grid.is-cols-1 {
+  row-gap: 12px;
+
+  .kpi-item:not(:first-child) {
+    padding-block-start: 12px;
+    border-block-start: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
+  }
 }
 
 .kpi-label {
-  font-size: var(--font-size-body-s-89y7qg, 12px);
-  line-height: var(--line-height-body-s-gako33, 16px);
-  color: var(--color-text-body-secondary-66ygbb, #656871);
+  font-size: 12px;
+  line-height: 1.5;
+  display: flex;
+  align-items: center;
 }
 
 .kpi-value {
-  font-size: var(--font-size-heading-l-cax9xk, 20px);
-  line-height: var(--line-height-heading-l-zmt48b, 24px);
+  font-size: 24px;
+  line-height: 1.25;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -212,8 +264,13 @@ onUnmounted(() => {
   text-overflow: ellipsis;
 }
 
+.kpi-currency {
+  font-weight: 700;
+}
+
 .kpi-unit {
-  font-size: var(--font-size-body-m-tq5a14, 14px);
+  font-size: 14px;
+  line-height: 1.55;
   font-weight: 400;
   color: var(--color-text-body-secondary-66ygbb, #656871);
 }
@@ -222,62 +279,37 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.5;
   display: flex;
-  gap: 8px;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
   color: var(--color-text-body-secondary-66ygbb, #656871);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
-.kpi-sub-dim {
-  color: var(--color-text-body-secondary-66ygbb, #656871);
-  opacity: 0.72;
-}
-
-.kpi-progress {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.kpi-progress-track {
-  flex: 1;
-  height: 6px;
-  border-radius: 4px;
-  background: var(--color-background-control-disabled-m61b8s, #dedee3);
-  overflow: hidden;
-}
-
-.kpi-progress-fill {
-  height: 100%;
-  border-radius: 4px;
-  background: var(--color-text-status-success-1i2jf8, #1d8102);
-
-  &.is-warning {
-    background: var(--color-text-status-warning-fabq6h, #b7791f);
-  }
+.kpi-sep {
+  color: var(--color-border-divider-default-diwd4w, #e9ebed);
+  user-select: none;
 }
 
 .kpi-dense {
-  .kpi-grid {
-    gap: 8px;
-  }
+  .kpi-grid.is-cols-4 .kpi-item {
+    padding-inline: 12px;
 
-  .kpi-tile {
-    padding: 9px 8px;
-    gap: 1px;
+    &:first-child {
+      padding-inline-start: 0;
+    }
+
+    &:last-child {
+      padding-inline-end: 0;
+    }
   }
 
   .kpi-value {
-    font-size: 16px;
-    line-height: 22px;
-  }
-
-  .kpi-label,
-  .kpi-sub {
-    font-size: 12px;
-    line-height: 14px;
+    font-size: 20px;
+    line-height: 1.25;
   }
 }
 </style>

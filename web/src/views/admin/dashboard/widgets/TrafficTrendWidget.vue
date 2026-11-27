@@ -49,6 +49,7 @@ const formatAxisValue = (value: number) => (value >= 1000 ? `${(value / 1000).to
     item-id="traffic-trend"
     title="吞吐趋势"
     no-padding
+    fit-content
     @refresh="ctx.refreshDashboard"
     @remove="emit('remove')"
   >
@@ -79,8 +80,9 @@ const formatAxisValue = (value: number) => (value >= 1000 ? `${(value / 1000).to
   height: 100%;
   min-height: 0;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 0;
   display: flex;
+  flex-direction: column;
   overflow: hidden;
   box-sizing: border-box;
   padding: 0 12px 12px;

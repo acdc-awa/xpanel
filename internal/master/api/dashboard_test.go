@@ -619,3 +619,102 @@ func TestAdminDashboardKeepsDeletedServerTraffic(t *testing.T) {
 		}
 	}
 }
+
+// TestAdminDashboardRevenueTrendAndBreakdown 验证收入分布与按日堆叠趋势：
+// 仅统计已支付充值单（order_type=recharge & status=paid），按 rank_period 联动日期窗口与渠道拆色，
+// 并排除待支付/已取消/套餐消费订单，避免实收现金流被重复或误计。
+func TestAdminDashboardRevenueTrendAndBreakdown(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := models.AutoMigrate(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if err := db.Create(&models.Setting{Key: "business_timezone", Value: "UTC"}).Error; err != nil {
+		t.Fatalf("seed timezone: %v", err)
+	}
+
+	now := time.Now().UTC()
+	todayAt := time.Date(now.Year(), now.Month(), now.Day(), 10, 0, 0, 0, time.UTC)
+	twoDaysAgoAt := todayAt.AddDate(0, 0, -2)
+
+	paidTodayGift := todayAt
+	paidTodayAlipay := todayAt.Add(time.Hour)
+	paidOlderAlipay := twoDaysAgoAt
+	paidOlderPlan := todayAt
+
+	seedOrders := []models.Order{
+		{
+			OrderNo: "R-TODAY-GIFT", OrderType: models.OrderTypeRecharge, UserID: 1,
+			AmountCents: 3000, PaymentMethod: models.PaymentMethodGiftCard, PaymentChannel: models.PaymentMethodGiftCard,
+			Status: models.OrderPaid, PaidAt: &paidTodayGift,
+		},
+		{
+			OrderNo: "R-TODAY-ALI", OrderType: models.OrderTypeRecharge, UserID: 1,
+			AmountCents: 7000, PaymentMethod: "alipay", PaymentChannel: "alipay",
+			Status: models.OrderPaid, PaidAt: &paidTodayAlipay,
+		},
+		{
+			OrderNo: "R-OLDER-ALI", OrderType: models.OrderTypeRecharge, UserID: 2,
+			AmountCents: 5000, PaymentMethod: "alipay", PaymentChannel: "alipay",
+			Status: models.OrderPaid, PaidAt: &paidOlderAlipay,
+		},
+		// 干扰项：待支付充值、套餐余额购买，均不得计入实收现金流
+		{
+			OrderNo: "R-PENDING", OrderType: models.OrderTypeRecharge, UserID: 1,
+			AmountCents: 9900, PaymentMethod: "alipay", PaymentChannel: "alipay",
+			Status: models.OrderPending,
+		},
+		{
+			OrderNo: "P-PAID", OrderType: models.OrderTypePlan, UserID: 1, PlanID: 1,
+			AmountCents: 2000, PaymentMethod: models.PaymentMethodBalance, PaymentChannel: models.PaymentMethodBalance,
+			Status: models.OrderPaid, PaidAt: &paidOlderPlan,
+		},
+	}
+	for i := range seedOrders {
+		if err := db.Create(&seedOrders[i]).Error; err != nil {
+			t.Fatalf("seed order %s: %v", seedOrders[i].OrderNo, err)
+		}
+	}
+
+	// 1. 今日口径：仅含今日两笔（alipay 7000=70%，gift_card 3000=30%），trend 长度为 1
+	todayData := dashReq(t, db, "?rank_period=today")
+	if len(todayData.RevenueTrend) != 1 {
+		t.Fatalf("today revenue_trend len = %d, want 1", len(todayData.RevenueTrend))
+	}
+	if todayData.RevenueTrend[0].TotalCents != 10000 {
+		t.Fatalf("today revenue total = %d, want 10000", todayData.RevenueTrend[0].TotalCents)
+	}
+	if len(todayData.RevenueBreakdown) != 2 {
+		t.Fatalf("today revenue_breakdown len = %d, want 2: %+v", len(todayData.RevenueBreakdown), todayData.RevenueBreakdown)
+	}
+	if todayData.RevenueBreakdown[0].Channel != "alipay" || todayData.RevenueBreakdown[0].AmountCents != 7000 {
+		t.Fatalf("top channel = %+v, want alipay 7000", todayData.RevenueBreakdown[0])
+	}
+	if todayData.RevenueBreakdown[1].Channel != "gift_card" || todayData.RevenueBreakdown[1].ChannelName != "卡密兑换" {
+		t.Fatalf("second channel = %+v, want gift_card 卡密兑换", todayData.RevenueBreakdown[1])
+	}
+
+	// 2. 近 7 天口径：纳入 2 天前的 alipay 5000，trend 连续 7 天
+	weekData := dashReq(t, db, "?rank_period=7d")
+	if len(weekData.RevenueTrend) != 7 {
+		t.Fatalf("7d revenue_trend len = %d, want 7", len(weekData.RevenueTrend))
+	}
+	if weekData.RevenueBreakdown[0].Channel != "alipay" || weekData.RevenueBreakdown[0].AmountCents != 12000 {
+		t.Fatalf("7d alipay total = %+v, want 12000", weekData.RevenueBreakdown[0])
+	}
+	olderDateStr := twoDaysAgoAt.Format("2006-01-02")
+	var foundOlder bool
+	for _, pt := range weekData.RevenueTrend {
+		if pt.Date == olderDateStr {
+			foundOlder = true
+			if pt.TotalCents != 5000 || len(pt.ByChannel) != 1 || pt.ByChannel[0].Channel != "alipay" {
+				t.Fatalf("older day point = %+v, want 5000 alipay", pt)
+			}
+		}
+	}
+	if !foundOlder {
+		t.Fatalf("7d revenue_trend missing %s", olderDateStr)
+	}
+}

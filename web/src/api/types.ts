@@ -127,6 +127,28 @@ export interface RecentOrderItem {
   paid_at: string | null
 }
 
+export interface RevenueChannelItem {
+  channel: string
+  channel_name: string
+  amount_cents: number
+  count: number
+  percent: number
+}
+
+export interface RevenueTrendChannelItem {
+  channel: string
+  channel_name: string
+  amount_cents: number
+  count: number
+}
+
+export interface RevenueTrendPoint {
+  date: string
+  total_cents: number
+  total_count: number
+  by_channel: RevenueTrendChannelItem[]
+}
+
 export interface DashboardData {
   summary: DashboardSummary
   traffic_trend: TrafficTrendPoint[]
@@ -140,6 +162,8 @@ export interface DashboardData {
   user_rank: UserTrafficRankItem[]
   server_rank: ServerTrafficItem[]
   server_matrix: ServerMatrixItem[]
+  revenue_breakdown: RevenueChannelItem[]
+  revenue_trend: RevenueTrendPoint[]
   recent_gift_cards: RecentGiftCardItem[]
   recent_orders: RecentOrderItem[]
 }

@@ -53,6 +53,10 @@ type DashboardData struct {
 
 	ServerMatrix []ServerMatrixItem `json:"server_matrix"`
 
+	RevenueBreakdown []RevenueChannelItem `json:"revenue_breakdown"`
+
+	RevenueTrend []RevenueTrendPoint `json:"revenue_trend"`
+
 	RecentGiftCards []RecentGiftCardItem `json:"recent_gift_cards"`
 
 	RecentOrders []RecentOrderItem `json:"recent_orders"`
@@ -176,6 +180,58 @@ type RecentOrderItem struct {
 	Status        string     `json:"status"`
 	CreatedAt     time.Time  `json:"created_at"`
 	PaidAt        *time.Time `json:"paid_at"`
+}
+
+type RevenueChannelItem struct {
+	Channel     string  `json:"channel"`
+	ChannelName string  `json:"channel_name"`
+	AmountCents int64   `json:"amount_cents"`
+	Count       int64   `json:"count"`
+	Percent     float64 `json:"percent"`
+}
+
+type RevenueTrendChannelItem struct {
+	Channel     string `json:"channel"`
+	ChannelName string `json:"channel_name"`
+	AmountCents int64  `json:"amount_cents"`
+	Count       int64  `json:"count"`
+}
+
+type RevenueTrendPoint struct {
+	Date       string                    `json:"date"`
+	TotalCents int64                     `json:"total_cents"`
+	TotalCount int64                     `json:"total_count"`
+	ByChannel  []RevenueTrendChannelItem `json:"by_channel"`
+}
+
+func (d *Deps) resolvePaymentChannelName(channelID string) string {
+	if d.Payments != nil {
+		if p, ok := d.Payments.Get(channelID); ok && p != nil {
+			if name := strings.TrimSpace(p.Info().Name); name != "" {
+				return name
+			}
+		}
+	}
+	switch channelID {
+	case models.PaymentMethodGiftCard:
+		return "卡密兑换"
+	case models.PaymentMethodBalance:
+		return "账户余额"
+	case "alipay":
+		return "支付宝"
+	case "wechat", "wxpay":
+		return "微信支付"
+	case "epay":
+		return "易支付"
+	case "stripe":
+		return "Stripe"
+	case "usdt":
+		return "USDT"
+	case "other":
+		return "其他渠道"
+	default:
+		return channelID
+	}
 }
 
 // AdminDashboard GET /api/v1/admin/dashboard?scope=full|realtime
@@ -637,7 +693,117 @@ func (d *Deps) AdminDashboard(c *gin.Context) {
 		data.UserRank = userRankList
 	}
 
-	// 7. 最近卡密激活流水 Top 5
+	// 7. 收入分布与按日趋势（与顶部营收同口径：已支付充值单 = 实收现金流，联动 rank_period）
+	type revOrderRow struct {
+		AmountCents    int64
+		PaymentMethod  string
+		PaymentChannel string
+		PaidAt         *time.Time
+		CreatedAt      time.Time
+	}
+	var revOrders []revOrderRow
+	d.DB.Model(&models.Order{}).
+		Select("amount_cents, payment_method, payment_channel, paid_at, created_at").
+		Where("order_type = ? AND status = ? AND COALESCE(paid_at, created_at) >= ? AND COALESCE(paid_at, created_at) < ?",
+			models.OrderTypeRecharge, models.OrderPaid, rankWin.StartUTC, rankWin.EndUTC).
+		Find(&revOrders)
+
+	channelTotals := make(map[string]*RevenueChannelItem)
+	dailyChannelMap := make(map[string]map[string]*RevenueTrendChannelItem)
+	var grandTotalRevCents int64
+
+	for _, ro := range revOrders {
+		if ro.AmountCents <= 0 {
+			continue
+		}
+		ch := strings.TrimSpace(ro.PaymentChannel)
+		if ch == "" {
+			ch = strings.TrimSpace(ro.PaymentMethod)
+		}
+		if ch == "" {
+			ch = "other"
+		}
+		chName := d.resolvePaymentChannelName(ch)
+
+		grandTotalRevCents += ro.AmountCents
+		if agg, ok := channelTotals[ch]; ok {
+			agg.AmountCents += ro.AmountCents
+			agg.Count++
+		} else {
+			channelTotals[ch] = &RevenueChannelItem{
+				Channel:     ch,
+				ChannelName: chName,
+				AmountCents: ro.AmountCents,
+				Count:       1,
+			}
+		}
+
+		ts := ro.CreatedAt
+		if ro.PaidAt != nil {
+			ts = *ro.PaidAt
+		}
+		dateKey := ts.In(loc).Format("2006-01-02")
+		if dateKey < rankWin.StartDate || dateKey > rankWin.EndDate {
+			continue
+		}
+		byCh, ok := dailyChannelMap[dateKey]
+		if !ok {
+			byCh = make(map[string]*RevenueTrendChannelItem)
+			dailyChannelMap[dateKey] = byCh
+		}
+		if item, ok := byCh[ch]; ok {
+			item.AmountCents += ro.AmountCents
+			item.Count++
+		} else {
+			byCh[ch] = &RevenueTrendChannelItem{
+				Channel:     ch,
+				ChannelName: chName,
+				AmountCents: ro.AmountCents,
+				Count:       1,
+			}
+		}
+	}
+
+	data.RevenueBreakdown = make([]RevenueChannelItem, 0, len(channelTotals))
+	for _, item := range channelTotals {
+		if grandTotalRevCents > 0 {
+			item.Percent = float64(item.AmountCents) / float64(grandTotalRevCents) * 100
+		}
+		data.RevenueBreakdown = append(data.RevenueBreakdown, *item)
+	}
+	sort.Slice(data.RevenueBreakdown, func(i, j int) bool {
+		if data.RevenueBreakdown[i].AmountCents != data.RevenueBreakdown[j].AmountCents {
+			return data.RevenueBreakdown[i].AmountCents > data.RevenueBreakdown[j].AmountCents
+		}
+		return data.RevenueBreakdown[i].Channel < data.RevenueBreakdown[j].Channel
+	})
+
+	// 构建连续日期点（保证柱状图日期连续，无入账日置空切片）
+	revStart, _ := time.ParseInLocation("2006-01-02", rankWin.StartDate, loc)
+	revEnd, _ := time.ParseInLocation("2006-01-02", rankWin.EndDate, loc)
+	for cur := revStart; !cur.After(revEnd); cur = cur.AddDate(0, 0, 1) {
+		dStr := cur.Format("2006-01-02")
+		pt := RevenueTrendPoint{
+			Date:      dStr,
+			ByChannel: []RevenueTrendChannelItem{},
+		}
+		if byCh, ok := dailyChannelMap[dStr]; ok {
+			for _, item := range byCh {
+				pt.TotalCents += item.AmountCents
+				pt.TotalCount += item.Count
+				pt.ByChannel = append(pt.ByChannel, *item)
+			}
+			sort.Slice(pt.ByChannel, func(i, j int) bool {
+				if pt.ByChannel[i].AmountCents != pt.ByChannel[j].AmountCents {
+					return pt.ByChannel[i].AmountCents > pt.ByChannel[j].AmountCents
+				}
+				return pt.ByChannel[i].Channel < pt.ByChannel[j].Channel
+			})
+		}
+		data.RevenueTrend = append(data.RevenueTrend, pt)
+	}
+
+	// 8. 最近卡密激活流水 Top 5
 	var usedCards []models.GiftCard
 	d.DB.Where("status = ?", models.GiftCardUsed).Order("used_at DESC").Limit(5).Find(&usedCards)
 	userMap := make(map[uint64]string)

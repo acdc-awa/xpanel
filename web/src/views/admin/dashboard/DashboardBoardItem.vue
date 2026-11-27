@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, useSlots } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, useSlots } from 'vue'
 import { CsButtonDropdown, CsHeader, type ButtonDropdownItem } from '@acdc-awa/cloudscape-vue'
 import { CsBoardItem } from '@acdc-awa/cloudscape-vue/board'
 import { useSettleMeasure } from '@/composables/useSettleMeasure'
@@ -11,11 +11,13 @@ const props = withDefaults(
     title?: string
     badge?: string | number
     noPadding?: boolean
+    fitContent?: boolean
   }>(),
   {
     title: '',
     badge: undefined,
     noPadding: false,
+    fitContent: false,
   }
 )
 
@@ -45,7 +47,7 @@ const menuRef = ref<HTMLElement | null>(null)
 const settingsInline = ref(true)
 const TITLE_MIN_WIDTH = 80
 /** 超过这个宽度的操作区视为「宽控件」，窄卡片里始终独占一行。 */
-const COMPACT_ACTIONS_WIDTH = 120
+const COMPACT_ACTIONS_WIDTH = 160
 /** handle→标题 4 + 标题→操作区 8 + 操作区→更多菜单 8 */
 const HEADER_INLINE_GAPS = 20
 
@@ -64,10 +66,15 @@ function syncNarrowHeader() {
   if (!header) return
   const width = header.clientWidth
   if (width <= 0) return
-  narrowHeader.value = width < NARROW_HEADER_WIDTH
+  const nextNarrow = width < NARROW_HEADER_WIDTH
+  const narrowChanged = nextNarrow !== narrowHeader.value
+  narrowHeader.value = nextNarrow
   if (!narrowHeader.value) {
     settingsInline.value = true
     return
+  }
+  if (narrowChanged) {
+    void nextTick(syncNarrowHeader)
   }
   const style = getComputedStyle(header)
   const contentWidth =
@@ -127,6 +134,7 @@ onUnmounted(() => {
     :class="{
       'is-narrow-header': narrowHeader,
       'is-inline-settings': narrowHeader && settingsInline,
+      'is-fit-content': fitContent,
     }"
   >
     <template #header>
@@ -240,6 +248,7 @@ onUnmounted(() => {
 }
 
 .dashboard-board-item.is-narrow-header.is-inline-settings :deep([class*='awsui_settings_9ckv7']) {
+  order: 2;
   display: flex !important;
   margin-inline-start: 8px !important;
 }
@@ -255,11 +264,18 @@ onUnmounted(() => {
   margin-inline-start: 0;
 }
 
-/* 筛选框按可用宽度收缩，否则它会带着输入框的固有宽度把操作区撑到卡片外 */
+/* 筛选框按可用宽度收缩，否则它会带着输入框的固有宽度把操作区撑到卡片外；
+   窄卡片（< 500px）固定为紧凑宽度，使筛选框与标题、更多菜单留在同一行。 */
 .dashboard-item-actions :deep([class*='compact-filter']) {
   flex: 1 1 auto;
   min-inline-size: 0;
-  max-inline-size: 260px;
+  max-inline-size: 220px;
+}
+
+.dashboard-board-item.is-narrow-header .dashboard-item-actions :deep([class*='compact-filter']) {
+  flex: 0 0 auto;
+  inline-size: 144px;
+  max-inline-size: 144px;
 }
 
 .dashboard-item-actions :deep([class*='compact-filter'] input) {
@@ -268,11 +284,24 @@ onUnmounted(() => {
 }
 
 /* 内层 flex 撑满布局，确保图表类子项能按卡片可视高度 100% 拉伸，
-   同时不压死最小块高以便超出内容交给原生 content-fit-height 单层滚动。 */
+   同时不压死最小块高以便表格/列表内容交给原生 content-fit-height 单层滚动。 */
 .dashboard-board-item :deep([class*='content-inner']) {
   display: flex;
   flex-direction: column;
   min-inline-size: 0;
+}
+
+/* 纯图表卡片按可视区高度等比缩放，不出现纵向滚动条（防止 flex: 1 默认
+   min-height: auto 在图例挂载或窗口缩窄时顶住内层高度导致外层溢出）。 */
+.dashboard-board-item.is-fit-content :deep([class*='content-fit-height']) {
+  overflow: hidden !important;
+  min-block-size: 0;
+}
+
+.dashboard-board-item.is-fit-content :deep([class*='content-inner']) {
+  flex: 1 1 0 !important;
+  min-block-size: 0;
+  overflow: hidden;
 }
 
 /* 保留 CsBoardItem 原生 content-fit-height 的滚动与右下角手柄留白（margin-block: 4px 22px），

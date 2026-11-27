@@ -119,7 +119,7 @@ function fmtTime(t: string | null) {
 <template>
   <DashboardBoardItem
     item-id="server-matrix"
-    title="服务器监控矩阵"
+    title="节点监控"
     :badge="`${dashData?.server_matrix?.length || 0} 实例`"
     no-padding
     @refresh="ctx.refreshDashboard"
@@ -128,8 +128,7 @@ function fmtTime(t: string | null) {
     <template #actions>
       <CsTextFilter
         v-model="serverSearchText"
-        filtering-placeholder="按名称或主机筛选..."
-        :count-text="serverSearchText ? `${filteredServerMatrix.length} 台` : ''"
+        filtering-placeholder="筛选名称/主机"
         class="compact-filter"
       />
     </template>

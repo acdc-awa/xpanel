@@ -91,8 +91,8 @@ const WIDGET_LIST: WidgetMeta[] = [
   {
     id: 'analytics-ranking',
     data: {
-      title: '数据洞察与业务流水',
-      description: '多标签页聚合：用户流量排行、服务器用量排行、卡密核销记录与套餐订单流水',
+      title: '数据洞察与营收分析',
+      description: '多标签页聚合：用户流量排行、服务器用量排行与按支付渠道拆色的收入趋势图表',
     },
     definition: {
       defaultColumnSpan: 2,

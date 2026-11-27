@@ -4,6 +4,7 @@ import * as echarts from 'echarts'
 import { CsSegmentedControl } from '@acdc-awa/cloudscape-vue'
 import { useThemeStore } from '@/stores/theme'
 import DashboardBoardItem from '../DashboardBoardItem.vue'
+import { CHART_FONT_FAMILY, escapeChartHtml, getChartPalette, readChartToken } from '../chart-theme'
 import { rankPeriodOptions } from '../rank-period'
 import type { DashboardContext } from '../types'
 
@@ -19,51 +20,21 @@ let chart: echarts.ECharts | null = null
 let ro: ResizeObserver | null = null
 let lastNarrow: boolean | null = null
 
-const CHART_PALETTE_TOKENS: Array<[string, string]> = [
-  ['--color-text-link-default-qabnuk', '#006ce0'],
-  ['--color-charts-palette-categorical-3-2qk36g', '#2ea597'],
-  ['--color-charts-palette-categorical-5-5cbtgt', '#e07941'],
-  ['--color-charts-palette-categorical-1-r41m2k', '#688ae8'],
-  ['--color-text-status-success-1i2jf8', '#1d8102'],
-  ['--color-charts-palette-categorical-2-37jc27', '#c33d69'],
-  ['--color-text-body-secondary-66ygbb', '#656871'],
-  ['--color-text-status-info-55w81a', '#00a1c9'],
-]
-const CHART_FONT_FAMILY =
-  "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif"
-
-function readToken(el: HTMLElement, token: string, fallbackTokenOrColor: string): string {
-  const style = getComputedStyle(el)
-  const val = style.getPropertyValue(token).trim()
-  if (val) return val
-  if (fallbackTokenOrColor.startsWith('--')) {
-    return style.getPropertyValue(fallbackTokenOrColor).trim()
-  }
-  return fallbackTokenOrColor
-}
-
-function escapeHtml(raw: string): string {
-  return String(raw)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
 function updateChart() {
-  if (!chartRef.value) return
+  const el = chartRef.value
+  if (!el || el.clientWidth <= 0 || el.clientHeight <= 0) return
   if (!chart) {
-    chart = echarts.init(chartRef.value)
+    chart = echarts.init(el)
   }
 
-  const hostEl = document.body || chartRef.value
-  const textColor = readToken(hostEl, '--color-text-body-secondary-66ygbb', '--x-text-2')
-  const titleColor = readToken(hostEl, '--color-text-body-default-b2us04', '--x-text')
-  const accentColor = readToken(hostEl, '--color-text-link-default-qabnuk', '--x-primary')
-  const tooltipBg = readToken(hostEl, '--color-background-container-content-mjfil9', '--x-card')
-  const tooltipBorder = readToken(hostEl, '--color-border-divider-default-diwd4w', '--x-border')
+  const hostEl = document.body || el
+  const textColor = readChartToken(hostEl, '--color-text-body-secondary-66ygbb', '--x-text-2')
+  const titleColor = readChartToken(hostEl, '--color-text-body-default-b2us04', '--x-text')
+  const accentColor = readChartToken(hostEl, '--color-text-link-default-qabnuk', '--x-primary')
+  const tooltipBg = readChartToken(hostEl, '--color-background-container-content-mjfil9', '--x-card')
+  const tooltipBorder = readChartToken(hostEl, '--color-border-divider-default-diwd4w', '--x-border')
   const donutCenterBg = tooltipBg
-  const chartPalette = CHART_PALETTE_TOKENS.map(([token, fallback]) => readToken(hostEl, token, fallback))
+  const chartPalette = getChartPalette(hostEl)
 
   let pieData: { name: string; value: number; percent?: number }[] = []
   if (ctx.dashData.value?.server_rank?.length) {
@@ -77,7 +48,7 @@ function updateChart() {
     })
   }
 
-  const isNarrow = chartRef.value.clientWidth < 420
+  const isNarrow = el.clientWidth < 420
   lastNarrow = isNarrow
 
   chart.setOption({
@@ -92,7 +63,7 @@ function updateChart() {
       formatter: (params: any) => {
         const item = params.data
         const pct = item.percent !== undefined ? item.percent.toFixed(1) : params.percent
-        return `<div style="font-weight:700;margin-bottom:4px;color:${titleColor}">${escapeHtml(params.name)}</div>
+        return `<div style="font-weight:700;margin-bottom:4px;color:${titleColor}">${escapeChartHtml(params.name)}</div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px">
           <span style="color:${textColor};font-size:12px">承载用量</span>
           <b style="color:${titleColor};font-variant-numeric:tabular-nums">${params.value} GB</b>
@@ -161,6 +132,10 @@ onMounted(() => {
     if (chartRef.value) {
       ro = new ResizeObserver(() => {
         if (!chartRef.value) return
+        if (!chart) {
+          updateChart()
+          return
+        }
         const narrow = chartRef.value.clientWidth < 420
         if (lastNarrow !== null && narrow !== lastNarrow) {
           updateChart()
@@ -183,8 +158,9 @@ onUnmounted(() => {
 <template>
   <DashboardBoardItem
     item-id="traffic-share"
-    title="服务器流量分布"
+    title="流量分布"
     no-padding
+    fit-content
     @refresh="ctx.refreshDashboard"
     @remove="emit('remove')"
   >
@@ -207,8 +183,9 @@ onUnmounted(() => {
   height: 100%;
   min-height: 0;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 0;
   display: flex;
+  flex-direction: column;
   overflow: hidden;
   box-sizing: border-box;
   padding: 0 12px 12px;
@@ -219,6 +196,6 @@ onUnmounted(() => {
   height: 100%;
   min-height: 0;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 0;
 }
 </style>
