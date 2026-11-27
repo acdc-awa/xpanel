@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, type Ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { toast, messageBox } from '@acdc-awa/cloudscape-vue'
 import {
   CsButton,
@@ -14,9 +14,12 @@ import {
   CsRadio,
   CsRadioGroup,
   CsSelect,
+  CsTable,
   CsToggle,
   CsToolbar,
   CsTooltip,
+  type TableColumn,
+  type TableReorderDetail,
 } from '@acdc-awa/cloudscape-vue'
 import {
   getAdminNotices,
@@ -28,7 +31,6 @@ import {
 } from '@/api/admin'
 import type { NoticeItem, NoticePayload } from '@/api/types'
 import { errMsg } from '@/api/http'
-import SortHandle from '@/components/base/SortHandle.vue'
 import { formatDateTimeMinute } from '@/utils/timezone'
 import { renderMarkdown } from '@/utils/markdown'
 
@@ -64,8 +66,6 @@ async function load() {
       list.value = data.data
       noticeList.value = data.data.filter((n) => n.category !== 'guide')
       guideList.value = data.data.filter((n) => n.category === 'guide')
-      noticeDrag.syncSnapshot()
-      guideDrag.syncSnapshot()
     } else {
       toast.error(data.message)
     }
@@ -236,409 +236,62 @@ const reorderEnabled = computed(
     (statusFilter.value === undefined || statusFilter.value === null || (statusFilter.value as unknown) === ''),
 )
 
-const persistMergedOrder = () =>
-  reorderNotices([...noticeList.value, ...guideList.value].map((n) => n.id))
+const noticeColumns: TableColumn[] = [
+  { id: 'title', header: '标题与内容', minWidth: 220 },
+  { id: 'status', header: '发布', width: 68, align: 'center' },
+  { id: 'pinned', header: '置顶', width: 68, align: 'center' },
+  { id: 'popup', header: '弹窗', width: 68, align: 'center' },
+  { id: 'updated', header: '更新时间', width: 140 },
+  { id: 'actions', header: '操作', width: 96 },
+]
 
-const clampPinned = (rest: NoticeItem[], insertAt: number, moved: NoticeItem) => {
-  const pinnedCount = rest.filter((n) => n.is_pinned).length
-  return moved.is_pinned ? Math.min(insertAt, pinnedCount) : Math.max(insertAt, pinnedCount)
+const guideColumns: TableColumn[] = [
+  { id: 'title', header: '标题与内容', minWidth: 220 },
+  { id: 'status', header: '发布', width: 68, align: 'center' },
+  { id: 'pinned', header: '置顶', width: 68, align: 'center' },
+  { id: 'updated', header: '更新时间', width: 140 },
+  { id: 'actions', header: '操作', width: 96 },
+]
+
+let noticeReorderSaving = false
+async function onSectionReorder(sectionKey: 'notice' | 'guide', detail: TableReorderDetail<NoticeItem>) {
+  if (noticeReorderSaving) return
+  const target = sectionKey === 'notice' ? noticeList : guideList
+  const snapshot = [...target.value]
+  target.value = detail.items
+  noticeReorderSaving = true
+  try {
+    const ids = [...noticeList.value, ...guideList.value].map((n) => n.id)
+    const { data } = await reorderNotices(ids)
+    if (data.code === 0) {
+      // 由后端按 is_pinned DESC, sort_order ASC 自动重排并回写
+      await load()
+    } else {
+      target.value = snapshot
+      toast.error(data.message || '保存排序失败，已恢复原顺序')
+    }
+  } catch (err) {
+    target.value = snapshot
+    toast.error(errMsg(err, '保存排序失败，已恢复原顺序'))
+  } finally {
+    noticeReorderSaving = false
+  }
 }
-
-function createRowDrag(
-  targetList: Ref<NoticeItem[]>,
-  enabled: Ref<boolean>,
-  persist: () => Promise<{ data: { code: number; message?: string } }>,
-  clamp: (rest: NoticeItem[], insertAt: number, moved: NoticeItem) => number,
-) {
-  const HYSTERESIS = 4
-  const FLIP_MS = 180
-  const SETTLE_MS = 150
-
-  const canReorder = computed(() => enabled.value && targetList.value.length > 1)
-  const draggingId = ref<number | null>(null)
-
-  let snapshot: NoticeItem[] = []
-  let saving = false
-  let tbodyEl: HTMLElement | null = null
-  let dragEl: HTMLElement | null = null
-  let pointerId: number | null = null
-  let grabOffsetY = 0
-  let lastClientY = 0
-  let lastOffsetY = 0
-  let minIdx = 0
-  let maxIdx = 0
-  let minTopInTbody = 0
-  let maxTopInTbody = 0
-  const heightById = new Map<number, number>()
-  let pendingOldTops: Map<number, number> | null = null
-  let scrollTimer: number | null = null
-  let scrollStep = 0
-  let settleCleanup: (() => void) | null = null
-  const siblingCleanups = new WeakMap<HTMLElement, () => void>()
-
-  function syncSnapshot() {
-    snapshot = [...targetList.value]
-  }
-
-  function rowHeightOf(id: number): number {
-    return heightById.get(id) ?? 48
-  }
-
-  function slotTopOf(items: NoticeItem[], idx: number): number {
-    let top = 0
-    for (let i = 0; i < idx; i++) {
-      top += rowHeightOf(items[i].id)
-    }
-    return top
-  }
-
-  function clearRowInlineStyles(tbody: HTMLElement) {
-    tbody.querySelectorAll<HTMLElement>('tr[data-sort-id]').forEach((tr) => {
-      siblingCleanups.get(tr)?.()
-      tr.style.transition = ''
-      tr.style.transform = ''
-    })
-  }
-
-  function stopAutoScroll() {
-    if (scrollTimer !== null) {
-      clearInterval(scrollTimer)
-      scrollTimer = null
-    }
-    scrollStep = 0
-  }
-
-  function updateAutoScroll(clientY: number) {
-    const edge = 32
-    scrollStep = clientY < edge ? -10 : clientY > window.innerHeight - edge ? 10 : 0
-    if (scrollStep && scrollTimer === null) {
-      scrollTimer = window.setInterval(() => {
-        window.scrollBy(0, scrollStep)
-        updateDragPosition(lastClientY)
-      }, 16)
-    } else if (!scrollStep) {
-      stopAutoScroll()
-    }
-  }
-
-  function applyDragTransform() {
-    if (draggingId.value === null || !tbodyEl || !dragEl) return
-    const idx = targetList.value.findIndex((n) => n.id === draggingId.value)
-    if (idx < 0) return
-    const desiredTop = lastClientY - tbodyEl.getBoundingClientRect().top - grabOffsetY
-    const clampedTop = Math.max(minTopInTbody, Math.min(maxTopInTbody, desiredTop))
-    const offsetY = clampedTop - slotTopOf(targetList.value, idx)
-    lastOffsetY = offsetY
-    dragEl.style.transform = `translate3d(0, ${offsetY}px, 0)`
-  }
-
-  function flushSwapFlip() {
-    const oldTops = pendingOldTops
-    const tbody = tbodyEl
-    pendingOldTops = null
-    if (!oldTops || !tbody) return
-
-    if (draggingId.value !== null && dragEl) {
-      applyDragTransform()
-    }
-
-    const animated: HTMLElement[] = []
-    tbody.querySelectorAll<HTMLElement>('tr[data-sort-id]').forEach((tr) => {
-      const id = Number(tr.getAttribute('data-sort-id'))
-      if (!id || id === draggingId.value) return
-      const oldTop = oldTops.get(id)
-      if (oldTop === undefined) return
-
-      siblingCleanups.get(tr)?.()
-      tr.style.transition = 'none'
-      tr.style.transform = ''
-      const newTop = tr.getBoundingClientRect().top
-      const dy = oldTop - newTop
-      if (Math.abs(dy) > 0.5) {
-        tr.style.transform = `translate3d(0, ${dy}px, 0)`
-        animated.push(tr)
-      } else {
-        tr.style.transition = ''
-      }
-    })
-
-    if (animated.length === 0) return
-    void tbody.offsetHeight
-    for (const tr of animated) {
-      tr.style.transition = `transform ${FLIP_MS}ms cubic-bezier(0.2, 0, 0, 1)`
-      tr.style.transform = ''
-      const onEnd = (ev: TransitionEvent) => {
-        if (ev.target !== tr || ev.propertyName !== 'transform') return
-        cleanup()
-      }
-      const timer = window.setTimeout(() => cleanup(), FLIP_MS + 50)
-      const cleanup = () => {
-        window.clearTimeout(timer)
-        tr.removeEventListener('transitionend', onEnd)
-        siblingCleanups.delete(tr)
-        tr.style.transition = ''
-      }
-      siblingCleanups.set(tr, cleanup)
-      tr.addEventListener('transitionend', onEnd)
-    }
-  }
-
-  function updateDragPosition(clientY: number) {
-    if (draggingId.value === null || !tbodyEl || !dragEl) return
-    lastClientY = clientY
-    const from = targetList.value.findIndex((n) => n.id === draggingId.value)
-    if (from < 0) return
-
-    const desiredTop = clientY - tbodyEl.getBoundingClientRect().top - grabOffsetY
-    const clampedTop = Math.max(minTopInTbody, Math.min(maxTopInTbody, desiredTop))
-
-    const next = [...targetList.value]
-    let curIdx = from
-    let curSlotTop = slotTopOf(next, curIdx)
-
-    while (curIdx < maxIdx) {
-      const belowH = rowHeightOf(next[curIdx + 1].id)
-      if (clampedTop > curSlotTop + belowH / 2 + HYSTERESIS) {
-        const tmp = next[curIdx]
-        next[curIdx] = next[curIdx + 1]
-        next[curIdx + 1] = tmp
-        curSlotTop += belowH
-        curIdx += 1
-      } else {
-        break
-      }
-    }
-
-    while (curIdx > minIdx) {
-      const aboveH = rowHeightOf(next[curIdx - 1].id)
-      if (clampedTop < curSlotTop - aboveH / 2 - HYSTERESIS) {
-        const tmp = next[curIdx]
-        next[curIdx] = next[curIdx - 1]
-        next[curIdx - 1] = tmp
-        curSlotTop -= aboveH
-        curIdx -= 1
-      } else {
-        break
-      }
-    }
-
-    if (curIdx !== from) {
-      const rest = [...targetList.value]
-      const [moved] = rest.splice(from, 1)
-      const insertAt = clamp(rest, curIdx, moved)
-      if (insertAt !== from) {
-        const scheduleFlip = pendingOldTops === null
-        if (scheduleFlip) {
-          const tops = new Map<number, number>()
-          tbodyEl.querySelectorAll<HTMLElement>('tr[data-sort-id]').forEach((tr) => {
-            const rowId = Number(tr.getAttribute('data-sort-id'))
-            if (rowId && rowId !== draggingId.value) {
-              tops.set(rowId, tr.getBoundingClientRect().top)
-            }
-          })
-          pendingOldTops = tops
-        }
-        rest.splice(insertAt, 0, moved)
-        targetList.value = rest
-        if (scheduleFlip) void nextTick(flushSwapFlip)
-        return
-      }
-    }
-
-    if (pendingOldTops === null) {
-      lastOffsetY = clampedTop - curSlotTop
-      dragEl.style.transform = `translate3d(0, ${lastOffsetY}px, 0)`
-    }
-  }
-
-  function onPointerMove(e: PointerEvent) {
-    if (draggingId.value === null) return
-    if (pointerId !== null && e.pointerId !== pointerId) return
-    updateAutoScroll(e.clientY)
-    updateDragPosition(e.clientY)
-  }
-
-  function onScroll() {
-    if (draggingId.value !== null) {
-      updateDragPosition(lastClientY)
-    }
-  }
-
-  function detachListeners() {
-    window.removeEventListener('pointermove', onPointerMove)
-    window.removeEventListener('pointerup', onPointerUp)
-    window.removeEventListener('pointercancel', onPointerUp)
-    window.removeEventListener('scroll', onScroll)
-  }
-
-  async function onPointerUp(e?: PointerEvent) {
-    if (e && pointerId !== null && e.pointerId !== pointerId) return
-    detachListeners()
-    stopAutoScroll()
-
-    const capturedId = pointerId
-    const activeTbody = tbodyEl
-    if (capturedId !== null && activeTbody) {
-      try {
-        if (activeTbody.hasPointerCapture(capturedId)) {
-          activeTbody.releasePointerCapture(capturedId)
-        }
-      } catch {
-        /* 忽略未捕获或已卸载 */
-      }
-    }
-
-    if (draggingId.value === null) return
-    const releasedId = draggingId.value
-    const el = dragEl
-    const settledOffset = lastOffsetY
-
-    if (pendingOldTops !== null && el) {
-      pendingOldTops.set(releasedId, el.getBoundingClientRect().top)
-    }
-
-    draggingId.value = null
-    dragEl = null
-    tbodyEl = null
-    pointerId = null
-    lastOffsetY = 0
-
-    if (el && pendingOldTops === null) {
-      if (Math.abs(settledOffset) > 0.5) {
-        el.style.transition = 'none'
-        el.style.transform = `translate3d(0, ${settledOffset}px, 0)`
-        void el.offsetHeight
-        el.style.transition = `transform ${SETTLE_MS}ms cubic-bezier(0.2, 0, 0, 1)`
-        el.style.transform = ''
-        const finishSettle = () => {
-          window.clearTimeout(timer)
-          el.removeEventListener('transitionend', onEnd)
-          if (settleCleanup === finishSettle) settleCleanup = null
-          el.style.transition = ''
-        }
-        const onEnd = (ev: TransitionEvent) => {
-          if (ev.target !== el || ev.propertyName !== 'transform') return
-          finishSettle()
-        }
-        const timer = window.setTimeout(finishSettle, SETTLE_MS + 50)
-        settleCleanup = finishSettle
-        el.addEventListener('transitionend', onEnd)
-      } else {
-        el.style.transition = ''
-        el.style.transform = ''
-      }
-    }
-
-    const changed = targetList.value.some((n, i) => snapshot[i]?.id !== n.id)
-    if (!changed) return
-
-    saving = true
-    try {
-      const { data } = await persist()
-      if (data.code === 0) {
-        snapshot = [...targetList.value]
-      } else {
-        targetList.value = [...snapshot]
-        if (activeTbody) clearRowInlineStyles(activeTbody)
-        toast.error(data.message || '保存排序失败，已恢复原顺序')
-      }
-    } catch (err) {
-      targetList.value = [...snapshot]
-      if (activeTbody) clearRowInlineStyles(activeTbody)
-      toast.error(errMsg(err, '保存排序失败，已恢复原顺序'))
-    } finally {
-      saving = false
-    }
-  }
-
-  function onPointerDown(e: PointerEvent) {
-    if (!canReorder.value || saving || draggingId.value !== null || e.button !== 0) return
-    const handle = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-sort-handle]')
-    const row = handle?.closest<HTMLElement>('tr[data-sort-id]')
-    const tbody = row?.closest<HTMLElement>('tbody')
-    if (!handle || !row || !tbody) return
-
-    const id = Number(row.getAttribute('data-sort-id'))
-    if (!id) return
-    const idx = targetList.value.findIndex((n) => n.id === id)
-    if (idx < 0) return
-
-    const item = targetList.value[idx]
-    const pinnedCount = targetList.value.filter((n) => n.is_pinned).length
-    minIdx = item.is_pinned ? 0 : pinnedCount
-    maxIdx = item.is_pinned ? Math.max(0, pinnedCount - 1) : targetList.value.length - 1
-    if (minIdx >= maxIdx) {
-      e.preventDefault()
-      return
-    }
-
-    e.preventDefault()
-    settleCleanup?.()
-    clearRowInlineStyles(tbody)
-    heightById.clear()
-    tbody.querySelectorAll<HTMLElement>('tr[data-sort-id]').forEach((tr) => {
-      const rowId = Number(tr.getAttribute('data-sort-id'))
-      if (rowId) {
-        heightById.set(rowId, tr.getBoundingClientRect().height || 48)
-      }
-    })
-
-    minTopInTbody = slotTopOf(targetList.value, minIdx)
-    const groupBottom = slotTopOf(targetList.value, maxIdx) + rowHeightOf(targetList.value[maxIdx].id)
-    maxTopInTbody = groupBottom - rowHeightOf(id)
-
-    snapshot = [...targetList.value]
-    tbodyEl = tbody
-    dragEl = row
-    pointerId = e.pointerId
-    grabOffsetY = e.clientY - row.getBoundingClientRect().top
-    lastClientY = e.clientY
-    lastOffsetY = 0
-    pendingOldTops = null
-    draggingId.value = id
-
-    try {
-      tbody.setPointerCapture(e.pointerId)
-    } catch {
-      /* 降级走 window 监听 */
-    }
-
-    window.addEventListener('pointermove', onPointerMove)
-    window.addEventListener('pointerup', onPointerUp)
-    window.addEventListener('pointercancel', onPointerUp)
-    window.addEventListener('scroll', onScroll, { passive: true })
-  }
-
-  onUnmounted(() => {
-    detachListeners()
-    stopAutoScroll()
-    settleCleanup?.()
-  })
-
-  return { canReorder, draggingId, onPointerDown, syncSnapshot }
-}
-
-const noticeDrag = createRowDrag(noticeList, reorderEnabled, persistMergedOrder, clampPinned)
-const guideDrag = createRowDrag(guideList, reorderEnabled, persistMergedOrder, clampPinned)
 
 const sections = computed(() => [
   {
-    key: 'notice',
+    key: 'notice' as const,
     header: '系统公告',
     emptyText: '暂无系统公告，点击右上角「新建公告」',
     items: noticeList.value,
-    canReorder: noticeDrag.canReorder.value,
-    draggingId: noticeDrag.draggingId.value,
-    onPointerDown: noticeDrag.onPointerDown,
+    columns: noticeColumns,
   },
   {
-    key: 'guide',
+    key: 'guide' as const,
     header: '使用指南',
     emptyText: '暂无使用指南，点击右上角「新建公告」并选择类型「使用指南」',
     items: guideList.value,
-    canReorder: guideDrag.canReorder.value,
-    draggingId: guideDrag.draggingId.value,
-    onPointerDown: guideDrag.onPointerDown,
+    columns: guideColumns,
   },
 ])
 </script>
@@ -673,90 +326,66 @@ const sections = computed(() => [
     >
       <CsEmpty v-if="!loading && section.items.length === 0" icon-name="announcement" :description="section.emptyText" />
 
-      <div
+      <CsTable
         v-else
-        class="notice-table-wrap"
-        @pointerdown="section.onPointerDown"
-        @dragstart.prevent
+        class="notice-cs-table"
+        :items="section.items"
+        :columns="section.columns"
+        track-by="id"
+        :draggable-rows="reorderEnabled"
+        drag-handle-label="拖拽调整顺序"
+        :aria-label="section.header"
+        :row-class="(item: NoticeItem) => ({ 'notice-row--off': item.status !== 1 })"
+        @reorder="(detail) => onSectionReorder(section.key, detail)"
       >
-        <table class="notice-table" :class="{ 'notice-table--dragging': section.draggingId !== null }">
-          <thead>
-            <tr>
-              <th v-if="section.canReorder" class="col-sort" />
-              <th class="col-title">标题与内容</th>
-              <th class="col-toggle">发布</th>
-              <th class="col-toggle">置顶</th>
-              <th v-if="section.key !== 'guide'" class="col-toggle">弹窗</th>
-              <th class="col-updated">更新时间</th>
-              <th class="col-actions">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="item in section.items"
-              :key="item.id"
-              class="notice-row"
-              :class="{
-                'notice-row--off': item.status !== 1,
-                'notice-row--dragging': section.draggingId === item.id,
-              }"
-              :data-sort-id="item.id"
-            >
-              <td v-if="section.canReorder" class="col-sort">
-                <SortHandle :draggable="false" title="拖拽调整顺序" />
-              </td>
+        <template #cell-title="{ item }">
+          <div class="notice-title-cell">
+            <button type="button" class="notice-name" title="点击编辑" @click="openEdit(item)">
+              {{ item.title }}
+            </button>
+            <span v-if="plainPreview(item.content)" class="notice-snippet">
+              {{ plainPreview(item.content) }}
+            </span>
+          </div>
+        </template>
 
-              <td class="col-title">
-                <div class="notice-title-cell">
-                  <button type="button" class="notice-name" title="点击编辑" @click="openEdit(item)">
-                    {{ item.title }}
-                  </button>
-                  <span v-if="plainPreview(item.content)" class="notice-snippet">
-                    {{ plainPreview(item.content) }}
-                  </span>
-                </div>
-              </td>
+        <template #cell-status="{ item }">
+          <CsTooltip
+            :content="item.status === 1 ? '已发布（用户可见），点击转为草稿' : '草稿（仅管理员可见），点击发布'"
+            placement="top"
+          >
+            <CsToggle
+              :model-value="item.status === 1"
+              :aria-label="`切换 ${item.title} 的发布状态`"
+              @change="() => handleToggle(item, 'status')"
+            />
+          </CsTooltip>
+        </template>
 
-              <td class="col-toggle">
-                <CsTooltip
-                  :content="item.status === 1 ? '已发布（用户可见），点击转为草稿' : '草稿（仅管理员可见），点击发布'"
-                  placement="top"
-                >
-                  <CsToggle
-                    :model-value="item.status === 1"
-                    :aria-label="`切换 ${item.title} 的发布状态`"
-                    @change="() => handleToggle(item, 'status')"
-                  />
-                </CsTooltip>
-              </td>
+        <template #cell-pinned="{ item }">
+          <CsToggle
+            :model-value="item.is_pinned"
+            aria-label="切换置顶显示"
+            @change="() => handleToggle(item, 'is_pinned')"
+          />
+        </template>
 
-              <td class="col-toggle">
-                <CsToggle
-                  :model-value="item.is_pinned"
-                  aria-label="切换置顶显示"
-                  @change="() => handleToggle(item, 'is_pinned')"
-                />
-              </td>
+        <template #cell-popup="{ item }">
+          <CsToggle
+            :model-value="item.is_popup"
+            aria-label="切换登录强制弹窗"
+            @change="() => handleToggle(item, 'is_popup')"
+          />
+        </template>
 
-              <td v-if="section.key !== 'guide'" class="col-toggle">
-                <CsToggle
-                  :model-value="item.is_popup"
-                  aria-label="切换登录强制弹窗"
-                  @change="() => handleToggle(item, 'is_popup')"
-                />
-              </td>
+        <template #cell-updated="{ item }">
+          <span class="notice-updated-cell">{{ formatDateTimeMinute(item.updated_at) }}</span>
+        </template>
 
-              <td class="col-updated">
-                <span class="notice-updated-cell">{{ formatDateTimeMinute(item.updated_at) }}</span>
-              </td>
-
-              <td class="col-actions">
-                <CsButton icon-name="edit" :wrap-text="false" @click="openEdit(item)">编辑</CsButton>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+        <template #cell-actions="{ item }">
+          <CsButton icon-name="edit" :wrap-text="false" @click="openEdit(item)">编辑</CsButton>
+        </template>
+      </CsTable>
     </CsContainer>
 
     <!-- 编辑公告：基础信息 + 双栏 Markdown（左侧源码、右侧渲染预览） -->
@@ -1066,94 +695,8 @@ const sections = computed(() => [
   }
 }
 
-.notice-table-wrap {
-  width: 100%;
-  overflow-x: auto;
-}
-
-.notice-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  table-layout: fixed;
-  font-size: 14px;
-
-  th {
-    padding: 8px 10px;
-    text-align: left;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--color-text-label-g80qnu);
-    border-bottom: 1px solid var(--color-border-divider-default-diwd4w);
-    white-space: nowrap;
-  }
-
-  td {
-    padding: 10px;
-    border-bottom: 1px solid var(--color-border-divider-default-diwd4w);
-    vertical-align: middle;
-  }
-
-  .col-sort {
-    width: 36px;
-    padding-inline: 6px;
-    text-align: center;
-  }
-
-  .col-title {
-    width: auto;
-    min-width: 220px;
-  }
-
-  .col-toggle {
-    width: 56px;
-    text-align: center;
-  }
-
-  .col-updated {
-    width: 152px;
-    white-space: nowrap;
-  }
-
-  .col-actions {
-    width: 115px;
-    text-align: right;
-    white-space: nowrap;
-
-    :deep(button) {
-      white-space: nowrap;
-    }
-  }
-}
-
-.notice-table--dragging {
-  user-select: none;
-  cursor: grabbing;
-
-  .notice-row:not(.notice-row--dragging):hover {
-    background: transparent;
-  }
-}
-
-.notice-row {
-  transition: background-color 0.15s ease, opacity 0.15s ease;
-
-  &:hover {
-    background: var(--color-background-dropdown-item-hover-pvfsrg);
-  }
-
-  &--off {
-    opacity: 0.65;
-  }
-
-  &--dragging {
-    position: relative;
-    z-index: 10;
-    background: var(--color-background-container-content-mjfil9);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
-    will-change: transform;
-    transition: none;
-  }
+.notice-cs-table :deep(tr.notice-row--off) {
+  opacity: 0.65;
 }
 
 .notice-title-cell {

@@ -267,7 +267,6 @@ function isMutedRow(row: GiftCard) {
     <!-- 数据表格 -->
     <CsContainer header="卡密列表">
       <CsTable
-        compact
         :wrap-lines="false"
         :items="list"
         :columns="giftCardColumns"

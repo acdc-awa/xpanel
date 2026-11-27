@@ -12,6 +12,7 @@ import {
   CsPage,
   CsPagination,
   CsPaginationBar,
+  CsProgressRing,
   CsSelect,
   CsTable,
   CsTabs,
@@ -611,8 +612,6 @@ function transportOf(row: any): string {
 }
 
 const BYTES_PER_GB = 1024 * 1024 * 1024
-const RING_RADIUS = 7.5
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
 const RESET_TEXT: Record<string, string> = { daily: '每天重置', weekly: '每周重置', monthly: '每月重置' }
 
 // 本周期已用字节：inbounds.up/down 由 agent 的 inbound>>> 计数器累计，
@@ -629,14 +628,6 @@ function usagePercent(row: InboundItem): number {
   const quota = quotaBytes(row)
   if (quota <= 0) return 0
   return Math.min(100, Math.round((usedBytes(row) / quota) * 100))
-}
-
-function ringDashOffset(row: InboundItem): number {
-  const quota = quotaBytes(row)
-  const used = usedBytes(row)
-  if (quota <= 0 || used <= 0) return RING_CIRCUMFERENCE
-  const ratio = Math.min(1, used / quota)
-  return RING_CIRCUMFERENCE * (1 - ratio)
 }
 
 // 停用原因：cron 自动停用不写标记，只能按同一口径反推（与后端 QuotaExhausted 对齐）。
@@ -712,7 +703,6 @@ function inboundTrafficTitle(row: InboundItem): string {
 
         <CsContainer header="入站列表">
           <CsTable
-            compact
             :wrap-lines="false"
             track-by="id"
             :items="pagedInbounds"
@@ -763,25 +753,11 @@ function inboundTrafficTitle(row: InboundItem): string {
 
             <template #cell-traffic="{ row }">
               <div class="traffic-cell" :title="inboundTrafficTitle(row)">
-                <svg
+                <CsProgressRing
                   v-if="row.total_gb"
-                  class="traffic-ring"
-                  :class="{ 'is-danger': usagePercent(row) > 90 }"
-                  viewBox="0 0 20 20"
-                  aria-hidden="true"
-                >
-                  <circle class="traffic-ring-track" cx="10" cy="10" r="7.5" />
-                  <circle
-                    v-if="usedBytes(row) > 0"
-                    class="traffic-ring-fill"
-                    cx="10"
-                    cy="10"
-                    r="7.5"
-                    transform="rotate(-90 10 10)"
-                    :stroke-dasharray="RING_CIRCUMFERENCE"
-                    :stroke-dashoffset="ringDashOffset(row)"
-                  />
-                </svg>
+                  :value="usedBytes(row) > 0 ? usagePercent(row) : 0"
+                  :status="usagePercent(row) > 90 ? 'error' : 'normal'"
+                />
                 <span class="traffic-text cell-mono" :class="{ 'cell-muted': !row.enabled }">
                   <strong>{{ formatBytes(usedBytes(row)) }}</strong> /
                   {{ row.total_gb ? formatBytes(quotaBytes(row)) : '不限' }}
@@ -860,7 +836,6 @@ function inboundTrafficTitle(row: InboundItem): string {
 
         <CsContainer header="接入点分发列表">
           <CsTable
-            compact
             :wrap-lines="false"
             track-by="id"
             :items="pagedAccessPoints"
@@ -1134,29 +1109,9 @@ function inboundTrafficTitle(row: InboundItem): string {
   vertical-align: middle;
 }
 
-.traffic-ring {
-  width: 18px;
-  height: 18px;
-  flex: none;
-}
 
-.traffic-ring-track {
-  fill: none;
-  stroke: var(--color-border-divider-default-diwd4w, #e9ebed);
-  stroke-width: 2.5;
-}
 
-.traffic-ring-fill {
-  fill: none;
-  stroke: var(--color-text-link-default-qabnuk, #006ce0);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  transition: stroke-dashoffset 0.2s ease;
-}
 
-.traffic-ring.is-danger .traffic-ring-fill {
-  stroke: var(--color-text-status-error-ri38gt, #d91515);
-}
 
 .traffic-text {
   font-variant-numeric: tabular-nums;

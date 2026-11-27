@@ -4,11 +4,14 @@ import {
   CsButton,
   CsCheckbox,
   CsIcon,
+  CsProgressRing,
   CsStatusIndicator,
+  CsTable,
   CsTooltip,
   type BadgeColor,
+  type TableColumn,
+  type TableReorderDetail,
 } from '@acdc-awa/cloudscape-vue'
-import SortHandle from '@/components/base/SortHandle.vue'
 import type { ServerItem, ServerNicTraffic } from '@/api/admin'
 import { compareVersion } from '@/utils/version'
 import { formatDateTime } from '@/utils/timezone'
@@ -25,10 +28,10 @@ import {
 const props = defineProps<{
   servers: ServerItem[]
   selectedIds: number[]
+  selectMode: boolean
   allSelected: boolean
   indeterminate: boolean
   canReorder: boolean
-  draggingId: number | null
   latestAgentVersion?: string
   latestXrayVersion?: string
   inboundCountMap: Record<number, number>
@@ -42,16 +45,8 @@ const emit = defineEmits<{
   (e: 'metrics', row: ServerItem): void
   (e: 'go-inbounds', row: ServerItem): void
   (e: 'copy-text', text: string, label: string): void
-  (e: 'pointerdown', event: PointerEvent): void
+  (e: 'reorder', orderedIds: number[]): void
 }>()
-
-const RING_RADIUS = 7.5
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
-
-function ringDashOffset(percent: number | undefined): number {
-  const clamped = Math.min(100, Math.max(0, Number(percent) || 0))
-  return RING_CIRCUMFERENCE * (1 - clamped / 100)
-}
 
 function versionAlertOf(row: ServerItem): { text: string; tip: string } | null {
   const names: string[] = []
@@ -147,14 +142,14 @@ function trafficMetaOf(nic: ServerNicTraffic | undefined) {
     hasData,
     parts,
     tip: nicTrafficTooltip(nic),
+    color,
     colorStyle: color ? { color } : undefined,
-    strokeStyle: color ? { stroke: color } : undefined,
-    dashOffset: nic ? ringDashOffset(nic.quota_percent) : RING_CIRCUMFERENCE,
   }
 }
 
 const rows = computed(() =>
   props.servers.map((row) => ({
+    id: row.id,
     row,
     selected: props.selectedIds.includes(row.id),
     status: statusMetaOf(row),
@@ -163,277 +158,181 @@ const rows = computed(() =>
     inboundCount: props.inboundCountMap[row.id] ?? 0,
   })),
 )
+
+// 多选与拖拽互斥，统一占据第一列：多选模式首列为复选框，非多选模式由 CsTable 内置首列抓手接管。
+const columns = computed<TableColumn[]>(() => {
+  const cols: TableColumn[] = []
+  if (props.selectMode) {
+    cols.push({ id: 'select', width: 38, align: 'center' })
+  }
+  cols.push(
+    { id: 'server', header: '服务器', minWidth: 180 },
+    { id: 'status', header: '状态', minWidth: 110 },
+    { id: 'traffic', header: '周期流量', minWidth: 150 },
+    { id: 'asset', header: '到期/资产', minWidth: 110 },
+    { id: 'inbounds', header: '入站数', width: 72 },
+    { id: 'actions', header: '操作', width: 176 },
+  )
+  return cols
+})
+
+function onTableReorder(detail: TableReorderDetail) {
+  emit('reorder', detail.orderedKeys.map(Number))
+}
 </script>
 
 <template>
-  <div
-    class="server-table-wrap"
-    @pointerdown="emit('pointerdown', $event)"
-    @dragstart.prevent
+  <CsTable
+    class="server-cs-table"
+    :items="rows"
+    :columns="columns"
+    track-by="id"
+    row-density="comfortable"
+    :draggable-rows="!selectMode && canReorder"
+    drag-handle-label="拖拽调整服务器顺序"
+    aria-label="服务器列表"
+    :row-class="(item) => ({ 'server-row--selected': item.selected })"
+    @reorder="onTableReorder"
   >
-    <table
-      class="server-table"
-      :class="{ 'server-table--dragging': draggingId !== null }"
-      aria-label="服务器列表"
-    >
-      <thead>
-        <tr>
-          <th class="col-select">
-            <CsCheckbox
-              :model-value="allSelected"
-              :indeterminate="indeterminate"
-              aria-label="全选服务器"
-              @change="(v: boolean) => emit('toggle-select-all', !!v)"
-            />
-          </th>
-          <th v-if="canReorder" class="col-sort" aria-label="拖拽排序" />
-          <th>服务器</th>
-          <th>状态</th>
-          <th>周期流量</th>
-          <th>到期/资产</th>
-          <th class="col-inbounds">入站数</th>
-          <th class="col-actions">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr
-          v-for="item in rows"
-          :key="item.row.id"
-          class="server-row"
-          :class="{
-            'server-row--selected': item.selected,
-            'server-row--dragging': draggingId === item.row.id,
-          }"
-          :data-sort-id="item.row.id"
+    <template #header-select>
+      <CsCheckbox
+        :model-value="allSelected"
+        :indeterminate="indeterminate"
+        aria-label="全选服务器"
+        @change="(v: boolean) => emit('toggle-select-all', !!v)"
+      />
+    </template>
+
+    <template #cell-select="{ item }">
+      <CsCheckbox
+        :model-value="item.selected"
+        :aria-label="`选择服务器 ${item.row.name}`"
+        @change="(v: boolean) => emit('toggle-select', item.row.id, !!v)"
+      />
+    </template>
+
+    <template #cell-server="{ item }">
+      <div class="server-cell">
+        <div class="server-name-line">
+          <button
+            type="button"
+            class="server-name-btn"
+            :title="item.row.remark ? `备注：${item.row.remark}` : '点击打开服务器设置'"
+            @click="emit('open-settings', item.row)"
+          >
+            {{ item.row.name }}
+          </button>
+          <span v-if="item.row.location" class="soft-tag soft-tag--info">{{ item.row.location }}</span>
+        </div>
+        <button
+          type="button"
+          class="server-host-btn cell-mono"
+          :title="`点击复制服务器地址：${item.row.host}`"
+          @click="emit('copy-text', item.row.host, '服务器地址')"
         >
-          <td class="col-select">
-            <CsCheckbox
-              :model-value="item.selected"
-              :aria-label="`选择服务器 ${item.row.name}`"
-              @change="(v: boolean) => emit('toggle-select', item.row.id, !!v)"
-            />
-          </td>
+          <span class="server-host-text">{{ item.row.host }}</span>
+          <CsIcon name="copy" size="small" class="host-copy-icon" />
+        </button>
+      </div>
+    </template>
 
-          <td v-if="canReorder" class="col-sort">
-            <SortHandle :draggable="false" title="拖拽调整服务器顺序" />
-          </td>
+    <template #cell-status="{ item }">
+      <div class="status-cell">
+        <CsTooltip :content="item.status.tip">
+          <CsStatusIndicator
+            :type="indicatorTypeOf(item.status.comm.color)"
+            :text="item.status.comm.text"
+          />
+        </CsTooltip>
+        <CsTooltip v-for="b in item.status.extraBadges" :key="b.text" :content="b.tip">
+          <span class="soft-tag status-extra-badge" :class="`soft-tag--${b.tone}`">{{ b.text }}</span>
+        </CsTooltip>
+      </div>
+    </template>
 
-          <td>
-            <div class="server-cell">
-              <div class="server-name-line">
-                <button
-                  type="button"
-                  class="server-name-btn"
-                  :title="item.row.remark ? `备注：${item.row.remark}` : '点击打开服务器设置'"
-                  @click="emit('open-settings', item.row)"
-                >
-                  {{ item.row.name }}
-                </button>
-                <span v-if="item.row.location" class="soft-tag soft-tag--info">{{ item.row.location }}</span>
-              </div>
-              <button
-                type="button"
-                class="server-host-btn cell-mono"
-                :title="`点击复制服务器地址：${item.row.host}`"
-                @click="emit('copy-text', item.row.host, '服务器地址')"
-              >
-                <span class="server-host-text">{{ item.row.host }}</span>
-                <CsIcon name="copy" size="small" class="host-copy-icon" />
-              </button>
-            </div>
-          </td>
+    <template #cell-traffic="{ item }">
+      <CsTooltip :content="item.traffic.tip">
+        <div v-if="item.traffic.nic && item.traffic.hasData && item.traffic.parts" class="traffic-cell">
+          <CsProgressRing
+            v-if="item.traffic.nic.quota_bytes > 0"
+            :value="item.traffic.nic.quota_used_bytes > 0 ? item.traffic.nic.quota_percent : 0"
+            :color="item.traffic.color || undefined"
+          />
+          <span class="traffic-text cell-mono">
+            <strong :style="item.traffic.colorStyle">{{ item.traffic.parts.used }}</strong>
+            <span> / </span>
+            <span v-if="item.traffic.nic.quota_bytes > 0">{{ item.traffic.parts.quota }}</span>
+            <span v-else class="traffic-inf">∞</span>
+          </span>
+        </div>
+        <span v-else class="cell-muted">—</span>
+      </CsTooltip>
+    </template>
 
-          <td>
-            <div class="status-cell">
-              <CsTooltip :content="item.status.tip">
-                <CsStatusIndicator
-                  :type="indicatorTypeOf(item.status.comm.color)"
-                  :text="item.status.comm.text"
-                />
-              </CsTooltip>
-              <CsTooltip v-for="b in item.status.extraBadges" :key="b.text" :content="b.tip">
-                <span class="soft-tag status-extra-badge" :class="`soft-tag--${b.tone}`">{{ b.text }}</span>
-              </CsTooltip>
-            </div>
-          </td>
+    <template #cell-asset="{ item }">
+      <div v-if="item.asset.hasAny" class="asset-cell">
+        <div v-if="item.row.expire_at" class="expire-stack" :title="item.asset.title">
+          <span
+            class="expire-date cell-mono"
+            :style="item.asset.expiry?.isUrgent ? { color: item.asset.expiry.color, fontWeight: 600 } : undefined"
+          >
+            {{ formatExpireDate(item.row.expire_at) }}
+          </span>
+          <CsTooltip v-if="item.asset.expiry?.isUrgent" :content="item.asset.expiry.tip">
+            <span class="expire-note" :style="{ color: item.asset.expiry.color }">
+              {{ item.asset.expiry.text }}
+            </span>
+          </CsTooltip>
+        </div>
+        <span
+          v-else-if="item.asset.cyclePrice"
+          class="asset-cycle-text"
+          :title="item.asset.title"
+        >
+          {{ item.asset.cyclePrice }}
+        </span>
+        <CsButton
+          v-if="item.row.idc_address && isUrl(item.row.idc_address)"
+          variant="inline-link"
+          icon-name="external"
+          :href="normalizeUrl(item.row.idc_address)"
+          target="_blank"
+          aria-label="打开 IDC 控制台"
+        >
+          IDC
+        </CsButton>
+        <CsButton
+          v-else-if="item.row.idc_address"
+          variant="inline-link"
+          icon-name="copy"
+          :aria-label="`复制 IDC 地址：${item.row.idc_address}`"
+          @click="emit('copy-text', item.row.idc_address || '', 'IDC 地址')"
+        >
+          IDC
+        </CsButton>
+      </div>
+      <span v-else class="cell-muted">—</span>
+    </template>
 
-          <td>
-            <CsTooltip :content="item.traffic.tip">
-              <div v-if="item.traffic.nic && item.traffic.hasData && item.traffic.parts" class="traffic-cell">
-                <svg
-                  v-if="item.traffic.nic.quota_bytes > 0"
-                  class="traffic-ring"
-                  viewBox="0 0 20 20"
-                  aria-hidden="true"
-                >
-                  <circle class="traffic-ring-track" cx="10" cy="10" r="7.5" />
-                  <circle
-                    v-if="item.traffic.nic.quota_used_bytes > 0"
-                    class="traffic-ring-fill"
-                    cx="10"
-                    cy="10"
-                    r="7.5"
-                    transform="rotate(-90 10 10)"
-                    :stroke-dasharray="RING_CIRCUMFERENCE"
-                    :stroke-dashoffset="item.traffic.dashOffset"
-                    :style="item.traffic.strokeStyle"
-                  />
-                </svg>
-                <span class="traffic-text cell-mono">
-                  <strong :style="item.traffic.colorStyle">{{ item.traffic.parts.used }}</strong>
-                  <span> / </span>
-                  <span v-if="item.traffic.nic.quota_bytes > 0">{{ item.traffic.parts.quota }}</span>
-                  <span v-else class="traffic-inf">∞</span>
-                </span>
-              </div>
-              <span v-else class="cell-muted">—</span>
-            </CsTooltip>
-          </td>
+    <template #cell-inbounds="{ item }">
+      <CsButton variant="inline-link" aria-label="前往入站管理查看" @click="emit('go-inbounds', item.row)">
+        <span class="cell-mono">{{ item.inboundCount }}</span>
+      </CsButton>
+    </template>
 
-          <td>
-            <div v-if="item.asset.hasAny" class="asset-cell">
-              <div v-if="item.row.expire_at" class="expire-stack" :title="item.asset.title">
-                <span
-                  class="expire-date cell-mono"
-                  :style="item.asset.expiry?.isUrgent ? { color: item.asset.expiry.color, fontWeight: 600 } : undefined"
-                >
-                  {{ formatExpireDate(item.row.expire_at) }}
-                </span>
-                <CsTooltip v-if="item.asset.expiry?.isUrgent" :content="item.asset.expiry.tip">
-                  <span class="expire-note" :style="{ color: item.asset.expiry.color }">
-                    {{ item.asset.expiry.text }}
-                  </span>
-                </CsTooltip>
-              </div>
-              <span
-                v-else-if="item.asset.cyclePrice"
-                class="asset-cycle-text"
-                :title="item.asset.title"
-              >
-                {{ item.asset.cyclePrice }}
-              </span>
-              <CsButton
-                v-if="item.row.idc_address && isUrl(item.row.idc_address)"
-                variant="inline-link"
-                icon-name="external"
-                :href="normalizeUrl(item.row.idc_address)"
-                target="_blank"
-                aria-label="打开 IDC 控制台"
-              >
-                IDC
-              </CsButton>
-              <CsButton
-                v-else-if="item.row.idc_address"
-                variant="inline-link"
-                icon-name="copy"
-                :aria-label="`复制 IDC 地址：${item.row.idc_address}`"
-                @click="emit('copy-text', item.row.idc_address || '', 'IDC 地址')"
-              >
-                IDC
-              </CsButton>
-            </div>
-            <span v-else class="cell-muted">—</span>
-          </td>
-
-          <td class="col-inbounds">
-            <CsButton variant="inline-link" aria-label="前往入站管理查看" @click="emit('go-inbounds', item.row)">
-              <span class="cell-mono">{{ item.inboundCount }}</span>
-            </CsButton>
-          </td>
-
-          <td class="col-actions">
-            <div class="row-actions">
-              <CsButton :wrap-text="false" @click="emit('metrics', item.row)">监控</CsButton>
-              <CsButton :wrap-text="false" @click="emit('open-settings', item.row)">设置</CsButton>
-              <CsButton :wrap-text="false" @click="emit('restart', item.row)">重启</CsButton>
-            </div>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
+    <template #cell-actions="{ item }">
+      <div class="row-actions">
+        <CsButton :wrap-text="false" @click="emit('metrics', item.row)">监控</CsButton>
+        <CsButton :wrap-text="false" @click="emit('open-settings', item.row)">设置</CsButton>
+        <CsButton :wrap-text="false" @click="emit('restart', item.row)">重启</CsButton>
+      </div>
+    </template>
+  </CsTable>
 </template>
 
 <style scoped lang="scss">
-.server-table-wrap {
-  width: 100%;
-  overflow-x: auto;
-}
-
-.server-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 13px;
-
-  th {
-    padding: 8px 10px;
-    text-align: left;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--color-text-label-g80qnu, #414d5c);
-    border-bottom: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-    white-space: nowrap;
-  }
-
-  td {
-    padding: 10px;
-    border-bottom: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-    vertical-align: middle;
-  }
-
-  .col-select {
-    width: 1%;
-    padding-inline: 8px 4px;
-    white-space: nowrap;
-  }
-
-  .col-sort {
-    width: 1%;
-    padding-inline: 2px 4px;
-    text-align: center;
-    white-space: nowrap;
-  }
-
-  .col-inbounds {
-    width: 1%;
-    white-space: nowrap;
-  }
-
-  .col-actions {
-    width: 1%;
-    white-space: nowrap;
-  }
-}
-
-.server-table--dragging {
-  user-select: none;
-  cursor: grabbing;
-
-  .server-row:not(.server-row--dragging):hover {
-    background: transparent;
-  }
-}
-
-.server-row {
-  transition: background-color 0.15s ease;
-
-  &:hover {
-    background: var(--color-background-dropdown-item-hover-pvfsrg, rgba(0, 7, 22, 0.04));
-  }
-
-  &--selected {
-    background: var(--x-primary-soft, #f0fbff);
-  }
-
-  &--dragging {
-    position: relative;
-    z-index: 10;
-    background: var(--color-background-container-content-mjfil9, #ffffff);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
-    will-change: transform;
-    transition: none;
-  }
+.server-cs-table :deep(tr.server-row--selected) {
+  background: var(--x-primary-soft, #f0fbff);
 }
 
 .server-cell {
@@ -525,25 +424,8 @@ const rows = computed(() =>
   white-space: nowrap;
 }
 
-.traffic-ring {
-  width: 18px;
-  height: 18px;
-  flex: none;
-}
 
-.traffic-ring-track {
-  fill: none;
-  stroke: var(--color-border-divider-default-diwd4w, #e9ebed);
-  stroke-width: 2.5;
-}
 
-.traffic-ring-fill {
-  fill: none;
-  stroke: var(--color-text-link-default-qabnuk, #006ce0);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  transition: stroke-dashoffset 0.2s ease;
-}
 
 .traffic-text {
   font-variant-numeric: tabular-nums;

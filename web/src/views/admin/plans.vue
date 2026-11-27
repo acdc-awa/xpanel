@@ -23,15 +23,17 @@ import {
   CsPage,
   CsSelect,
   CsSpinner,
+  CsTable,
   CsToggle,
   CsToolbar,
   toast,
   messageBox,
+  type TableColumn,
+  type TableReorderDetail,
 } from '@acdc-awa/cloudscape-vue'
 import { createPlan, deletePlan, getPermissionGroups, getPlans, reorderPlans, restorePlan, updatePlan, type PermissionGroup, type Plan } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { useCardDragSort } from '@/composables/useCardDragSort'
-import { useTableRowDrag } from '@/composables/useTableRowDrag'
 
 const list = ref<Plan[]>([])
 const loading = ref(false)
@@ -63,15 +65,37 @@ async function load() {
 // 顺序即商城展示顺序（sort_order 升序）。已归档套餐不参与重排：后端 order 接口
 // 只收未归档 ID，故「显示已归档」时必须禁用拖拽（混排语义不清）。
 const desktopReorderEnabled = computed(() => !isMobile.value && !showArchived.value && !loading.value)
-const {
-  canReorder: canTableReorder,
-  draggingId: tableDraggingId,
-  onPointerDown: onTablePointerDown,
-} = useTableRowDrag({
-  list,
-  enabled: desktopReorderEnabled,
-  persist: reorderPlans,
-})
+
+const planColumns: TableColumn[] = [
+  { id: 'name', header: '套餐', minWidth: 180 },
+  { id: 'price', header: '价格', width: 96 },
+  { id: 'quota', header: '流量 / 周期', width: 150 },
+  { id: 'group', header: '权限组', minWidth: 110 },
+  { id: 'status', header: '上架状态', width: 130 },
+  { id: 'actions', header: '操作', width: 128 },
+]
+
+let planReorderSaving = false
+async function onTableReorder(detail: TableReorderDetail<Plan>) {
+  if (planReorderSaving) return
+  const snapshot = [...list.value]
+  list.value = detail.items
+  planReorderSaving = true
+  try {
+    const { data } = await reorderPlans(detail.items.map((p) => p.id))
+    if (data.code !== 0) {
+      list.value = snapshot
+      toast.error(data.message || '保存排序失败，已恢复原顺序')
+    } else {
+      syncSnapshot()
+    }
+  } catch (err) {
+    list.value = snapshot
+    toast.error(errMsg(err, '保存排序失败，已恢复原顺序'))
+  } finally {
+    planReorderSaving = false
+  }
+}
 
 const mobileReorderEnabled = computed(() => isMobile.value && !showArchived.value && !loading.value)
 const {
@@ -317,108 +341,88 @@ async function restore(row: any) {
 
       <CsEmpty v-else-if="list.length === 0" icon-name="ticket" description="暂无套餐，点击右上角「新增套餐」" />
 
-      <!-- 桌面端紧凑表格 -->
-      <div v-else-if="!isMobile" class="plan-table-wrap" @dragstart.prevent>
-        <table
-          class="plan-table"
-          :class="{ 'plan-table--dragging': tableDraggingId !== null }"
-          aria-label="套餐列表"
-        >
-          <thead>
-            <tr>
-              <th v-if="canTableReorder" class="col-sort" aria-label="拖拽排序" />
-              <th>套餐</th>
-              <th class="col-price">价格</th>
-              <th class="col-quota">流量 / 周期</th>
-              <th>权限组</th>
-              <th class="col-status">上架状态</th>
-              <th class="col-actions">操作</th>
-            </tr>
-          </thead>
-          <tbody @pointerdown="onTablePointerDown">
-            <tr
-              v-for="row in list"
-              :key="row.id"
-              class="plan-row"
-              :class="{ 'plan-row--dragging': tableDraggingId === row.id, 'plan-row--archived': row.archived }"
-              :data-sort-id="row.id"
+      <!-- 桌面端表格 -->
+      <CsTable
+        v-else-if="!isMobile"
+        class="plan-cs-table"
+        :items="list"
+        :columns="planColumns"
+        track-by="id"
+        :draggable-rows="desktopReorderEnabled"
+        drag-handle-label="拖拽调整套餐顺序（同步商城）"
+        aria-label="套餐列表"
+        :row-class="(row: Plan) => ({ 'plan-row--archived': Boolean(row.archived) })"
+        @reorder="onTableReorder"
+      >
+        <template #cell-name="{ row }">
+          <div class="plan-name-cell">
+            <button
+              type="button"
+              class="plan-name-btn"
+              :title="row.archived ? '已归档，恢复后可编辑' : '点击编辑套餐'"
+              :disabled="row.archived"
+              @click="openEdit(row)"
             >
-              <td v-if="canTableReorder" class="col-sort">
-                <SortHandle :draggable="false" title="拖拽调整套餐顺序（同步商城）" />
-              </td>
+              {{ row.name }}
+            </button>
+            <span class="plan-id">#{{ row.id }}</span>
+            <span v-if="row.is_featured && !row.archived" class="soft-tag soft-tag--warn">热门推荐</span>
+          </div>
+        </template>
 
-              <td>
-                <div class="plan-name-cell">
-                  <button
-                    type="button"
-                    class="plan-name-btn"
-                    :title="row.archived ? '已归档，恢复后可编辑' : '点击编辑套餐'"
-                    :disabled="row.archived"
-                    @click="openEdit(row)"
-                  >
-                    {{ row.name }}
-                  </button>
-                  <span class="plan-id">#{{ row.id }}</span>
-                  <span v-if="row.is_featured && !row.archived" class="soft-tag soft-tag--warn">热门推荐</span>
-                </div>
-              </td>
+        <template #cell-price="{ row }">
+          <span
+            class="plan-table-price"
+            :class="{ 'plan-price--muted': row.archived || (!row.purchasable && !row.renewable) }"
+          >
+            {{ priceLabel(row.price_cents) }}
+          </span>
+        </template>
 
-              <td class="col-price">
-                <span
-                  class="plan-table-price"
-                  :class="{ 'plan-price--muted': row.archived || (!row.purchasable && !row.renewable) }"
-                >
-                  {{ priceLabel(row.price_cents) }}
-                </span>
-              </td>
+        <template #cell-quota="{ row }">
+          <span class="plan-quota">{{ trafficLabel(row.traffic_gb) }} / {{ row.duration_days }} 天</span>
+        </template>
 
-              <td class="col-quota">
-                <span class="plan-quota">{{ trafficLabel(row.traffic_gb) }} / {{ row.duration_days }} 天</span>
-              </td>
+        <template #cell-group="{ row }">
+          <span :class="{ 'cell-muted': !row.permission_group_id }">{{ groupNameOf(row.permission_group_id) }}</span>
+        </template>
 
-              <td>
-                <span :class="{ 'cell-muted': !row.permission_group_id }">{{ groupNameOf(row.permission_group_id) }}</span>
-              </td>
+        <template #cell-status="{ row }">
+          <span v-if="row.archived" class="soft-tag soft-tag--neutral">已归档</span>
+          <div v-else class="plan-flags">
+            <button
+              type="button"
+              class="plan-flag"
+              title="可新购：商店展示并允许非持有者购买，点击切换"
+              @click="toggleFlag(row, 'purchasable')"
+            >
+              <span class="soft-tag soft-tag--clickable" :class="row.purchasable ? 'soft-tag--success' : 'soft-tag--neutral'">
+                {{ row.purchasable ? '可新购' : '停售' }}
+              </span>
+            </button>
+            <button
+              type="button"
+              class="plan-flag"
+              title="可续费：持有者余额直付顺延，点击切换"
+              @click="toggleFlag(row, 'renewable')"
+            >
+              <span class="soft-tag soft-tag--clickable" :class="row.renewable ? 'soft-tag--info' : 'soft-tag--neutral'">
+                {{ row.renewable ? '可续费' : '停续' }}
+              </span>
+            </button>
+          </div>
+        </template>
 
-              <td class="col-status">
-                <span v-if="row.archived" class="soft-tag soft-tag--neutral">已归档</span>
-                <div v-else class="plan-flags">
-                  <button
-                    type="button"
-                    class="plan-flag"
-                    title="可新购：商店展示并允许非持有者购买，点击切换"
-                    @click="toggleFlag(row, 'purchasable')"
-                  >
-                    <span class="soft-tag soft-tag--clickable" :class="row.purchasable ? 'soft-tag--success' : 'soft-tag--neutral'">
-                      {{ row.purchasable ? '可新购' : '停售' }}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    class="plan-flag"
-                    title="可续费：持有者余额直付顺延，点击切换"
-                    @click="toggleFlag(row, 'renewable')"
-                  >
-                    <span class="soft-tag soft-tag--clickable" :class="row.renewable ? 'soft-tag--info' : 'soft-tag--neutral'">
-                      {{ row.renewable ? '可续费' : '停续' }}
-                    </span>
-                  </button>
-                </div>
-              </td>
-
-              <td class="col-actions">
-                <div class="row-actions">
-                  <CsButton v-if="row.archived" :wrap-text="false" @click="restore(row)">恢复</CsButton>
-                  <template v-else>
-                    <CsButton :wrap-text="false" @click="openEdit(row)">编辑</CsButton>
-                    <CsButton :wrap-text="false" @click="remove(row)">归档</CsButton>
-                  </template>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+        <template #cell-actions="{ row }">
+          <div class="row-actions">
+            <CsButton v-if="row.archived" :wrap-text="false" @click="restore(row)">恢复</CsButton>
+            <template v-else>
+              <CsButton :wrap-text="false" @click="openEdit(row)">编辑</CsButton>
+              <CsButton :wrap-text="false" @click="remove(row)">归档</CsButton>
+            </template>
+          </div>
+        </template>
+      </CsTable>
 
       <!-- 移动端精简卡片 -->
       <CsCardGrid
@@ -599,78 +603,9 @@ async function restore(row: any) {
 </template>
 
 <style scoped lang="scss">
-.plan-table-wrap {
-  width: 100%;
-  overflow-x: auto;
-}
-
-.plan-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 13px;
-
-  th {
-    padding: 8px 10px;
-    text-align: left;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--color-text-label-g80qnu, #414d5c);
-    border-bottom: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-    white-space: nowrap;
-  }
-
-  td {
-    padding: 10px;
-    border-bottom: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-    vertical-align: middle;
-  }
-
-  .col-sort {
-    width: 1%;
-    padding-inline: 2px 4px;
-    text-align: center;
-    white-space: nowrap;
-  }
-
-  .col-price,
-  .col-quota,
-  .col-status,
-  .col-actions {
-    width: 1%;
-    white-space: nowrap;
-  }
-}
-
-.plan-table--dragging {
-  user-select: none;
-  cursor: grabbing;
-
-  .plan-row:not(.plan-row--dragging):hover {
-    background: transparent;
-  }
-}
-
-.plan-row {
-  transition: background-color 0.15s ease;
-
-  &:hover {
-    background: var(--color-background-dropdown-item-hover-pvfsrg, rgba(0, 7, 22, 0.04));
-  }
-
-  &--dragging {
-    position: relative;
-    z-index: 10;
-    background: var(--color-background-container-content-mjfil9, #ffffff);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
-    will-change: transform;
-    transition: none;
-  }
-
-  &--archived {
-    opacity: 0.72;
-    background: var(--color-background-cell-shaded-twxsbz, #f8fafc);
-  }
+.plan-cs-table :deep(tr.plan-row--archived) {
+  opacity: 0.72;
+  background: var(--color-background-cell-shaded-twxsbz, #f8fafc);
 }
 
 .plan-name-cell {

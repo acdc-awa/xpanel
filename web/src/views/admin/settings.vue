@@ -1439,7 +1439,6 @@ async function save() {
               </template>
             </CsToolbar>
             <CsTable
-              compact
               :wrap-lines="false"
               track-by="file"
               style="margin-top: 12px"

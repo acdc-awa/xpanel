@@ -155,7 +155,6 @@ function orderMethodLabel(row: Order) {
 
     <CsContainer header="服务订购记录">
       <CsTable
-        compact
         :wrap-lines="false"
         :items="list"
         :columns="orderColumns"

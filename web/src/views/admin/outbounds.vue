@@ -316,7 +316,6 @@ onMounted(async () => {
 
     <CsContainer header="出站通道">
       <CsTable
-        compact
         :wrap-lines="false"
         track-by="id"
         :items="pagedOutbounds"

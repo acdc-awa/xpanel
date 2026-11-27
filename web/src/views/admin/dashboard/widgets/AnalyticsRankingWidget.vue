@@ -288,7 +288,7 @@ onUnmounted(() => {
             :style="{ '--analytics-table-min-width': `${columnsMinWidth(userColumns)}px` }"
           >
             <CsTable
-              compact
+              row-density="compact"
               :items="rankSource?.user_rank || []"
               :columns="userColumns"
               :wrap-lines="false"
@@ -321,7 +321,7 @@ onUnmounted(() => {
             :style="{ '--analytics-table-min-width': `${columnsMinWidth(nodeColumns)}px` }"
           >
             <CsTable
-              compact
+              row-density="compact"
               :items="rankSource?.server_rank || []"
               :columns="nodeColumns"
               :wrap-lines="false"

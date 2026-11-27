@@ -334,7 +334,6 @@ function fmtTime(t: string) {
 
     <CsContainer header="系统审计日志">
       <CsTable
-        compact
         :wrap-lines="false"
         :items="rows"
         :columns="auditColumns"

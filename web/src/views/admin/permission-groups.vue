@@ -20,8 +20,11 @@ import {
   CsPage,
   CsSelect,
   CsSpinner,
+  CsTable,
   CsToolbar,
   CsTooltip,
+  type TableColumn,
+  type TableReorderDetail,
 } from '@acdc-awa/cloudscape-vue'
 import {
   createPermissionGroup,
@@ -37,7 +40,6 @@ import type { UserAccessPoint } from '@/api/types'
 import { errMsg } from '@/api/http'
 import SortHandle from '@/components/base/SortHandle.vue'
 import { useCardDragSort } from '@/composables/useCardDragSort'
-import { useTableRowDrag } from '@/composables/useTableRowDrag'
 
 const router = useRouter()
 
@@ -68,15 +70,36 @@ async function load() {
 // ---- 排序（拖拽）----
 // 只影响管理端列表与下拉展示顺序；组内接入点优先级仍由编辑器单独维护。
 const desktopReorderEnabled = computed(() => !isMobile.value && !loading.value)
-const {
-  canReorder: canTableReorder,
-  draggingId: tableDraggingId,
-  onPointerDown: onTablePointerDown,
-} = useTableRowDrag({
-  list,
-  enabled: desktopReorderEnabled,
-  persist: reorderPermissionGroups,
-})
+
+const pgColumns: TableColumn[] = [
+  { id: 'name', header: '权限组', minWidth: 150 },
+  { id: 'template', header: '订阅模板', width: 120 },
+  { id: 'aps', header: '包含接入点', minWidth: 220 },
+  { id: 'remark', header: '备注', minWidth: 120 },
+  { id: 'actions', header: '操作', width: 84 },
+]
+
+let pgReorderSaving = false
+async function onTableReorder(detail: TableReorderDetail<PermissionGroup>) {
+  if (pgReorderSaving) return
+  const snapshot = [...list.value]
+  list.value = detail.items
+  pgReorderSaving = true
+  try {
+    const { data } = await reorderPermissionGroups(detail.items.map((g) => g.id))
+    if (data.code !== 0) {
+      list.value = snapshot
+      toast.error(data.message || '保存排序失败，已恢复原顺序')
+    } else {
+      syncSnapshot()
+    }
+  } catch (err) {
+    list.value = snapshot
+    toast.error(errMsg(err, '保存排序失败，已恢复原顺序'))
+  } finally {
+    pgReorderSaving = false
+  }
+}
 
 const mobileReorderEnabled = computed(() => isMobile.value && !loading.value)
 const {
@@ -283,88 +306,67 @@ async function remove(row: any) {
 
       <CsEmpty v-else-if="list.length === 0" icon-name="folder-open" description="尚无权限组，点击右上角「新增权限组」" />
 
-      <!-- 桌面端紧凑表格 -->
-      <div v-else-if="!isMobile" class="pg-table-wrap" @dragstart.prevent>
-        <table
-          class="pg-table"
-          :class="{ 'pg-table--dragging': tableDraggingId !== null }"
-          aria-label="权限分组列表"
-        >
-          <thead>
-            <tr>
-              <th v-if="canTableReorder" class="col-sort" aria-label="拖拽排序" />
-              <th>权限组</th>
-              <th class="col-template">订阅模板</th>
-              <th>包含接入点</th>
-              <th>备注</th>
-              <th class="col-actions">操作</th>
-            </tr>
-          </thead>
-          <tbody @pointerdown="onTablePointerDown">
-            <tr
-              v-for="row in list"
-              :key="row.id"
-              class="pg-row"
-              :class="{ 'pg-row--dragging': tableDraggingId === row.id }"
-              :data-sort-id="row.id"
-            >
-              <td v-if="canTableReorder" class="col-sort">
-                <SortHandle :draggable="false" title="拖拽调整权限组顺序" />
-              </td>
+      <!-- 桌面端表格 -->
+      <CsTable
+        v-else-if="!isMobile"
+        :items="list"
+        :columns="pgColumns"
+        track-by="id"
+        :draggable-rows="desktopReorderEnabled"
+        drag-handle-label="拖拽调整权限组顺序"
+        aria-label="权限分组列表"
+        @reorder="onTableReorder"
+      >
+        <template #cell-name="{ row }">
+          <div class="pg-name-cell">
+            <button type="button" class="pg-name-btn" title="点击编辑权限组" @click="openEdit(row)">
+              {{ row.name }}
+            </button>
+            <span class="pg-id pg-id--inline">#{{ row.id }}</span>
+          </div>
+        </template>
 
-              <td>
-                <div class="pg-name-cell">
-                  <button type="button" class="pg-name-btn" title="点击编辑权限组" @click="openEdit(row)">
-                    {{ row.name }}
-                  </button>
-                  <span class="pg-id pg-id--inline">#{{ row.id }}</span>
-                </div>
-              </td>
+        <template #cell-template="{ row }">
+          <button
+            type="button"
+            class="pg-template-flag"
+            title="点击前往「订阅模板」页调整模板或绑定"
+            @click="openTemplates(row)"
+          >
+            <span class="soft-tag soft-tag--clickable" :class="`soft-tag--${templateBadgeTone(row)}`">
+              {{ templateBadge(row) }}
+            </span>
+          </button>
+        </template>
 
-              <td class="col-template">
-                <button
-                  type="button"
-                  class="pg-template-flag"
-                  title="点击前往「订阅模板」页调整模板或绑定"
-                  @click="openTemplates(row)"
-                >
-                  <span class="soft-tag soft-tag--clickable" :class="`soft-tag--${templateBadgeTone(row)}`">
-                    {{ templateBadge(row) }}
-                  </span>
-                </button>
-              </td>
+        <template #cell-aps="{ row }">
+          <div class="pg-aps">
+            <template v-if="row.access_point_names && row.access_point_names.length">
+              <span v-for="(name, idx) in visibleAPs(row)" :key="`${idx}-${name}`" class="soft-tag soft-tag--info">
+                {{ idx + 1 }}. {{ name }}
+              </span>
+              <CsTooltip v-if="extraAPCount(row) > 0" :content="apFullTooltip(row)">
+                <span class="soft-tag soft-tag--neutral pg-ap-more">+{{ extraAPCount(row) }}</span>
+              </CsTooltip>
+              <CsButton variant="inline-link" :wrap-text="false" @click="openAPEditor(row)">调整顺序</CsButton>
+            </template>
+            <template v-else>
+              <span class="pg-empty">暂无接入点</span>
+              <CsButton variant="inline-link" :wrap-text="false" @click="openAPEditor(row)">添加</CsButton>
+            </template>
+          </div>
+        </template>
 
-              <td>
-                <div class="pg-aps">
-                  <template v-if="row.access_point_names && row.access_point_names.length">
-                    <span v-for="(name, idx) in visibleAPs(row)" :key="`${idx}-${name}`" class="soft-tag soft-tag--info">
-                      {{ idx + 1 }}. {{ name }}
-                    </span>
-                    <CsTooltip v-if="extraAPCount(row) > 0" :content="apFullTooltip(row)">
-                      <span class="soft-tag soft-tag--neutral pg-ap-more">+{{ extraAPCount(row) }}</span>
-                    </CsTooltip>
-                    <CsButton variant="inline-link" :wrap-text="false" @click="openAPEditor(row)">调整顺序</CsButton>
-                  </template>
-                  <template v-else>
-                    <span class="pg-empty">暂无接入点</span>
-                    <CsButton variant="inline-link" :wrap-text="false" @click="openAPEditor(row)">添加</CsButton>
-                  </template>
-                </div>
-              </td>
+        <template #cell-remark="{ row }">
+          <span :class="{ 'cell-muted': !row.remark }">{{ row.remark || '—' }}</span>
+        </template>
 
-              <td>
-                <span :class="{ 'cell-muted': !row.remark }">{{ row.remark || '—' }}</span>
-              </td>
-
-              <td class="col-actions">
-                <div class="row-actions">
-                  <CsButton :wrap-text="false" @click="openEdit(row)">编辑</CsButton>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+        <template #cell-actions="{ row }">
+          <div class="row-actions">
+            <CsButton :wrap-text="false" @click="openEdit(row)">编辑</CsButton>
+          </div>
+        </template>
+      </CsTable>
 
       <!-- 移动端精简卡片 -->
       <CsCardGrid
@@ -511,73 +513,6 @@ async function remove(row: any) {
 </template>
 
 <style scoped lang="scss">
-.pg-table-wrap {
-  width: 100%;
-  overflow-x: auto;
-}
-
-.pg-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 13px;
-
-  th {
-    padding: 8px 10px;
-    text-align: left;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--color-text-label-g80qnu, #414d5c);
-    border-bottom: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-    white-space: nowrap;
-  }
-
-  td {
-    padding: 10px;
-    border-bottom: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-    vertical-align: middle;
-  }
-
-  .col-sort {
-    width: 1%;
-    padding-inline: 2px 4px;
-    text-align: center;
-    white-space: nowrap;
-  }
-
-  .col-template,
-  .col-actions {
-    width: 1%;
-    white-space: nowrap;
-  }
-}
-
-.pg-table--dragging {
-  user-select: none;
-  cursor: grabbing;
-
-  .pg-row:not(.pg-row--dragging):hover {
-    background: transparent;
-  }
-}
-
-.pg-row {
-  transition: background-color 0.15s ease;
-
-  &:hover {
-    background: var(--color-background-dropdown-item-hover-pvfsrg, rgba(0, 7, 22, 0.04));
-  }
-
-  &--dragging {
-    position: relative;
-    z-index: 10;
-    background: var(--color-background-container-content-mjfil9, #ffffff);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
-    will-change: transform;
-    transition: none;
-  }
-}
-
 .pg-name-cell {
   display: flex;
   flex-wrap: wrap;

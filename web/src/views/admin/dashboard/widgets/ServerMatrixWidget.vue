@@ -2,7 +2,9 @@
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import {
   CsButton,
+  CsList,
   CsProgressBar,
+  CsProgressRing,
   CsStatusIndicator,
   CsTable,
   CsTextFilter,
@@ -45,21 +47,17 @@ const filteredServerMatrix = computed(() => {
 
 /**
  * 五列表格最小需要 512px；卡片比这更窄时横向滚动会影响操作列可读性，
- * 窄卡片改成逐台服务器一张信息卡，历史数据按钮固定在卡片右上角。
+ * 窄卡片切换为 CsList 高行高分割线列表，与桌面端表格保持同一视觉语言。
  */
 const bodyRef = ref<HTMLElement | null>(null)
 const compactLayout = ref(false)
-/** 更窄时两列负载条会被压到十几像素，改成一行一个指标 */
-const tightMetrics = ref(false)
 const COMPACT_LAYOUT_WIDTH = 560
-const TIGHT_METRICS_WIDTH = 280
 let bodyObserver: ResizeObserver | null = null
 
 function syncCompactLayout() {
   const width = bodyRef.value?.clientWidth ?? 0
   if (width > 0) {
     compactLayout.value = width < COMPACT_LAYOUT_WIDTH
-    tightMetrics.value = width < TIGHT_METRICS_WIDTH
   }
 }
 
@@ -134,78 +132,81 @@ function fmtTime(t: string | null) {
     </template>
 
     <div ref="bodyRef" class="matrix-body">
-      <!-- 窄卡片：每台服务器一张信息卡，历史数据按钮固定在右上角 -->
-      <ul v-if="compactLayout" :class="['server-cards', tightMetrics && 'is-tight']">
-        <li v-for="row in filteredServerMatrix" :key="row.id" class="server-card">
-          <div class="sc-top">
-            <span class="sc-name" :title="row.host || row.name">{{ row.name }}</span>
-            <CsStatusIndicator
-              class="sc-status"
-              :type="row.status === 1 ? 'success' : 'error'"
-              :text="row.status === 1 ? '在线' : '离线'"
-            />
-            <CsButton
-              class="sc-history"
-              variant="icon"
-              icon-name="history"
-              :aria-label="`查看 ${row.name || row.host} 的历史数据`"
-              @click="ctx.openServerMetrics(row as ServerMatrixItem)"
-            />
-          </div>
-          <div class="sc-host tabular-num" :title="row.host">
-            <span class="sc-heartbeat">心跳 {{ row.last_seen_at ? fmtTime(row.last_seen_at).slice(5, 16) : '—' }}</span>
-          </div>
-          <div
-            class="sc-metrics tabular-num"
-            :class="{ 'is-stale': row.status !== 1 }"
-            :title="row.status !== 1 ? STALE_TIP : undefined"
-          >
-            <div class="aws-load-row">
-              <span class="load-lbl">CPU</span>
-              <CsProgressBar
-                class="load-bar"
-                :value="cpuPercent(row)"
-                :bar-height="5"
-                hide-text
-                :color="loadColor(cpuPercent(row), row.status)"
-                :aria-label="`CPU 使用率 ${cpuPercent(row)}%`"
-              />
-              <span class="load-val">{{ cpuPercent(row) }}%</span>
+      <!-- 窄卡片：高行高分割线列表（CsList comfortable），3 层紧凑排布 -->
+      <div v-if="compactLayout" class="list-container">
+        <CsList
+          :items="filteredServerMatrix"
+          track-by="id"
+          row-density="comfortable"
+          empty-text="暂无服务器"
+        >
+          <template #item="{ row }">
+            <div class="sl-row">
+              <div class="sl-top">
+                <span class="sl-name" :title="row.host || row.name">{{ row.name }}</span>
+                <CsStatusIndicator
+                  class="sl-status"
+                  :type="row.status === 1 ? 'success' : 'error'"
+                  :text="row.status === 1 ? '在线' : '离线'"
+                />
+                <CsButton
+                  class="sl-history"
+                  variant="icon"
+                  icon-name="history"
+                  :aria-label="`查看 ${row.name || row.host} 的历史数据`"
+                  @click="ctx.openServerMetrics(row as ServerMatrixItem)"
+                />
+              </div>
+
+              <div
+                class="sl-metrics tabular-num"
+                :class="{ 'is-stale': row.status !== 1 }"
+                :title="row.status !== 1 ? STALE_TIP : undefined"
+              >
+                <span class="sl-metric">
+                  <CsProgressRing
+                    :value="cpuPercent(row)"
+                    :size="16"
+                    :color="loadColor(cpuPercent(row), row.status)"
+                    :aria-label="`CPU 使用率 ${cpuPercent(row)}%`"
+                  />
+                  <span class="sl-metric-lbl">CPU</span>
+                  <span class="sl-metric-val">{{ cpuPercent(row) }}%</span>
+                </span>
+                <span class="sl-metric">
+                  <CsProgressRing
+                    :value="row.mem_total ? memPercent(row) : null"
+                    :size="16"
+                    :color="row.status === 1 ? 'var(--color-text-link-default-qabnuk)' : 'var(--color-text-status-inactive-fqjc97)'"
+                    :aria-label="`内存使用率 ${memPercent(row)}%`"
+                  />
+                  <span class="sl-metric-lbl">MEM</span>
+                  <span class="sl-metric-val">{{ row.mem_total ? `${memPercent(row)}%` : '—' }}</span>
+                </span>
+              </div>
+
+              <div
+                class="sl-foot tabular-num"
+                :class="{ 'is-stale': row.status !== 1 }"
+                :title="row.status !== 1 ? STALE_TIP : undefined"
+              >
+                <span class="sl-rate">
+                  <span class="rate-rx">↓ {{ formatBandwidth(row.rx_rate) }}</span>
+                  <span class="rate-tx">↑ {{ formatBandwidth(row.tx_rate) }}</span>
+                </span>
+                <span v-if="row.status === 1" class="online-users-sub">
+                  在线：<b class="aws-interactive-link" @click="ctx.openOnlineUsers(row as ServerMatrixItem)">{{ row.online_users || 0 }}</b> 人
+                </span>
+                <span v-else class="online-users-sub">在线：—</span>
+              </div>
             </div>
-            <div class="aws-load-row">
-              <span class="load-lbl">MEM</span>
-              <CsProgressBar
-                class="load-bar"
-                :value="memPercent(row)"
-                :bar-height="5"
-                hide-text
-                :color="row.status === 1 ? 'var(--color-text-link-default-qabnuk)' : 'var(--color-text-status-inactive-fqjc97)'"
-                :aria-label="`内存使用率 ${memPercent(row)}%`"
-              />
-              <span class="load-val">{{ row.mem_total ? `${memPercent(row)}%` : '—' }}</span>
-            </div>
-          </div>
-          <div
-            class="sc-foot tabular-num"
-            :class="{ 'is-stale': row.status !== 1 }"
-            :title="row.status !== 1 ? STALE_TIP : undefined"
-          >
-            <span class="sc-rate">
-              <span class="rate-rx">↓ {{ formatBandwidth(row.rx_rate) }}</span>
-              <span class="rate-tx">↑ {{ formatBandwidth(row.tx_rate) }}</span>
-            </span>
-            <span v-if="row.status === 1" class="online-users-sub">
-              在线：<b class="aws-interactive-link" @click="ctx.openOnlineUsers(row as ServerMatrixItem)">{{ row.online_users || 0 }}</b> 人
-            </span>
-            <span v-else class="online-users-sub">在线：—</span>
-          </div>
-        </li>
-        <li v-if="!filteredServerMatrix.length" class="server-cards-empty">暂无服务器</li>
-      </ul>
+          </template>
+        </CsList>
+      </div>
 
       <div v-else class="table-container" :style="{ '--server-table-min-width': `${tableMinWidth}px` }">
         <CsTable
-          compact
+          row-density="comfortable"
           :items="filteredServerMatrix"
           :columns="serverColumns"
           :wrap-lines="false"
@@ -329,93 +330,77 @@ function fmtTime(t: string | null) {
   }
 }
 
-/* 窄卡片：逐台信息卡。操作按钮在右上角，垂直滚动统一交给 CsBoardItem 原生容器。 */
-.server-cards {
-  list-style: none;
-  margin: 0;
+/* 窄卡片：CsList 分割线列表容器，垂直滚动统一交给 CsBoardItem 原生容器。 */
+.list-container {
+  width: 100%;
+  min-width: 0;
+  flex: 1 0 auto;
+  box-sizing: border-box;
   padding: 0 12px 12px;
+}
+
+.sl-row {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  flex: none;
-  box-sizing: border-box;
-}
-
-.server-card {
-  min-width: 0;
-  padding: 8px 10px 9px;
-  border-radius: 8px;
-  background: var(--color-background-cell-shaded-twxsbz, #f2f3f3);
-}
-
-.sc-top {
-  display: flex;
-  align-items: center;
   gap: 6px;
   min-width: 0;
 }
 
-.sc-name {
+.sl-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sl-name {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 700;
-  font-size: 13px;
+  font-weight: 800;
+  font-size: 16px;
   color: var(--color-text-body-default-b2us04, #0f141a);
 }
 
-.sc-status,
-.sc-history {
+.sl-status,
+.sl-history {
   flex: 0 0 auto;
 }
 
-.sc-host {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--color-text-body-secondary-66ygbb, #656871);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sc-heartbeat {
-  color: var(--color-text-status-inactive-fqjc97, #879596);
-}
-
-.sc-metrics {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 14px;
-  margin-top: 6px;
-
-  .aws-load-row {
-    min-width: 0;
-  }
-
-  .load-bar {
-    min-inline-size: 0;
-  }
-}
-
-.server-cards.is-tight .sc-metrics {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-}
-
-/* 极窄卡片：速率与在线人数放不下一行时让在线人数换行，避免速率被省略号截断 */
-.server-cards.is-tight .sc-foot {
+.sl-metrics {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  row-gap: 2px;
+  gap: 6px 18px;
+  min-width: 0;
+  font-size: 12px;
 }
 
-.sc-foot {
+.sl-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sl-metric-lbl {
+  font-weight: 700;
+  color: var(--color-text-body-secondary-66ygbb, #656871);
+}
+
+.sl-metric-val {
+  font-weight: 600;
+  color: var(--color-text-body-default-b2us04, #0f141a);
+}
+
+.sl-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-top: 6px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   min-width: 0;
   font-size: 12px;
 
@@ -426,7 +411,7 @@ function fmtTime(t: string | null) {
   }
 }
 
-.sc-rate {
+.sl-rate {
   display: flex;
   gap: 8px;
   min-width: 0;
@@ -443,13 +428,6 @@ function fmtTime(t: string | null) {
   .rate-tx {
     color: var(--color-text-accent-1mglsg, #006ce0);
   }
-}
-
-.server-cards-empty {
-  padding: 16px 0;
-  text-align: center;
-  font-size: 12px;
-  color: var(--color-text-body-secondary-66ygbb, #656871);
 }
 
 .compact-filter :deep(input) {
@@ -473,6 +451,7 @@ function fmtTime(t: string | null) {
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: 700;
+    font-size: 16px;
     color: var(--color-text-body-default-b2us04, #0f141a);
   }
 }

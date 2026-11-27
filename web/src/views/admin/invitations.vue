@@ -233,7 +233,6 @@ function fmtTime(t: string | null) {
 
     <CsContainer header="邀请码列表">
       <CsTable
-        compact
         :wrap-lines="false"
         :items="paged"
         :columns="invColumns"

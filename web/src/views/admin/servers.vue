@@ -52,7 +52,6 @@ import {
 } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { useCardDragSort } from '@/composables/useCardDragSort'
-import { useTableRowDrag } from '@/composables/useTableRowDrag'
 import { compareVersion } from '@/utils/version'
 import { getExpiryStatus } from '@/utils/vps'
 
@@ -394,24 +393,38 @@ function tooMany(): boolean {
 
 // ---- 排序（拖拽）----
 // 唯一写入点：拖完一次性提交全量顺序，dashboard 的服务器监测按同一个 sort_order 取数。
-// 筛选/搜索/勾选/多选时禁用——那几种状态下「插到哪」没有确定语义。
+// 筛选/搜索/多选时禁用——那几种状态下「插到哪」没有确定语义。
 const desktopReorderEnabled = computed(
   () =>
     !isMobile.value &&
-    selectedIds.value.length === 0 &&
+    !selectMode.value &&
     !keyword.value.trim() &&
     statusFilter.value === 'all' &&
     !filterExpiring.value,
 )
-const {
-  canReorder: canTableReorder,
-  draggingId: tableDraggingId,
-  onPointerDown: onTablePointerDown,
-} = useTableRowDrag({
-  list,
-  enabled: desktopReorderEnabled,
-  persist: reorderServers,
-})
+
+let serverReorderSaving = false
+async function onTableReorder(orderedIds: number[]) {
+  if (serverReorderSaving) return
+  const snapshot = [...list.value]
+  const byId = new Map(snapshot.map((s) => [s.id, s]))
+  const next = orderedIds.map((id) => byId.get(id)).filter((s): s is ServerItem => Boolean(s))
+  if (next.length !== snapshot.length) return
+  list.value = next
+  serverReorderSaving = true
+  try {
+    const { data } = await reorderServers(orderedIds)
+    if (data.code !== 0) {
+      list.value = snapshot
+      toast.error(data.message || '保存排序失败，已恢复原顺序')
+    }
+  } catch (err) {
+    list.value = snapshot
+    toast.error(errMsg(err, '保存排序失败，已恢复原顺序'))
+  } finally {
+    serverReorderSaving = false
+  }
+}
 
 const mobileReorderEnabled = computed(
   () =>
@@ -628,35 +641,32 @@ const billingCycleOptions = [
 
     <CsContainer>
       <!-- 标题行：
-           - 桌面端：行头常驻复选框；常态放状态筛选，一旦勾选任意行左侧显示计数+取消选择，右侧切为三个批量动作。
-           - 移动端：保留「多选 / 取消多选」按钮，批量动作走底部操作栏与抽屉。
-           注意：CsContainer 的 #actions 只挂在默认标题上，传入 #header 后右侧控件需直接写在此行内。 -->
+           - 桌面端与移动端统一「多选 / 取消多选」开关：常态首列为拖拽手柄，开启多选后首列切换为复选框并关闭拖拽。
+           - 桌面端开启多选后，右侧展示批量操作；移动端批量操作走底部操作栏。 -->
       <template #header>
         <div class="server-list-head">
           <span class="server-list-title"><CsHeader variant="h2">服务器列表</CsHeader></span>
           <CsButton
-            v-if="isMobile"
             :variant="selectMode ? 'primary' : 'normal'"
             icon-name="check"
             @click="toggleSelectMode"
           >{{ selectMode ? '取消多选' : '多选' }}</CsButton>
-          <template v-else-if="selectedIds.length > 0">
-            <span class="server-selected-count">已选 {{ selectedIds.length }} 台服务器</span>
-            <CsButton variant="inline-link" @click="selectedIds = []">取消选择</CsButton>
-          </template>
+          <span v-if="!isMobile && selectMode && selectedIds.length > 0" class="server-selected-count">
+            已选 {{ selectedIds.length }} 台服务器
+          </span>
 
           <div v-if="!isMobile || !selectMode" class="server-list-tools">
             <CsSegmentedControl
-              v-if="isMobile ? !selectMode : selectedIds.length === 0"
+              v-if="!selectMode"
               :model-value="statusFilter"
               :options="statusFilterOptions"
               label="按状态筛选服务器"
               @update:model-value="onStatusFilterChange"
             />
             <div v-else-if="!isMobile" class="server-select-actions">
-              <CsButton icon-name="upload" @click="batchAgentUpgrade">升级 Agent</CsButton>
-              <CsButton icon-name="upload" @click="openXrayUpgrade">升级 Xray</CsButton>
-              <CsButton icon-name="refresh" @click="batchRestartXray">重启 Xray</CsButton>
+              <CsButton icon-name="upload" :disabled="selectedIds.length === 0" @click="batchAgentUpgrade">升级 Agent</CsButton>
+              <CsButton icon-name="upload" :disabled="selectedIds.length === 0" @click="openXrayUpgrade">升级 Xray</CsButton>
+              <CsButton icon-name="refresh" :disabled="selectedIds.length === 0" @click="batchRestartXray">重启 Xray</CsButton>
             </div>
           </div>
         </div>
@@ -674,10 +684,10 @@ const billingCycleOptions = [
         v-else-if="!isMobile"
         :servers="filtered"
         :selected-ids="selectedIds"
+        :select-mode="selectMode"
         :all-selected="allSelected"
         :indeterminate="indeterminate"
-        :can-reorder="canTableReorder"
-        :dragging-id="tableDraggingId"
+        :can-reorder="desktopReorderEnabled"
         :latest-agent-version="latestAgentVersion"
         :latest-xray-version="latestXrayVersion"
         :inbound-count-map="inboundCountMap"
@@ -688,7 +698,7 @@ const billingCycleOptions = [
         @metrics="openMetrics"
         @go-inbounds="goInbounds"
         @copy-text="copyText"
-        @pointerdown="onTablePointerDown"
+        @reorder="onTableReorder"
       />
 
       <CsCardGrid

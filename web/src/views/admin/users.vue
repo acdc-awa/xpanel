@@ -19,6 +19,7 @@ import {
   CsPage,
   CsPagination,
   CsPaginationBar,
+  CsProgressRing,
   CsSegmentedControl,
   CsSelect,
   CsTable,
@@ -269,18 +270,9 @@ onMounted(async () => {
   await Promise.all([load(), loadAuxData()])
 })
 
-const RING_RADIUS = 7.5
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
-
 function usagePercent(u: any) {
   if (!u.total_bytes) return 0
   return Math.min(100, Math.round((u.used_bytes / u.total_bytes) * 100))
-}
-
-function ringDashOffset(u: any) {
-  if (!u.total_bytes || u.used_bytes <= 0) return RING_CIRCUMFERENCE
-  const ratio = Math.min(1, u.used_bytes / u.total_bytes)
-  return RING_CIRCUMFERENCE * (1 - ratio)
 }
 
 // 时间展示统一走展示时区：后端存 UTC，直接截断字符串会把 UTC 墙钟当本地时间显示
@@ -810,7 +802,6 @@ const tableColumns = computed<TableColumn[]>(() => {
 
     <CsContainer header="用户列表">
       <CsTable
-        compact
         :wrap-lines="false"
         :items="list"
         :columns="tableColumns"
@@ -881,25 +872,11 @@ const tableColumns = computed<TableColumn[]>(() => {
             class="traffic-cell"
             :title="row.total_bytes ? `已用 ${usagePercent(row)}%` : '不限流量'"
           >
-            <svg
+            <CsProgressRing
               v-if="row.total_bytes"
-              class="traffic-ring"
-              :class="{ 'is-danger': usagePercent(row) > 90 }"
-              viewBox="0 0 20 20"
-              aria-hidden="true"
-            >
-              <circle class="traffic-ring-track" cx="10" cy="10" r="7.5" />
-              <circle
-                v-if="row.used_bytes > 0"
-                class="traffic-ring-fill"
-                cx="10"
-                cy="10"
-                r="7.5"
-                transform="rotate(-90 10 10)"
-                :stroke-dasharray="RING_CIRCUMFERENCE"
-                :stroke-dashoffset="ringDashOffset(row)"
-              />
-            </svg>
+              :value="row.used_bytes > 0 ? usagePercent(row) : 0"
+              :status="usagePercent(row) > 90 ? 'error' : 'normal'"
+            />
             <span class="traffic-text cell-mono" :class="{ 'cell-muted': row.status !== 1 }">
               <strong>{{ formatBytes(row.used_bytes) }}</strong> / {{ row.total_bytes ? formatBytes(row.total_bytes) : '不限' }}
             </span>
@@ -1547,29 +1524,9 @@ const tableColumns = computed<TableColumn[]>(() => {
   vertical-align: middle;
 }
 
-.traffic-ring {
-  width: 18px;
-  height: 18px;
-  flex: none;
-}
 
-.traffic-ring-track {
-  fill: none;
-  stroke: var(--color-border-divider-default-diwd4w, #e9ebed);
-  stroke-width: 2.5;
-}
 
-.traffic-ring-fill {
-  fill: none;
-  stroke: var(--color-text-link-default-qabnuk, #006ce0);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  transition: stroke-dashoffset 0.2s ease;
-}
 
-.traffic-ring.is-danger .traffic-ring-fill {
-  stroke: var(--color-text-status-error-ri38gt, #d91515);
-}
 
 .traffic-text {
   font-variant-numeric: tabular-nums;

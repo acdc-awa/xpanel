@@ -228,7 +228,6 @@ function close() {
         :items="rows"
         :columns="columns"
         track-by="id"
-        compact
         :wrap-lines="false"
         empty-text="暂无服务器">
         <template v-if="showVersion" #cell-version="{ item }">

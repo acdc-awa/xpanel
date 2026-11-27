@@ -735,7 +735,6 @@ async function onResetSubscribe() {
         <div v-if="activeRecordTab === 'orders'">
           <CsSpaceBetween size="m">
             <CsTable
-              compact
               :wrap-lines="false"
               :items="orders"
               :columns="orderColumns"
@@ -807,7 +806,6 @@ async function onResetSubscribe() {
         <div v-else-if="activeRecordTab === 'logs'">
           <CsSpaceBetween size="m">
             <CsTable
-              compact
               :wrap-lines="false"
               :items="balanceLogs"
               :columns="logColumns"

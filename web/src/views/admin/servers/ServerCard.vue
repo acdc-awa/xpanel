@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import {
   CsButton,
   CsCard,
+  CsProgressRing,
   CsStatusIndicator,
   CsTooltip,
   type BadgeColor,
@@ -112,10 +113,6 @@ const extraBadge = computed<{ text: string; tone: TagTone; tip: string } | null>
   return null
 })
 
-// 周期流量圆圈（复用用户列表 18px 环形 SVG 语义）
-const RING_RADIUS = 7.5
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
-
 const nic = computed(() => nicTrafficOf(props.server))
 const nicHasData = computed(() => hasNicTrafficData(nic.value))
 const nicUsage = computed(() =>
@@ -124,11 +121,6 @@ const nicUsage = computed(() =>
 const nicUnlimited = computed(() => Boolean(nic.value && nic.value.quota_bytes <= 0))
 const nicBarColor = computed(() => nicQuotaColor(nic.value))
 const nicTip = computed(() => nicTrafficTooltip(nic.value))
-const ringDashOffset = computed(() => {
-  if (!nic.value || nic.value.quota_bytes <= 0) return RING_CIRCUMFERENCE
-  const clamped = Math.min(100, Math.max(0, Number(nic.value.quota_percent) || 0))
-  return RING_CIRCUMFERENCE * (1 - clamped / 100)
-})
 
 function onRootClick() {
   if (props.selectMode) emit('toggle-select')
@@ -175,25 +167,11 @@ function onRootClick() {
         <span class="server-field-label">周期流量</span>
         <CsTooltip :content="nicTip">
           <div v-if="nic && nicHasData" class="traffic-cell">
-            <svg
+            <CsProgressRing
               v-if="nic.quota_bytes > 0"
-              class="traffic-ring"
-              viewBox="0 0 20 20"
-              aria-hidden="true"
-            >
-              <circle class="traffic-ring-track" cx="10" cy="10" r="7.5" />
-              <circle
-                v-if="nic.quota_used_bytes > 0"
-                class="traffic-ring-fill"
-                cx="10"
-                cy="10"
-                r="7.5"
-                transform="rotate(-90 10 10)"
-                :stroke-dasharray="RING_CIRCUMFERENCE"
-                :stroke-dashoffset="ringDashOffset"
-                :style="nicBarColor ? { stroke: nicBarColor } : undefined"
-              />
-            </svg>
+              :value="nic.quota_used_bytes > 0 ? nic.quota_percent : 0"
+              :color="nicBarColor || undefined"
+            />
             <span class="traffic-text cell-mono">
               <strong :style="nicBarColor ? { color: nicBarColor } : undefined">{{ nicUsage.used }}</strong>
               <span> / </span>
@@ -389,26 +367,6 @@ function onRootClick() {
   align-items: center;
   gap: 7px;
   vertical-align: middle;
-}
-
-.traffic-ring {
-  width: 18px;
-  height: 18px;
-  flex: none;
-}
-
-.traffic-ring-track {
-  fill: none;
-  stroke: var(--color-border-divider-default-diwd4w, #e9ebed);
-  stroke-width: 2.5;
-}
-
-.traffic-ring-fill {
-  fill: none;
-  stroke: var(--color-text-link-default-qabnuk, #006ce0);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  transition: stroke-dashoffset 0.2s ease;
 }
 
 .traffic-text {

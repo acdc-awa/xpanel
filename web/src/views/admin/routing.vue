@@ -513,7 +513,6 @@ onMounted(async () => {
 
             <CsContainer header="路由规则列表">
               <CsTable
-                compact
                 :wrap-lines="false"
                 track-by="id"
                 :items="filteredRoutingRules"
