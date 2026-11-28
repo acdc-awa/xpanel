@@ -231,22 +231,19 @@ watch(
 const breadcrumbs = computed<BreadcrumbItem[]>(() => {
   const path = route.path
   const extra = extraBreadcrumbs.value
-  // 根级固定为「管理页面」；分组有独立页面时是二级，否则是三级的中间级。
-  const root: BreadcrumbItem = { text: '管理页面', href: '/admin/dashboard' }
+  // 根级直接从业务域分组开始（如「服务器与接入点」「订阅与财务」「用户与运营」），仪表盘单独显示「仪表盘」。
   const { group, child } = matchMenuForPath(path)
   if (group && !child) {
-    const base: BreadcrumbItem[] = [root, { text: group.title, href: extra.length ? group.path : undefined }]
-    return [...base, ...extra]
+    return [{ text: group.title, href: extra.length ? group.path : undefined }, ...extra]
   }
   if (group && child) {
-    const base: BreadcrumbItem[] = [
-      root,
+    return [
       { text: group.title },
       { text: child.title, href: extra.length ? child.path : undefined },
+      ...extra,
     ]
-    return [...base, ...extra]
   }
-  return [root, ...extra]
+  return extra.length ? extra : [{ text: '仪表盘', href: '/admin/dashboard' }]
 })
 
 function onBreadcrumbFollow(detail: { href?: string }) {

@@ -154,6 +154,7 @@ func registerAPI(r *gin.Engine, d *Deps) {
 			admin.GET("/settings", d.AdminSettings)
 			admin.PUT("/settings", d.AdminUpdateSettings)
 			admin.GET("/users", d.AdminUsers)
+			admin.GET("/users/:id", d.AdminUserDetail)
 			admin.GET("/invitations", d.AdminInvitations)
 			admin.POST("/invitations", d.AdminCreateInvitations)
 			admin.DELETE("/invitations/:id", d.AdminRevokeInvitation)

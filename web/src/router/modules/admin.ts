@@ -25,6 +25,12 @@ export const adminRoutes: RouteRecordRaw[] = [
         meta: { title: '服务器' },
       },
       {
+        path: 'servers/create',
+        name: 'admin.server-create',
+        component: () => import('@/views/admin/servers/ServerCreatePage.vue'),
+        meta: { title: '新建服务器', contentType: 'form' },
+      },
+      {
         path: 'servers/:id',
         name: 'admin.server-detail',
         component: () => import('@/views/admin/servers/ServerDetailPage.vue'),
@@ -84,6 +90,18 @@ export const adminRoutes: RouteRecordRaw[] = [
         name: 'admin.users',
         component: () => import('@/views/admin/users.vue'),
         meta: { title: '用户管理' },
+      },
+      {
+        path: 'users/:id',
+        name: 'admin.user-detail',
+        component: () => import('@/views/admin/users/UserDetailPage.vue'),
+        meta: { title: '用户详情' },
+      },
+      {
+        path: 'users/:id/edit',
+        name: 'admin.user-edit',
+        component: () => import('@/views/admin/users/UserEditPage.vue'),
+        meta: { title: '编辑用户', contentType: 'form' },
       },
       {
         path: 'gift-cards',

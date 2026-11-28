@@ -99,11 +99,46 @@ func (d *Deps) AdminUsers(c *gin.Context) {
 			"permission_group_id": u.PermissionGroupID,
 			"effective_group_id":  effectiveGroupID,
 			"expire_at":           u.ExpireAt, "balance_cents": u.BalanceCents, "created_at": u.CreatedAt,
+			"auto_renew_expire": u.AutoRenewExpire, "auto_renew_exhaust": u.AutoRenewExhaust,
 			"up_bytes": up, "down_bytes": down,
 			"used_bytes": used, "total_bytes": totalBytes,
 		})
 	}
 	util.OK(c, gin.H{"total": total, "page": page, "size": size, "items": list})
+}
+
+// AdminUserDetail GET /api/v1/admin/users/:id —— 单个用户详情（与列表行同口径）。
+func (d *Deps) AdminUserDetail(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		util.BadRequest(c, "无效的用户 ID")
+		return
+	}
+	var u models.User
+	if err := d.DB.First(&u, id).Error; err != nil {
+		util.Fail(c, 404, "用户不存在")
+		return
+	}
+	var up, down int64
+	if d.Traffic != nil {
+		if m, berr := d.Traffic.UsersBilled([]uint64{u.ID}); berr == nil {
+			pair := m[u.ID]
+			up, down = pair[0], pair[1]
+		}
+	}
+	util.OK(c, gin.H{
+		"user": gin.H{
+			"id": u.ID, "email": u.Email,
+			"uuid": u.UUID, "remark": u.Remark,
+			"role": u.Role, "status": u.Status, "plan_id": u.PlanID,
+			"permission_group_id": u.PermissionGroupID,
+			"effective_group_id":  u.EffectiveGroupID(),
+			"expire_at":           u.ExpireAt, "balance_cents": u.BalanceCents, "created_at": u.CreatedAt,
+			"auto_renew_expire": u.AutoRenewExpire, "auto_renew_exhaust": u.AutoRenewExhaust,
+			"up_bytes": up, "down_bytes": down,
+			"used_bytes": up + down, "total_bytes": u.EffectiveTrafficBytes(),
+		},
+	})
 }
 
 // AdminInvitations GET /api/v1/admin/invitations —— 邀请码列表。

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { MQ, useMediaQuery } from '@/utils/media'
 import { toast, messageBox } from '@acdc-awa/cloudscape-vue'
-import TipIcon from '@/components/base/TipIcon.vue'
 import {
   CsAlert,
   CsBadge,
@@ -13,41 +13,29 @@ import {
   CsForm,
   CsFormItem,
   CsInput,
-  CsInputNumber,
-  CsLoading,
   CsModal,
   CsPage,
   CsPagination,
   CsPaginationBar,
   CsProgressRing,
-  CsSegmentedControl,
   CsSelect,
   CsTable,
-  CsToggle,
   CsToolbar,
 } from '@acdc-awa/cloudscape-vue'
-import type { SegmentedOption, TableColumn } from '@acdc-awa/cloudscape-vue'
+import type { TableColumn } from '@acdc-awa/cloudscape-vue'
 import {
   getUsers,
   createUser,
   toggleUser,
-  resetUserTraffic,
-  deleteUser,
-  updateUser,
   getPlans,
   getPermissionGroups,
-  getUserSubscribeToken,
-  resetUserSubscribeToken,
   type PermissionGroup,
   type Plan,
 } from '@/api/admin'
-import { adjustUserBalance } from '@/api/gift_card'
 import { errMsg } from '@/api/http'
 import type { AdminUser } from '@/api/types'
 import { formatBytes, formatMoney } from '@/utils/format'
 import { formatDateTime } from '@/utils/timezone'
-import { buildSubscribeUrl } from '@/config/site'
-import { useSiteStore } from '@/stores/site'
 import { useAuthStore } from '@/stores/auth'
 
 const list = ref<AdminUser[]>([])
@@ -83,25 +71,7 @@ function planName(id: number) {
   return plans.value.find((p) => p.id === id)?.name ?? (id ? `#${id}` : '无套餐')
 }
 
-// CsSelect 只读 CsOption 的 label，选项里的副标题在这里拼成文本；
-// 传 options 时子节点不参与选项收集，所以「无套餐 / 跟随套餐」也要并入数组。
-const planOptions = computed(() => [
-  { label: '无套餐', value: 0 },
-  ...plans.value.map((p) => ({ label: `${p.name}（${groupName(p.permission_group_id)}）`, value: p.id })),
-])
-
-const groupOptions = computed(() => [
-  { label: `跟随套餐继承（当前：${inheritedGroupName.value}）`, value: 0 },
-  ...permissionGroups.value.map((g) => ({
-    label: g.remark ? `${g.name}（${g.remark}）` : g.name,
-    value: g.id,
-  })),
-])
-
-const roleOptions: SegmentedOption[] = [
-  { id: 'user', text: '普通用户' },
-  { id: 'admin', text: '管理员' },
-]
+const router = useRouter()
 
 // 新建用户只需名称，不展示权限组副标题
 const newUserPlanOptions = computed(() => [
@@ -171,52 +141,6 @@ function userGroupBadgeColor(u: any): 'blue' | 'green' | 'grey' {
   return d.type === 'success' ? 'green' : 'grey'
 }
 
-// ---- 调整余额（仅保留表格右键或独立调账备用） ----
-const adjustOpen = ref(false)
-const adjustUser = ref<AdminUser | null>(null)
-const adjustForm = reactive({
-  delta_yuan: 0,
-  remark: '',
-})
-const adjusting = ref(false)
-
-function openAdjust(row: any) {
-  adjustUser.value = row
-  adjustForm.delta_yuan = 0
-  adjustForm.remark = ''
-  adjustOpen.value = true
-}
-
-async function submitAdjust() {
-  if (!adjustUser.value) return
-  if (adjustForm.delta_yuan === 0) {
-    toast.warning('变动金额不能为 0')
-    return
-  }
-  adjusting.value = true
-  try {
-    const payload = {
-      amount_cents: Math.round(adjustForm.delta_yuan * 100),
-      remark: adjustForm.remark || undefined,
-    }
-    const { data } = await adjustUserBalance(adjustUser.value.id, payload)
-    if (data.code === 0) {
-      toast.success('余额调整成功')
-      adjustOpen.value = false
-      if (current.value && current.value.id === adjustUser.value.id) {
-        current.value.balance_cents = data.data.new_balance
-      }
-      load()
-    } else {
-      toast.error(data.message)
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '调整余额失败'))
-  } finally {
-    adjusting.value = false
-  }
-}
-
 let searchTimer: number | undefined
 function onSearchInput() {
   window.clearTimeout(searchTimer)
@@ -280,18 +204,7 @@ function fmtTime(t: string | null) {
   return formatDateTime(t, '—')
 }
 
-// ---- 时间快捷设定 ----
-function addQuickExpire(days: number) {
-  const base = userEditForm.expire_at ? new Date(userEditForm.expire_at) : new Date()
-  const start = base.getTime() < Date.now() ? new Date() : base
-  start.setDate(start.getDate() + days)
-  userEditForm.expire_at = start.toISOString()
-}
-
-function clearExpire() {
-  userEditForm.expire_at = ''
-}
-
+// ---- 时间快捷设定（新建用户弹窗） ----
 function addNewUserQuickExpire(days: number) {
   const base = newUserForm.expire_at ? new Date(newUserForm.expire_at) : new Date()
   const start = base.getTime() < Date.now() ? new Date() : base
@@ -303,86 +216,9 @@ function clearNewUserExpire() {
   newUserForm.expire_at = ''
 }
 
-// ---- 详情与编辑抽屉 ----
-const detailOpen = ref(false)
-const current = ref<AdminUser | null>(null)
-const userEditForm = reactive({
-  email: '',
-  role: 'user' as 'admin' | 'user',
-  plan_id: 0,
-  permission_group_id: 0,
-  expire_at: '',
-  password: '',
-  remark: '',
-  auto_renew_expire: false,
-  auto_renew_exhaust: false,
-})
-const userSaving = ref(false)
-
-const currentPlan = computed(() => {
-  if (!userEditForm.plan_id) return null
-  return plans.value.find((p) => p.id === userEditForm.plan_id) || null
-})
-
-const inheritedGroupName = computed(() => {
-  if (!currentPlan.value || !currentPlan.value.permission_group_id) {
-    return '未分配权限组'
-  }
-  return groupName(currentPlan.value.permission_group_id)
-})
-
-function openDetail(row: any) {
-  current.value = row
-  userEditForm.email = row.email || ''
-  userEditForm.role = row.role || 'user'
-  userEditForm.plan_id = row.plan_id || 0
-  userEditForm.permission_group_id = row.permission_group_id || 0
-  userEditForm.expire_at = row.expire_at || ''
-  userEditForm.password = ''
-  userEditForm.remark = row.remark || ''
-  userEditForm.auto_renew_expire = !!row.auto_renew_expire
-  userEditForm.auto_renew_exhaust = !!row.auto_renew_exhaust
-  detailOpen.value = true
-}
-
-async function saveUserConfig() {
-  if (!current.value) return
-  const trimmedEmail = userEditForm.email.trim()
-  if (!trimmedEmail) {
-    toast.warning('用户邮箱不能为空')
-    return
-  }
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-  if (!emailRegex.test(trimmedEmail)) {
-    toast.warning('请输入有效的邮箱地址')
-    return
-  }
-  userSaving.value = true
-  try {
-    const payload = {
-      email: trimmedEmail,
-      role: userEditForm.role,
-      plan_id: userEditForm.plan_id,
-      permission_group_id: userEditForm.permission_group_id,
-      expire_at: userEditForm.expire_at || null,
-      password: userEditForm.password.trim() || undefined,
-      remark: userEditForm.remark,
-      auto_renew_expire: userEditForm.auto_renew_expire,
-      auto_renew_exhaust: userEditForm.auto_renew_exhaust,
-    }
-    const { data } = await updateUser(current.value.id, payload)
-    if (data.code === 0) {
-      toast.success('用户配置已更新')
-      detailOpen.value = false
-      load()
-    } else {
-      toast.error(data.message)
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '保存失败'))
-  } finally {
-    userSaving.value = false
-  }
+// ---- 跳转用户详情页 ----
+function openDetail(row: AdminUser) {
+  void router.push({ name: 'admin.user-detail', params: { id: row.id } })
 }
 
 // ---- 手动创建用户 ----
@@ -438,153 +274,16 @@ function closeNewUser() {
   newUserResult.value = null
 }
 
-async function doToggle(row: any) {
-  try {
-    const { data } = await toggleUser(row.id)
-    if (data.code === 0) {
-      toast.success(data.message)
-      load()
-    } else {
-      toast.error(data.message)
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '操作失败'))
-  }
-}
-
-async function doResetTraffic(row: any) {
-  try {
-    await messageBox.confirm(
-      `确认重置「${row.email}」的流量周期？重置后其已用流量清零并重新计算限额。`,
-      '重置流量',
-      { type: 'warning' },
-    )
-  } catch {
-    return
-  }
-  try {
-    const { data } = await resetUserTraffic(row.id)
-    if (data.code === 0) {
-      toast.success('流量已重置')
-      if (current.value && current.value.id === row.id) {
-        current.value.used_bytes = 0
-        current.value.up_bytes = 0
-        current.value.down_bytes = 0
-      }
-      load()
-    } else {
-      toast.error(data.message)
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '重置失败'))
-  }
-}
-
-async function doDelete(row: any) {
-  try {
-    await messageBox.confirm(`确定删除用户 ${row.email}？该操作不可逆。`, '删除用户', {
-      type: 'error',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    })
-    const { data } = await deleteUser(row.id)
-    if (data.code === 0) {
-      toast.success('用户已删除')
-      load()
-    } else {
-      toast.error(data.message)
-    }
-  } catch {
-    /* 取消 */
-  }
-}
-
-function copyText(text: string, label: string) {
-  navigator.clipboard.writeText(text)
-  toast.success(`${label}已复制到剪贴板`)
-}
-
-// 详情弹窗的底部动作：先关弹窗再执行，避免确认框被弹窗遮罩挡住
-function toggleFromDetail() {
-  if (!current.value) return
-  detailOpen.value = false
-  doToggle(current.value)
-}
-
-function deleteFromDetail() {
-  if (!current.value) return
-  detailOpen.value = false
-  doDelete(current.value)
-}
-
-// ---- 订阅信息查看/重置（2026-09-04：管理员轮换用户订阅凭据） ----
-const siteStore = useSiteStore()
 // ---- 自我守卫（2026-09-04）：管理员不能封禁自己，前端直接禁用封禁触点 ----
 const authStore = useAuthStore()
 const currentUserId = computed(() => authStore.user?.id ?? 0)
 function isSelf(row: { id: number }) {
   return row.id === currentUserId.value
 }
-const subInfoOpen = ref(false)
-const subInfoRow = ref<AdminUser | null>(null)
-const subInfoToken = ref('')
-const subInfoLoading = ref(false)
-const subInfoResetting = ref(false)
 
-const subInfoUrl = computed(() =>
-  subInfoToken.value ? buildSubscribeUrl(subInfoToken.value, siteStore.subscribeUrl, siteStore.subscribePath) : '',
-)
-
-async function openSubscribeInfo(row: AdminUser) {
-  subInfoRow.value = row
-  subInfoToken.value = ''
-  subInfoOpen.value = true
-  subInfoLoading.value = true
-  try {
-    const { data } = await getUserSubscribeToken(row.id)
-    if (data.code === 0) {
-      subInfoToken.value = data.data.subscribe_token
-    } else {
-      toast.error(data.message)
-      subInfoOpen.value = false
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '获取订阅信息失败'))
-    subInfoOpen.value = false
-  } finally {
-    subInfoLoading.value = false
-  }
-}
-
-async function doResetSubscribeToken() {
-  const row = subInfoRow.value
-  if (!row) return
-  try {
-    await messageBox.confirm(
-      '重置后该用户的原订阅地址及连接密钥（UUID）将立即失效，在线服务器将实时断开旧凭据连接。确定重置？',
-      '重置订阅地址',
-      { type: 'warning', confirmButtonText: '重置', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  subInfoResetting.value = true
-  try {
-    const { data } = await resetUserSubscribeToken(row.id)
-    if (data.code === 0) {
-      subInfoToken.value = data.data.subscribe_token
-      if (data.data.uuid) {
-        row.uuid = data.data.uuid
-      }
-      toast.success('订阅地址及连接密钥已重置')
-    } else {
-      toast.error(data.message)
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '重置订阅地址失败'))
-  } finally {
-    subInfoResetting.value = false
-  }
+function copyText(text: string, label: string) {
+  navigator.clipboard.writeText(text)
+  toast.success(`${label}已复制到剪贴板`)
 }
 
 // ---- 批量操作与 CSV 导出（显式进入多选模式） ----
@@ -916,165 +615,6 @@ const tableColumns = computed<TableColumn[]>(() => {
       </template>
     </CsContainer>
 
-    <!-- 用户详情与权限配置弹窗 -->
-    <CsModal v-model:visible="detailOpen" :header="`编辑用户：${current?.email ?? ''}`" size="large" scrollable :close-on-click-overlay="false">
-      <template v-if="current">
-        <div class="user-summary">
-          <div class="sum-item">
-            <span class="sum-label">账户余额</span>
-            <span class="sum-value sum-inline">
-              <span class="cs-text-mono balance-text">{{ formatMoney((current as any).balance_cents || 0) }}</span>
-              <CsButton variant="inline-link" @click="openAdjust(current)">调整余额</CsButton>
-            </span>
-          </div>
-          <div class="sum-item">
-            <span class="sum-label">套餐用量</span>
-            <span class="sum-value sum-inline">
-              <span class="cs-text-mono sum-truncate">
-                {{ formatBytes(current.used_bytes) }} / {{ current.total_bytes ? formatBytes(current.total_bytes) : '不限' }}
-              </span>
-              <CsButton variant="inline-link" @click="doResetTraffic(current)">重置流量</CsButton>
-            </span>
-          </div>
-          <div class="sum-item">
-            <span class="sum-label">UUID</span>
-            <span class="sum-value sum-inline">
-              <code class="cs-text-mono sum-truncate" :title="current.uuid">{{ current.uuid || '—' }}</code>
-              <CsButton
-                v-if="current.uuid"
-                variant="inline-icon"
-                icon-name="copy"
-                aria-label="复制 UUID"
-                @click="copyText(current.uuid, 'UUID')"
-              />
-              <CsButton variant="inline-link" @click="openSubscribeInfo(current)">订阅地址</CsButton>
-            </span>
-          </div>
-          <div class="sum-item">
-            <span class="sum-label">账号概况</span>
-            <span class="sum-value sum-inline">
-              <span class="sum-id">#{{ current.id }}</span>
-              <span class="cell-mono">{{ fmtTime(current.created_at) }}</span>
-            </span>
-          </div>
-        </div>
-
-        <CsForm label-position="top">
-          <div class="edit-sections">
-            <div class="edit-section">
-            <div class="edit-section-title">账号信息</div>
-            <div class="form-grid-2">
-              <CsFormItem>
-                <template #label>
-                  登录邮箱
-                  <TipIcon
-                    type="warn"
-                    content="邮箱即登录账号。修改后该用户所有会话将被登出，需用新邮箱重新登录。"
-                  />
-                </template>
-                <CsInput v-model="userEditForm.email" placeholder="user@example.com" clearable />
-              </CsFormItem>
-
-              <CsFormItem>
-                <template #label>
-                  用户身份与角色
-                  <TipIcon content="管理员拥有登录管理后台与运维配置全权（系统必须至少保留 1 名激活状态管理员）。" />
-                </template>
-                <CsSegmentedControl v-model="userEditForm.role" :options="roleOptions" />
-              </CsFormItem>
-
-              <CsFormItem label="重置密码（留空不修改）">
-                <CsInput v-model="userEditForm.password" type="password" show-password placeholder="输入新密码，留空保持原密码" />
-              </CsFormItem>
-
-              <CsFormItem label="备注">
-                <CsInput
-                  v-model="userEditForm.remark"
-                  :maxlength="255"
-                  clearable
-                  placeholder="仅管理员可见，如渠道来源、联系信息等"
-                />
-              </CsFormItem>
-            </div>
-          </div>
-
-          <div class="edit-section">
-            <div class="edit-section-title">
-              套餐与权限
-              <TipIcon content="用户节点权限由「生效权限组」决定（优先使用管理员指定的独立权限组，未指定时继承当前有效套餐的权限组；未分配权限组的用户无法连接任何节点）。" />
-            </div>
-
-            <div class="form-grid-2">
-              <CsFormItem label="绑定套餐">
-                <CsSelect v-model="userEditForm.plan_id" style="width: 100%" placeholder="选择套餐" :options="planOptions" />
-              </CsFormItem>
-
-              <CsFormItem label="所属权限组（覆盖套餐默认）">
-                <CsSelect
-                  v-model="userEditForm.permission_group_id"
-                  style="width: 100%"
-                  :options="groupOptions"
-                />
-              </CsFormItem>
-            </div>
-
-            <CsFormItem label="到期时间">
-              <CsDatePicker
-                v-model="userEditForm.expire_at"
-                type="datetime"
-                placeholder="留空表示永不过期"
-                value-format="YYYY-MM-DDTHH:mm:ssZ"
-                style="width: 100%"
-              />
-              <div class="quick-expire-bar">
-                <span class="quick-label">快捷设定：</span>
-                <CsButton @click="addQuickExpire(30)">+1个月</CsButton>
-                <CsButton @click="addQuickExpire(90)">+1季度</CsButton>
-                <CsButton @click="addQuickExpire(180)">+半年</CsButton>
-                <CsButton @click="addQuickExpire(365)">+1年</CsButton>
-                <CsButton @click="clearExpire">永久/清空</CsButton>
-              </div>
-            </CsFormItem>
-
-            <CsFormItem label="自动续费">
-              <div class="autorenew-admin-grid">
-                <div class="autorenew-admin-card">
-                  <div>
-                    <div class="autorenew-title">到期自动续费</div>
-                    <div class="autorenew-desc">到期时用余额自动续费，失败则取消套餐</div>
-                  </div>
-                  <CsToggle v-model="userEditForm.auto_renew_expire" />
-                </div>
-                <div class="autorenew-admin-card">
-                  <div>
-                    <div class="autorenew-title">流量耗尽自动续费</div>
-                    <div class="autorenew-desc">流量用尽后用余额续购并重置流量</div>
-                  </div>
-                  <CsToggle v-model="userEditForm.auto_renew_exhaust" />
-                </div>
-              </div>
-            </CsFormItem>
-          </div>
-          </div>
-        </CsForm>
-      </template>
-
-      <template #footer>
-        <div class="detail-footer">
-          <div class="detail-footer-left">
-            <CsButton :disabled="current ? isSelf(current) : true" @click="toggleFromDetail">
-              {{ current?.status === 1 ? '封禁该用户' : '解封该用户' }}
-            </CsButton>
-            <CsButton v-if="current && current.role !== 'admin'" variant="danger-outline" @click="deleteFromDetail">删除用户</CsButton>
-          </div>
-          <div class="detail-footer-right">
-            <CsButton @click="detailOpen = false">取消</CsButton>
-            <CsButton variant="primary" :loading="userSaving" @click="saveUserConfig">保存用户配置</CsButton>
-          </div>
-        </div>
-      </template>
-    </CsModal>
-
     <!-- 手动创建用户弹窗 -->
     <CsModal v-model:visible="newUserOpen" header="新建用户" size="medium" scrollable @close="closeNewUser" :close-on-click-overlay="false">
       <template v-if="!newUserResult">
@@ -1145,69 +685,6 @@ const tableColumns = computed<TableColumn[]>(() => {
         <template v-else>
           <CsButton variant="primary" @click="closeNewUser">完成</CsButton>
         </template>
-      </template>
-    </CsModal>
-
-    <!-- 独立余额调账弹窗 -->
-    <CsModal v-model:visible="adjustOpen" header="调整用户余额" size="small" scrollable :close-on-click-overlay="false">
-      <CsForm label-position="top">
-        <div class="adjust-header">
-          <div class="user-meta">
-            <span class="k">用户：</span>
-            <span class="v" style="font-weight: 600">{{ adjustUser?.email }}</span>
-          </div>
-          <div class="user-meta">
-            <span class="k">当前余额：</span>
-            <span class="v cs-text-mono" style="font-weight: 700; color: var(--color-text-link-default-qabnuk)">
-              {{ formatMoney((adjustUser as any)?.balance_cents || 0) }}
-            </span>
-          </div>
-        </div>
-        <CsFormItem label="变动金额（元，支持负数扣款）" style="margin-top: 14px">
-          <CsInputNumber
-            v-model="adjustForm.delta_yuan"
-            :precision="2"
-            :step="10"
-            placeholder="正数充值，负数扣减"
-            style="width: 100%"
-          />
-        </CsFormItem>
-        <CsFormItem label="调整备注（选填）">
-          <CsInput v-model="adjustForm.remark" placeholder="如：活动赠送、售后退款、误充扣除" />
-        </CsFormItem>
-      </CsForm>
-      <template #footer>
-        <CsButton @click="adjustOpen = false">取消</CsButton>
-        <CsButton variant="primary" :loading="adjusting" @click="submitAdjust">确认调整</CsButton>
-      </template>
-    </CsModal>
-
-    <!-- 订阅信息查看/重置弹窗 -->
-    <CsModal v-model:visible="subInfoOpen" header="订阅信息" size="medium" scrollable>
-      <CsLoading :loading="subInfoLoading" class="sub-info-body">
-        <div class="user-meta" style="margin-bottom: 12px">
-          <span class="k">用户：</span>
-          <span class="v" style="font-weight: 600">{{ subInfoRow?.email }}</span>
-        </div>
-        <!-- label 置顶独立成行：避免长 label 横向占宽挤压输入框（桌面），并消除窄屏下的行内溢出（移动） -->
-        <CsForm label-position="top">
-          <CsFormItem label="订阅地址（发给用户，客户端添加订阅用）">
-            <div class="sub-url-row">
-              <CsInput :model-value="subInfoUrl" read-only class="cs-text-mono" />
-              <CsButton :disabled="!subInfoUrl" icon-name="copy" @click="copyText(subInfoUrl, '订阅地址')">复制</CsButton>
-            </div>
-          </CsFormItem>
-        </CsForm>
-      </CsLoading>
-      <template #footer>
-        <CsButton @click="subInfoOpen = false">关闭</CsButton>
-        <CsButton :loading="subInfoResetting" :disabled="subInfoLoading" @click="doResetSubscribeToken">
-          重置订阅地址
-        </CsButton>
-        <TipIcon
-          type="warn"
-          content="重置后该用户的原订阅地址及连接密钥（UUID）将立即失效，在线服务器将实时断开旧凭据连接，用户需重新同步订阅。"
-        />
       </template>
     </CsModal>
   </CsPage>

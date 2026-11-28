@@ -1,33 +1,24 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { BP, MQ } from '@/utils/media'
 import { useRouter } from 'vue-router'
 import {
   CsAlert,
   CsButton,
   CsCardGrid,
-  CsColumnLayout,
   CsContainer,
-  CsDatePicker,
   CsDrawer,
   CsEmpty,
-  CsForm,
-  CsFormItem,
   CsHeader,
-  CsIconButton,
   CsInput,
-  CsModal,
   CsPage,
   CsSegmentedControl,
-  CsSelect,
-  CsSpaceBetween,
   CsSpinner,
   CsToolbar,
   toast,
   messageBox,
   type SegmentedOption,
 } from '@acdc-awa/cloudscape-vue'
-import TipIcon from '@/components/base/TipIcon.vue'
 import ServerCard from './servers/ServerCard.vue'
 import ServerTable from './servers/ServerTable.vue'
 import BatchActionModal, {
@@ -37,7 +28,6 @@ import BatchActionModal, {
 } from './servers/BatchActionModal.vue'
 import XrayUpgradeDialog from './servers/XrayUpgradeDialog.vue'
 import {
-  createServer,
   getAgentLatestVersion,
   getInbounds,
   getServers,
@@ -194,64 +184,8 @@ async function load() {
 onMounted(load)
 
 // ---- 新增服务器 ----
-const createOpen = ref(false)
-const createForm = reactive({
-  server_type: 'xray' as 'xray',
-  name: '',
-  host: '',
-  location: '',
-  remark: '',
-  expire_at: '' as string | null,
-  billing_cycle: '',
-  price: '',
-  idc_address: '',
-})
-const creating = ref(false)
-const createdResult = ref<{ node_id: string; secret: string; install_cmd: string } | null>(null)
-
-async function submitCreate() {
-  if (!createForm.name || !createForm.host) {
-    toast.warning('请填写名称与地址')
-    return
-  }
-  creating.value = true
-  try {
-    const { data } = await createServer({
-      server_type: createForm.server_type,
-      name: createForm.name,
-      host: createForm.host,
-      location: createForm.location,
-      remark: createForm.remark,
-      expire_at: createForm.expire_at || null,
-      billing_cycle: createForm.billing_cycle,
-      price: createForm.price,
-      idc_address: createForm.idc_address,
-    })
-    if (data.code === 0) {
-      createdResult.value = { node_id: data.data.node_id, secret: data.data.secret, install_cmd: data.data.install_cmd }
-      // 下次打开路由画布时定位到这张新卡片（不强制跳页，避免打断安装流程）
-      try {
-        sessionStorage.setItem('topology-focus-id', `server-${data.data.server.id}`)
-      } catch {
-        /* 隐私模式等场景忽略 */
-      }
-      createForm.name = ''
-      createForm.host = ''
-      createForm.location = ''
-      createForm.remark = ''
-      createForm.expire_at = null
-      createForm.billing_cycle = ''
-      createForm.price = ''
-      createForm.idc_address = ''
-      load()
-    } else {
-      toast.error(data.message)
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '创建失败'))
-  } finally {
-    creating.value = false
-  }
+function openCreate() {
+  void router.push({ name: 'admin.server-create' })
 }
 
 async function copyText(text: string, label: string) {
@@ -261,19 +195,6 @@ async function copyText(text: string, label: string) {
   } catch {
     toast.warning('复制失败，请手动复制')
   }
-}
-
-function closeCreate() {
-  createOpen.value = false
-  createdResult.value = null
-  createForm.name = ''
-  createForm.host = ''
-  createForm.location = ''
-  createForm.remark = ''
-  createForm.expire_at = null
-  createForm.billing_cycle = ''
-  createForm.price = ''
-  createForm.idc_address = ''
 }
 
 // ---- 跳转服务器详情页 ----
@@ -564,16 +485,6 @@ async function waitRestart(id: number): Promise<{ ok: boolean; message?: string 
   return { ok: true, message: '指令已下发，稍后刷新查看' }
 }
 
-const billingCycleOptions = [
-  { label: '月付', value: '月付' },
-  { label: '季付', value: '季付' },
-  { label: '半年付', value: '半年付' },
-  { label: '年付', value: '年付' },
-  { label: '两年付', value: '两年付' },
-  { label: '三年付', value: '三年付' },
-  { label: '一次性 / 永久', value: '一次性' },
-]
-
 </script>
 
 <template>
@@ -599,14 +510,14 @@ const billingCycleOptions = [
         variant="primary"
         icon-name="add-plus"
         aria-label="新增服务器"
-        @click="createOpen = true"
+        @click="openCreate"
       />
       <template #actions>
         <CsButton
           v-if="!selectMode && !isMobile"
           variant="primary"
           icon-name="add-plus"
-          @click="createOpen = true"
+          @click="openCreate"
         >新增服务器</CsButton>
       </template>
     </CsToolbar>
@@ -706,116 +617,6 @@ const billingCycleOptions = [
         />
       </CsCardGrid>
     </CsContainer>
-
-    <!-- 新建服务器 -->
-    <CsModal v-model:visible="createOpen" header="新建服务器" size="large" scrollable @close="closeCreate" :close-on-click-overlay="false">
-      <CsForm v-if="!createdResult" label-position="top">
-        <CsSpaceBetween size="m">
-          <CsContainer header="基础设施与连接定位">
-            <CsSpaceBetween size="m">
-              <CsColumnLayout :columns="2">
-                <CsFormItem label="服务器名称" required>
-                  <CsInput v-model="createForm.name" placeholder="如 Tokyo-01 / 广州移动 BGP" />
-                </CsFormItem>
-                <CsFormItem label="主机地址 / 域名" required>
-                  <CsInput v-model="createForm.host" placeholder="如 tokyo01.example.com / 120.232.x.x" />
-                </CsFormItem>
-              </CsColumnLayout>
-              <CsColumnLayout :columns="2">
-                <CsFormItem label="地区位置">
-                  <CsInput v-model="createForm.location" placeholder="如 日本 / 广州（选填）" />
-                </CsFormItem>
-                <CsFormItem label="管理备注">
-                  <CsInput v-model="createForm.remark" placeholder="选填" />
-                </CsFormItem>
-              </CsColumnLayout>
-            </CsSpaceBetween>
-          </CsContainer>
-
-          <CsContainer header="VPS 采购与续费资产（选填）">
-            <CsSpaceBetween size="m">
-              <CsColumnLayout :columns="2">
-                <CsFormItem label="到期日期">
-                  <CsDatePicker
-                    v-model="createForm.expire_at"
-                    type="date"
-                    value-format="YYYY-MM-DD"
-                    placeholder="选择到期日期"
-                    clearable
-                  />
-                </CsFormItem>
-                <CsFormItem label="计费周期">
-                  <CsSelect
-                    v-model="createForm.billing_cycle"
-                    :options="billingCycleOptions"
-                    filterable
-                    clearable
-                    placeholder="选择计费周期"
-                  />
-                </CsFormItem>
-              </CsColumnLayout>
-              <CsColumnLayout :columns="2">
-                <CsFormItem label="续费价格">
-                  <CsInput v-model="createForm.price" placeholder="如 ¥35.00 / $24.99 / 120/年" clearable />
-                </CsFormItem>
-                <CsFormItem label="IDC 控制台地址">
-                  <CsInput v-model="createForm.idc_address" placeholder="控制台网址，如 https://..." clearable />
-                </CsFormItem>
-              </CsColumnLayout>
-            </CsSpaceBetween>
-          </CsContainer>
-        </CsSpaceBetween>
-      </CsForm>
-
-      <CsSpaceBetween v-else size="s">
-        <CsAlert type="success" header="服务器已创建">
-          在服务器上以 root 执行以下一键安装命令。进入「路由管理 → 画布」时会自动定位这张新卡片。
-        </CsAlert>
-        <div class="secret-box">
-          <div class="secret-row install-row">
-            <span class="k">一键安装</span>
-            <code class="install-cmd cs-text-mono">{{ createdResult.install_cmd }}</code>
-            <CsIconButton
-              icon-name="copy"
-              label="复制安装命令"
-              @click="copyText(createdResult.install_cmd, '安装命令')"
-            />
-          </div>
-          <div class="secret-row">
-            <span class="k">node_id</span>
-            <code class="cs-text-mono">{{ createdResult.node_id }}</code>
-            <CsIconButton
-              icon-name="copy"
-              label="复制 node_id"
-              @click="copyText(createdResult.node_id, 'node_id')"
-            />
-          </div>
-          <div class="secret-row">
-            <span class="k">secret</span>
-            <code class="cs-text-mono">{{ createdResult.secret }}</code>
-            <CsIconButton
-              icon-name="copy"
-              label="复制 secret"
-              @click="copyText(createdResult.secret, 'secret')"
-            />
-            <TipIcon
-              type="warn"
-              content="secret 仅显示这一次；安装完成后回到本页查看在线状态，在服务器详情中生成并下发配置。"
-            />
-          </div>
-        </div>
-      </CsSpaceBetween>
-
-      <template #footer>
-        <CsSpaceBetween direction="horizontal" size="xs">
-          <template v-if="!createdResult">
-            <CsButton @click="closeCreate">取消</CsButton>
-            <CsButton variant="primary" :loading="creating" @click="submitCreate">创建</CsButton>
-          </template>
-          <CsButton v-else variant="primary" @click="closeCreate">完成</CsButton>
-        </CsSpaceBetween>
-      </template>
-    </CsModal>
 
     <!-- 批量动作进度（Agent 升级 / Xray 升级 / Xray 重启共用） -->
     <BatchActionModal

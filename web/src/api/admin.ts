@@ -418,6 +418,10 @@ export function getUsers(page = 1, size = 20, keyword = '', filters?: AdminUserQ
   return http.get<ApiResp<AdminUserPage>>('/admin/users', { params })
 }
 
+export function getUser(id: number) {
+  return http.get<ApiResp<{ user: AdminUser }>>(`/admin/users/${id}`)
+}
+
 export function updateUser(
   id: number,
   payload: {
@@ -429,6 +433,8 @@ export function updateUser(
     status?: number
     password?: string
     remark?: string
+    auto_renew_expire?: boolean
+    auto_renew_exhaust?: boolean
   },
 ) {
   return http.put<ApiResp<{ user: AdminUser }>>(`/admin/users/${id}`, payload)
