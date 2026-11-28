@@ -48,6 +48,8 @@ type serverView struct {
 	NICTraffic            *nicTrafficView `json:"nic_traffic,omitempty"`
 	Status                int             `json:"status"`                  // 0 离线 1 在线
 	SortOrder             int             `json:"sort_order"`              // 排序序号
+	ShowInAvailability    bool            `json:"show_in_availability"`    // 是否在用户端「节点可用性」栏目展示
+	PublicName            string          `json:"public_name"`             // 用户端可用性栏目对外展示名（留空回退为地区+服务器名）
 	ConfigStatus          string          `json:"config_status"`           // pushed / pending / ""（无待推送配置）
 	PushError             string          `json:"push_error,omitempty"`    // 待推送配置最近一次失败原因（仅 pending 时有值）
 	PushAttempts          int             `json:"push_attempts,omitempty"` // 待推送配置累计失败次数
@@ -93,6 +95,8 @@ func toServerView(s *models.Server) serverView {
 		NICQuotaGB: s.NICQuotaGB, NICQuotaDirection: services.NICQuotaDirection(s.NICQuotaDirection),
 		Status:                s.Status,
 		SortOrder:             s.SortOrder,
+		ShowInAvailability:    s.ShowInAvailability,
+		PublicName:            s.PublicName,
 		DefaultOutboundTag:    s.DefaultOutboundTag,
 		RoutingDomainStrategy: s.RoutingDomainStrategy,
 		AgentVersion:          s.AgentVersion,
@@ -244,6 +248,8 @@ func (d *Deps) AdminCreateServer(c *gin.Context) {
 		DefaultOutboundTag    string          `json:"default_outbound_tag"`
 		RoutingDomainStrategy string          `json:"routing_domain_strategy"`
 		SortOrder             *int            `json:"sort_order"`
+		ShowInAvailability    bool            `json:"show_in_availability"`
+		PublicName            string          `json:"public_name" binding:"max=64"`
 	}
 	if !util.BindJSON(c, &req) {
 		return
@@ -312,6 +318,8 @@ func (d *Deps) AdminCreateServer(c *gin.Context) {
 		NICQuotaDirection:     services.NICQuotaDirection(req.NICQuotaDirection),
 		Status:                0,
 		SortOrder:             sortOrder,
+		ShowInAvailability:    req.ShowInAvailability,
+		PublicName:            strings.TrimSpace(req.PublicName),
 		DefaultOutboundTag:    req.DefaultOutboundTag,
 		RoutingDomainStrategy: req.RoutingDomainStrategy,
 	}
@@ -389,6 +397,8 @@ func (d *Deps) AdminUpdateServer(c *gin.Context) {
 		DefaultOutboundTag    *string         `json:"default_outbound_tag"`
 		RoutingDomainStrategy *string         `json:"routing_domain_strategy"`
 		SortOrder             *int            `json:"sort_order"`
+		ShowInAvailability    *bool           `json:"show_in_availability"`
+		PublicName            *string         `json:"public_name"`
 	}
 	if !util.BindJSON(c, &req) {
 		return
@@ -423,6 +433,17 @@ func (d *Deps) AdminUpdateServer(c *gin.Context) {
 	}
 	if req.SortOrder != nil {
 		updates["sort_order"] = *req.SortOrder
+	}
+	if req.ShowInAvailability != nil {
+		updates["show_in_availability"] = *req.ShowInAvailability
+	}
+	if req.PublicName != nil {
+		pn := strings.TrimSpace(*req.PublicName)
+		if len([]rune(pn)) > 64 {
+			util.BadRequest(c, "对外展示名不能超过 64 个字符")
+			return
+		}
+		updates["public_name"] = pn
 	}
 	if req.ExpireAt != nil && len(req.ExpireAt) > 0 {
 		// null / 空串都归一为 ""（清空），非空则为 YYYY-MM-DD

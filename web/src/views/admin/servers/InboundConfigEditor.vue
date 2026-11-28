@@ -455,7 +455,7 @@ const validationIssues = computed<{ tab: string; message: string }[]>(() => {
 const protocolOptions = [
   { label: 'VLESS', value: 'vless' },
   { label: 'Hysteria 2', value: 'hysteria' },
-  { label: 'Tunnel (四层直通/端口转发)', value: 'tunnel' },
+  { label: 'Tunnel (端口转发)', value: 'tunnel' },
 ]
 
 const trafficResetOptions = [

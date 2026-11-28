@@ -317,8 +317,10 @@ function viewNotice(n: NoticeItem) {
           <div v-if="servers.length" class="node-list">
             <div v-for="s in servers" :key="s.id" class="node-row">
               <div class="node-name">
-                <span>{{ s.location || '未命名节点' }}</span>
-                <span class="node-sub">{{ s.name }}</span>
+                <span>{{ s.public_name || s.location || '未命名节点' }}</span>
+                <span v-if="s.public_name ? s.location : s.name" class="node-sub">
+                  {{ s.public_name ? s.location : s.name }}
+                </span>
               </div>
               <CsStatusIndicator :type="s.online ? 'success' : 'stopped'">
                 {{ s.online ? '在线' : '离线' }}

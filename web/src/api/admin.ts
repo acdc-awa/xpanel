@@ -502,6 +502,8 @@ export interface ServerItem {
   nic_quota_gb?: number // 每周期流量额度（GB，0=不限）
   nic_quota_direction?: NicQuotaDirection // 额度口径
   nic_traffic?: ServerNicTraffic // 本周期用量 + 进度（列表接口附带）
+  show_in_availability?: boolean // 是否在用户端「节点可用性」栏目展示
+  public_name?: string // 用户端可用性栏目对外展示名（留空回退为地区+服务器名）
   last_seen_at: string | null
   created_at: string
 }
@@ -559,6 +561,8 @@ export function createServer(payload: {
   nic_quota_gb?: number
   nic_quota_direction?: NicQuotaDirection
   sort_order?: number
+  show_in_availability?: boolean
+  public_name?: string
 }) {
   return http.post<ApiResp<CreateServerResult>>('/admin/servers', payload)
 }
@@ -587,6 +591,8 @@ export function updateServer(
     nic_quota_gb?: number
     nic_quota_direction?: NicQuotaDirection
     sort_order?: number
+    show_in_availability?: boolean
+    public_name?: string
   },
 ) {
   return http.put<ApiResp<{ server: ServerItem }>>(`/admin/servers/${id}`, payload)

@@ -49,7 +49,7 @@ const protoBadge = computed(() => {
       :position="Position.Right"
       :connectable="editable"
       class="ep ap-src-handle"
-      title="拖线至目标用户入站"
+      title="拖线至目标入站"
     />
 
     <div class="ap-head">

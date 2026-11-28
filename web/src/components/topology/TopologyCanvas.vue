@@ -1112,7 +1112,7 @@ async function handleConnect(conn: Connection) {
   if (inbSrc && outAny) {
     const outKey = outAny[1]
     if (outKey.startsWith('draft-tunnel-')) {
-      toast.info('四层直通管道在连线落地入站后将自动生成专属转发规则')
+      toast.info('Tunnel 入站在连线落地入站后将自动生成专属转发规则')
       return
     }
     openRuleDialog(Number(inbSrc[1]), Number(outKey))
@@ -1132,7 +1132,7 @@ async function connectTunnel(tunnelInboundId: number, targetInboundId: number) {
   const tgtInb = data.inbounds.find((i) => i.id === targetInboundId)
   if (!srcInb || !tgtInb) return
   if (srcInb.server_id === tgtInb.server_id) {
-    toast.warning('四层直通管道仅支持跨服务器直通落地入站')
+    toast.warning('Tunnel 转发仅支持跨服务器连接目标入站')
     return
   }
   const srcSrv = data.servers.find((s) => s.id === srcInb.server_id)?.name ?? `#${srcInb.server_id}`
@@ -1144,14 +1144,14 @@ async function connectTunnel(tunnelInboundId: number, targetInboundId: number) {
     targetAcceptsPP = !!(ss.acceptProxyProtocol || ss.tcpSettings?.acceptProxyProtocol || ss.xhttpSettings?.acceptProxyProtocol)
   } catch {}
 
-  let confirmMsg = `将四层直通管道「${srcInb.tag}」（${srcSrv}）连接至落地入站「${tgtInb.tag}」（${tgtSrv}）？\n\n开启 PROXY Protocol v2 可将客户端真实 IP 传递给落地节点；若落地入站未开启接收或不需要真实 IP，请选择「直接连接（不开启 PPv2）」。`
+  let confirmMsg = `将 Tunnel 入站「${srcInb.tag}」（${srcSrv}）转发至目标入站「${tgtInb.tag}」（${tgtSrv}）？\n\n开启 PROXY Protocol v2 可将客户端真实 IP 传递给落地节点；若目标入站未开启接收或不需要真实 IP，请选择「直接连接（不开启 PPv2）」。`
   if (targetAcceptsPP) {
     confirmMsg += `\n\n【提示】落地入站「${tgtInb.tag}」当前已开启「接收 Proxy Protocol」。`
   }
 
   let enablePP = true
   try {
-    await messageBox.confirm(confirmMsg, '建立四层直通管道', {
+    await messageBox.confirm(confirmMsg, '建立 Tunnel 转发连线', {
       type: 'info',
       distinguishCancelAndClose: true,
       confirmButtonText: '开启 PPv2 并连接',
@@ -1206,13 +1206,13 @@ async function connectTunnel(tunnelInboundId: number, targetInboundId: number) {
       stream_settings: JSON.stringify(srcSS),
     })
     if (res.code === 0) {
-      toast.success(enablePP ? '四层直通管道已连接（已启用 PPv2）' : '四层直通管道已连接（未启用 PPv2）')
+      toast.success(enablePP ? 'Tunnel 转发已连接（已启用 PPv2）' : 'Tunnel 转发已连接（未启用 PPv2）')
       emit('changed')
     } else {
       toast.error(res.message)
     }
   } catch (e) {
-    toast.error(errMsg(e, '连接直通管道失败'))
+    toast.error(errMsg(e, '连接 Tunnel 转发失败'))
   }
 }
 
@@ -1481,8 +1481,8 @@ async function handleEdgeClick(evt: EdgeMouseEvent) {
       const inbTag = inb ? inb.tag : out.tag
       try {
         await messageBox.confirm(
-          `解除四层直通管道「${inbTag}」与目标入站的连线？解除后管道将恢复为草稿状态。`,
-          '解除直通管道',
+          `解除 Tunnel 入站「${inbTag}」与目标入站的转发连线？解除后将恢复为草稿状态。`,
+          '解除 Tunnel 转发',
           { type: 'warning' },
         )
       } catch {
@@ -1587,8 +1587,8 @@ async function handleEdgeClick(evt: EdgeMouseEvent) {
     if (!inb) return
     try {
       await messageBox.confirm(
-        `解除四层直通管道「${inb.tag}」与目标入站的连线？解除后管道将恢复为草稿状态。`,
-        '解除直通管道',
+        `解除 Tunnel 入站「${inb.tag}」与目标入站的转发连线？解除后将恢复为草稿状态。`,
+        '解除 Tunnel 转发',
         { type: 'warning' },
       )
     } catch {

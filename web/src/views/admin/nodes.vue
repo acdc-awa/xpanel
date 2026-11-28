@@ -64,9 +64,10 @@ const serverFilterOptions = computed(() => servers.value.map((s) => ({ label: s.
 const serverFormOptions = computed(() =>
   servers.value.map((s) => ({ label: `${s.name} (${s.host})`, value: s.id })),
 )
-const typeFilterOptions = [
-  { label: '用户入站', value: 'user' },
-  { label: '四层直通', value: 'tunnel' },
+const protocolFilterOptions = [
+  { label: 'VLESS', value: 'vless' },
+  { label: 'Hysteria 2', value: 'hysteria' },
+  { label: 'Tunnel', value: 'tunnel' },
 ]
 const inboundStatusOptions = [
   { label: '启用', value: 'enabled' },
@@ -76,27 +77,36 @@ const inboundStatusOptions = [
 const list = ref<InboundItem[]>([])
 const loading = ref(false)
 const inboundKeyword = ref('')
-const typeFilter = ref('')
+const protocolFilter = ref('')
 const inboundStatusFilter = ref('')
 const inboundPage = ref(1)
 const inboundSize = ref(10)
 
 const hasInboundFilters = computed(() =>
-  Boolean(serverFilter.value || typeFilter.value || inboundStatusFilter.value || inboundKeyword.value.trim()),
+  Boolean(serverFilter.value || protocolFilter.value || inboundStatusFilter.value || inboundKeyword.value.trim()),
 )
 
 function resetInboundFilters() {
   serverFilter.value = undefined
-  typeFilter.value = ''
+  protocolFilter.value = ''
   inboundStatusFilter.value = ''
   inboundKeyword.value = ''
 }
 
-// 本地过滤（列表数据已全量在本地；历史行 type 为空按用户入站口径处理）
+function normalizedInboundProtocol(row: InboundItem): 'vless' | 'hysteria' | 'tunnel' {
+  const p = (row.protocol || '').toLowerCase()
+  if (p === 'tunnel' || p === 'dokodemo-door' || row.type === 'tunnel' || row.type === 'forward' || row.type === 'channel') {
+    return 'tunnel'
+  }
+  if (p === 'hysteria') return 'hysteria'
+  return 'vless'
+}
+
+// 本地过滤（列表数据已全量在本地，按协议筛选）
 const filteredInbounds = computed(() => {
   const kw = inboundKeyword.value.trim().toLowerCase()
   return list.value.filter((r) => {
-    if (typeFilter.value && (r.type || 'user') !== typeFilter.value) return false
+    if (protocolFilter.value && normalizedInboundProtocol(r) !== protocolFilter.value) return false
     if (inboundStatusFilter.value === 'enabled' && !r.enabled) return false
     if (inboundStatusFilter.value === 'disabled' && r.enabled) return false
     if (kw) {
@@ -109,7 +119,7 @@ const filteredInbounds = computed(() => {
   })
 })
 
-watch([typeFilter, inboundStatusFilter, inboundKeyword, serverFilter], () => {
+watch([protocolFilter, inboundStatusFilter, inboundKeyword, serverFilter], () => {
   inboundPage.value = 1
 })
 
@@ -143,14 +153,16 @@ type BadgeColor =
   | 'severity-neutral'
 
 function inboundChipText(row: InboundItem): string {
-  if (row.type === 'tunnel' || row.type === 'forward' || row.type === 'channel' || row.protocol === 'tunnel') return '四层直通'
-  if (row.protocol === 'hysteria') return 'Hysteria 2'
+  const p = normalizedInboundProtocol(row)
+  if (p === 'tunnel') return 'Tunnel'
+  if (p === 'hysteria') return 'Hysteria 2'
   return 'VLESS'
 }
 
 function inboundChipColor(row: InboundItem): BadgeColor {
-  if (row.type === 'tunnel' || row.type === 'forward' || row.type === 'channel' || row.protocol === 'tunnel') return 'grey'
-  if (row.protocol === 'hysteria') return 'green'
+  const p = normalizedInboundProtocol(row)
+  if (p === 'tunnel') return 'grey'
+  if (p === 'hysteria') return 'green'
   return 'blue'
 }
 
@@ -337,7 +349,7 @@ function apTargetDesc(ap: any): string {
   if (ap.target_type === 'inbound' && ap.target_inbound_tag) {
     if (ap.is_tunnel) {
       const landing = ap.tunnel_landing_desc ? ` → ${ap.tunnel_landing_desc}` : ''
-      return `直通 → ${ap.target_inbound_tag}${landing}`
+      return `Tunnel → ${ap.target_inbound_tag}${landing}`
     }
     return `直连 → ${ap.target_inbound_tag}`
   }
@@ -676,11 +688,11 @@ function inboundTrafficTitle(row: InboundItem): string {
             class="filter-select filter-select--lg"
           />
           <CsSelect
-            v-model="typeFilter"
-            :options="typeFilterOptions"
+            v-model="protocolFilter"
+            :options="protocolFilterOptions"
             clearable
-            placeholder="全部类型"
-            aria-label="按类型筛选入站"
+            placeholder="全部协议"
+            aria-label="按协议筛选入站"
             class="filter-select filter-select--md"
           />
           <CsSelect
@@ -694,7 +706,7 @@ function inboundTrafficTitle(row: InboundItem): string {
           <CsButton v-if="hasInboundFilters" @click="resetInboundFilters">重置</CsButton>
           <CsButton icon-name="refresh" @click="load">刷新</CsButton>
           <TipIcon
-            content="在此为 Xray 服务器配置入站：VLESS / Hysteria 2 代理入站支持多源复用（同时承载用户与链式中继），四层直通管道实现多级穿透。新增/编辑/停用后自动生成配置推送到服务器（离线保存，上线补推）。"
+            content="在此为 Xray 服务器配置入站：VLESS / Hysteria 2 代理入站支持多源复用（同时承载用户与链式中继），Tunnel 入站用于端口转发与多级穿透。新增/编辑/停用后自动生成配置推送到服务器（离线保存，上线补推）。"
           />
           <template #actions>
             <CsButton variant="primary" icon-name="add-plus" @click="openCreate">新增入站</CsButton>

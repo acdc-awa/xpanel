@@ -290,7 +290,7 @@ function groupNameOf(id?: number) {
 async function remove(row: any) {
   try {
     await messageBox.confirm(
-      `确认归档套餐「${row.name}」？归档后不再出现在套餐列表与商城，历史订单与统计保留；可在「显示已归档」中恢复。`,
+      `确认归档套餐「${row.name}」？归档后不再出现在套餐列表与商城，并自动解除权限组绑定，历史订单与统计保留；可在「显示已归档」中恢复。`,
       '归档套餐',
       { type: 'warning' },
     )

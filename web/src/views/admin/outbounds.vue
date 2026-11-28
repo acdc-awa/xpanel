@@ -228,12 +228,12 @@ function protocolBadge(row: EffectiveOutbound): { text: string; color: BadgeColo
 }
 
 function derivedTooltip(row: EffectiveOutbound): string {
-  return `随四层直通「${row.ownerInboundTag || '#' + row.owner_inbound_id}」自动维护，目标在入站页修改`
+  return `随 Tunnel 入站「${row.ownerInboundTag || '#' + row.owner_inbound_id}」自动维护，目标在入站页修改`
 }
 
 function statusTooltip(row: EffectiveOutbound): string {
   if (row.owner_inbound_id) {
-    return `随四层直通「${row.ownerInboundTag || '#' + row.owner_inbound_id}」自动维护，不可单独启停`
+    return `随 Tunnel 入站「${row.ownerInboundTag || '#' + row.owner_inbound_id}」自动维护，不可单独启停`
   }
   if (isReservedOutboundTag(row.tag)) {
     return '系统内置出站不可停用'

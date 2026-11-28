@@ -151,8 +151,9 @@ func TestAdminDeletePlanBlockedByUser(t *testing.T) {
 	assert.True(t, got.Purchasable, "拒绝时不得改动销售属性")
 }
 
-// 归档套餐仍绑定权限组时，权限组不得被删除（恢复后引用会悬空）。
-func TestArchivedPlanStillBlocksPermissionGroupDeletion(t *testing.T) {
+// 归档套餐时自动解绑权限组，归档后不再阻塞权限组删除；
+// 存量未解绑的已归档套餐在 AutoMigrate 时也会被自动清理。
+func TestArchivedPlanUnbindsPermissionGroup(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db := newPlanArchiveTestDB(t)
 	deps := &Deps{DB: db}
@@ -160,13 +161,28 @@ func TestArchivedPlanStillBlocksPermissionGroupDeletion(t *testing.T) {
 	group := models.PermissionGroup{Name: "g-archive"}
 	require.NoError(t, db.Create(&group).Error)
 	plan := models.Plan{
-		Name: "归档但绑组", PriceCents: 100, TrafficGB: 10, DurationDays: 30,
+		Name: "归档自动解绑", PriceCents: 100, TrafficGB: 10, DurationDays: 30,
 		PermissionGroupID: group.ID, Purchasable: true, Renewable: true,
 	}
 	require.NoError(t, db.Create(&plan).Error)
-	require.NoError(t, db.Delete(&plan).Error) // 软删除
 
+	// 未归档时删除权限组应被拦截，且提示包含套餐名
 	c, w := testContext(http.MethodDelete, "/api/v1/admin/permission-groups/1", gin.Params{{Key: "id", Value: "1"}})
 	deps.AdminDeletePermissionGroup(c)
-	assert.Equal(t, http.StatusBadRequest, w.Code, "归档套餐仍绑定权限组，应拒绝删除")
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "归档自动解绑")
+
+	// 归档套餐：自动清空 permission_group_id
+	c, w = testContext(http.MethodDelete, "/api/v1/admin/plans/1", gin.Params{{Key: "id", Value: "1"}})
+	deps.AdminDeletePlan(c)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var archived models.Plan
+	require.NoError(t, db.Unscoped().First(&archived, plan.ID).Error)
+	assert.Zero(t, archived.PermissionGroupID, "归档后应自动解除权限组绑定")
+
+	// 此时删除权限组应放行
+	c, w = testContext(http.MethodDelete, "/api/v1/admin/permission-groups/1", gin.Params{{Key: "id", Value: "1"}})
+	deps.AdminDeletePermissionGroup(c)
+	assert.Equal(t, http.StatusOK, w.Code, "归档套餐已自动解绑，权限组应允许删除: %s", w.Body.String())
 }

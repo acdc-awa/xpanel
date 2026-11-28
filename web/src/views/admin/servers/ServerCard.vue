@@ -16,6 +16,7 @@ import { indicatorTypeOf, onlineChip, pushStateChip, xrayChip } from '@/utils/se
 import {
   hasNicTrafficData,
   nicQuotaColor,
+  nicResetText,
   nicTrafficOf,
   nicTrafficTooltip,
   nicUsageParts,
@@ -119,6 +120,9 @@ const nicUsage = computed(() =>
   nic.value && nicHasData.value ? nicUsageParts(nic.value) : { used: '—', quota: '' },
 )
 const nicUnlimited = computed(() => Boolean(nic.value && nic.value.quota_bytes <= 0))
+const nicReset = computed(() =>
+  nic.value && nicHasData.value && nic.value.quota_bytes > 0 ? nicResetText(nic.value) : '',
+)
 const nicBarColor = computed(() => nicQuotaColor(nic.value))
 const nicTip = computed(() => nicTrafficTooltip(nic.value))
 
@@ -166,18 +170,21 @@ function onRootClick() {
       <div class="server-traffic-row">
         <span class="server-field-label">周期流量</span>
         <CsTooltip :content="nicTip">
-          <div v-if="nic && nicHasData" class="traffic-cell">
-            <CsProgressRing
-              v-if="nic.quota_bytes > 0"
-              :value="nic.quota_used_bytes > 0 ? nic.quota_percent : 0"
-              :color="nicBarColor || undefined"
-            />
-            <span class="traffic-text cell-mono">
-              <strong :style="nicBarColor ? { color: nicBarColor } : undefined">{{ nicUsage.used }}</strong>
-              <span> / </span>
-              <span v-if="!nicUnlimited">{{ nicUsage.quota }}</span>
-              <span v-else class="traffic-inf">∞</span>
-            </span>
+          <div v-if="nic && nicHasData" class="traffic-stack">
+            <div class="traffic-cell">
+              <CsProgressRing
+                v-if="nic.quota_bytes > 0"
+                :value="nic.quota_used_bytes > 0 ? nic.quota_percent : 0"
+                :color="nicBarColor || undefined"
+              />
+              <span class="traffic-text cell-mono">
+                <strong :style="nicBarColor ? { color: nicBarColor } : undefined">{{ nicUsage.used }}</strong>
+                <span> / </span>
+                <span v-if="!nicUnlimited">{{ nicUsage.quota }}</span>
+                <span v-else class="traffic-inf">∞</span>
+              </span>
+            </div>
+            <span v-if="nicReset" class="traffic-reset">{{ nicReset }}</span>
           </div>
           <span v-else class="cell-muted">—</span>
         </CsTooltip>
@@ -360,6 +367,20 @@ function onRootClick() {
   font-size: 13px;
   line-height: 18px;
   color: var(--color-text-body-secondary-66ygbb, #656871);
+}
+
+.traffic-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.traffic-reset {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-text-body-secondary-66ygbb, #656871);
+  white-space: nowrap;
 }
 
 .traffic-cell {

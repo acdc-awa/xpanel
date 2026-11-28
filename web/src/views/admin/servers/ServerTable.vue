@@ -20,6 +20,7 @@ import { indicatorTypeOf, onlineChip, pushStateChip, xrayChip } from '@/utils/se
 import {
   hasNicTrafficData,
   nicQuotaColor,
+  nicResetText,
   nicTrafficOf,
   nicTrafficTooltip,
   nicUsageParts,
@@ -137,10 +138,12 @@ function trafficMetaOf(nic: ServerNicTraffic | undefined) {
   const hasData = hasNicTrafficData(nic)
   const parts = nic && hasData ? nicUsageParts(nic) : null
   const color = nic ? nicQuotaColor(nic) : undefined
+  const resetText = nic && hasData && nic.quota_bytes > 0 ? nicResetText(nic) : ''
   return {
     nic,
     hasData,
     parts,
+    resetText,
     tip: nicTrafficTooltip(nic),
     color,
     colorStyle: color ? { color } : undefined,
@@ -252,18 +255,21 @@ function onTableReorder(detail: TableReorderDetail) {
 
     <template #cell-traffic="{ item }">
       <CsTooltip :content="item.traffic.tip">
-        <div v-if="item.traffic.nic && item.traffic.hasData && item.traffic.parts" class="traffic-cell">
-          <CsProgressRing
-            v-if="item.traffic.nic.quota_bytes > 0"
-            :value="item.traffic.nic.quota_used_bytes > 0 ? item.traffic.nic.quota_percent : 0"
-            :color="item.traffic.color || undefined"
-          />
-          <span class="traffic-text cell-mono">
-            <strong :style="item.traffic.colorStyle">{{ item.traffic.parts.used }}</strong>
-            <span> / </span>
-            <span v-if="item.traffic.nic.quota_bytes > 0">{{ item.traffic.parts.quota }}</span>
-            <span v-else class="traffic-inf">∞</span>
-          </span>
+        <div v-if="item.traffic.nic && item.traffic.hasData && item.traffic.parts" class="traffic-stack">
+          <div class="traffic-cell">
+            <CsProgressRing
+              v-if="item.traffic.nic.quota_bytes > 0"
+              :value="item.traffic.nic.quota_used_bytes > 0 ? item.traffic.nic.quota_percent : 0"
+              :color="item.traffic.color || undefined"
+            />
+            <span class="traffic-text cell-mono">
+              <strong :style="item.traffic.colorStyle">{{ item.traffic.parts.used }}</strong>
+              <span> / </span>
+              <span v-if="item.traffic.nic.quota_bytes > 0">{{ item.traffic.parts.quota }}</span>
+              <span v-else class="traffic-inf">∞</span>
+            </span>
+          </div>
+          <span v-if="item.traffic.resetText" class="traffic-reset">{{ item.traffic.resetText }}</span>
         </div>
         <span v-else class="cell-muted">—</span>
       </CsTooltip>
@@ -426,6 +432,19 @@ function onTableReorder(detail: TableReorderDetail) {
 
 
 
+
+.traffic-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.traffic-reset {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-text-body-secondary-66ygbb, #656871);
+  white-space: nowrap;
+}
 
 .traffic-text {
   font-variant-numeric: tabular-nums;

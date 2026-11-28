@@ -149,6 +149,9 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := migratePlanSaleFlags(db); err != nil {
 		return err
 	}
+	if err := unbindArchivedPlanGroups(db); err != nil {
+		return err
+	}
 	if err := migrateProxyChannelsToForwardInbounds(db); err != nil {
 		return err
 	}
@@ -287,6 +290,15 @@ func backfillOrderPlanNames(db *gorm.DB) error {
 		return fmt.Errorf("回填 orders.plan_name 失败: %w", err)
 	}
 	return upsertSetting(db, doneKey, "1")
+}
+
+// unbindArchivedPlanGroups 清理存量已归档套餐遗留的权限组绑定（2026-11-28）。
+// 归档即解绑：避免已退役的归档套餐长期阻塞权限组删除。幂等。
+func unbindArchivedPlanGroups(db *gorm.DB) error {
+	if !db.Migrator().HasTable(&Plan{}) {
+		return nil
+	}
+	return db.Exec(`UPDATE plans SET permission_group_id = 0 WHERE deleted_at IS NOT NULL AND permission_group_id != 0`).Error
 }
 
 // backfillGiftCardOrders 为存量订单补齐 order_type，并将历史已核销礼品卡一次性回填为已支付充值订单（v8）。

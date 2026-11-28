@@ -136,37 +136,27 @@ func fmtBool(v any) string {
 	return "未变更"
 }
 
-// UserServers GET /api/v1/user/servers —— 用户可见节点可用性（J15：替换前端 mock）。
-// 与订阅同源（AP 单点授权派生）：列出用户可见接入点的入口服务器
-// （入口 = 目标入站所在服务器）。在线 = last_seen_at 在心跳窗口（90s）内。
+// UserServers GET /api/v1/user/servers —— 用户端「节点可用性」列表。
+// 由服务器显式属性 show_in_availability 控制（不再按套餐/权限组可达性派生），
+// 顺序跟随管理端服务器列表拖拽顺序（sort_order ASC, id ASC）。
+// 在线 = last_seen_at 在心跳窗口（90s）内；若设置了 public_name 则优先使用对外展示名且不泄露内部机器名。
 func (d *Deps) UserServers(c *gin.Context) {
-	uid := middleware.CurrentUser(c)
-	var user models.User
-	if err := d.DB.First(&user, uid).Error; err != nil {
-		util.Fail(c, 404, "用户不存在")
-		return
-	}
-	granted := services.AuthorizedEntryServerIDs(d.DB, &user)
-	if len(granted) == 0 {
-		util.OK(c, gin.H{"items": []gin.H{}})
-		return
-	}
-
-	ids := make([]uint64, 0, len(granted))
-	for id := range granted {
-		ids = append(ids, id)
-	}
 	var servers []models.Server
-	d.DB.Where("id IN ?", ids).Order("id ASC").Find(&servers)
+	d.DB.Where("show_in_availability = ?", true).Order("sort_order ASC, id ASC").Find(&servers)
 
 	items := make([]gin.H, 0, len(servers))
 	for i := range servers {
 		srv := &servers[i]
 		// 在线口径与网关一致：复用 nodegate.HeartbeatTimeout（90s），不再写死魔法数字
 		online := srv.LastSeenAt != nil && time.Since(*srv.LastSeenAt) < nodegate.HeartbeatTimeout
+		displayName := srv.Name
+		if srv.PublicName != "" {
+			displayName = srv.PublicName
+		}
 		items = append(items, gin.H{
 			"id":           srv.ID,
-			"name":         srv.Name,
+			"name":         displayName,
+			"public_name":  srv.PublicName,
 			"location":     srv.Location,
 			"online":       online,
 			"last_seen_at": srv.LastSeenAt,

@@ -577,7 +577,7 @@ onMounted(async () => {
                 <template #cell-enabled="{ row }">
                   <CsTooltip
                     :disabled="!row.owner_inbound_id"
-                    :content="`随四层直通「${row.ownerInboundTag || '#' + row.owner_inbound_id}」自动维护，不可单独启停`"
+                    :content="`随 Tunnel 入站「${row.ownerInboundTag || '#' + row.owner_inbound_id}」自动维护，不可单独启停`"
                   >
                     <CsToggle
                       :model-value="row.enabled"

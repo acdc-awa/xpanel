@@ -113,7 +113,7 @@ const targetTypeOptions: SegmentedOption[] = [
 
 function inboundOptionLabel(inb: InboundItem): string {
   if (inb.type === 'tunnel' || inb.type === 'forward' || inb.type === 'channel' || inb.protocol === 'tunnel') {
-    return `[四层直通] ${inb.tag} (:${inb.port})`
+    return `[Tunnel] ${inb.tag} (:${inb.port})`
   }
   if (inb.protocol === 'hysteria') {
     return `[Hysteria 2] ${inb.tag} (:${inb.port})`
@@ -366,7 +366,7 @@ async function handleDelete() {
             </CsColumnLayout>
 
             <CsAlert v-if="selectedInbound?.type === 'tunnel'" type="info">
-              该接入点连接四层直通管道：订阅将自动穿透下游落地入站的安全参数，并以本前置机的地址与端口对外分发。
+              该接入点连接 Tunnel 转发入站：订阅将自动穿透下游落地入站的安全参数，并以本前置机的地址与端口对外分发。
             </CsAlert>
           </CsSpaceBetween>
         </CsContainer>

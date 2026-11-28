@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/acdc-awa/xpanel/internal/master/middleware"
 	"github.com/acdc-awa/xpanel/internal/models"
@@ -288,11 +289,17 @@ func (d *Deps) AdminDeletePlan(c *gin.Context) {
 		util.BadRequest(c, "该套餐有 "+strconv.FormatInt(userCnt, 10)+" 个用户持有，无法归档（请先为用户更换套餐）")
 		return
 	}
-	if err := d.DB.Model(&plan).Updates(map[string]any{"purchasable": false, "renewable": false}).Error; err != nil {
-		util.ServerError(c, "归档失败")
-		return
-	}
-	if err := d.DB.Delete(&plan).Error; err != nil {
+	if err := d.DB.Transaction(func(tx *gorm.DB) error {
+		// 归档同时停售、停续并自动解除权限组绑定，避免已退役套餐阻塞权限组删除。
+		if err := tx.Model(&plan).Updates(map[string]any{
+			"purchasable":         false,
+			"renewable":           false,
+			"permission_group_id": 0,
+		}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&plan).Error
+	}); err != nil {
 		util.ServerError(c, "归档失败")
 		return
 	}

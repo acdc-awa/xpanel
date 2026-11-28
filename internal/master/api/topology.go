@@ -345,11 +345,20 @@ func (d *Deps) AdminDeletePermissionGroup(c *gin.Context) {
 		util.BadRequest(c, "无效的 ID")
 		return
 	}
-	var cnt int64
-	// 含已归档套餐：恢复后仍会引用该权限组，归档不等于解绑。
-	d.DB.Unscoped().Model(&models.Plan{}).Where("permission_group_id = ?", id).Count(&cnt)
-	if cnt > 0 {
-		util.BadRequest(c, "该权限组正被套餐绑定，请先解绑")
+	// 仅检查未归档套餐：归档套餐已在归档时自动解除权限组绑定。
+	var boundPlans []models.Plan
+	d.DB.Select("name").Where("permission_group_id = ?", id).Order("id ASC").Find(&boundPlans)
+	if len(boundPlans) > 0 {
+		names := make([]string, 0, min(len(boundPlans), 3))
+		for i := 0; i < len(boundPlans) && i < 3; i++ {
+			names = append(names, boundPlans[i].Name)
+		}
+		msg := "该权限组正被套餐「" + strings.Join(names, "、") + "」"
+		if len(boundPlans) > 3 {
+			msg += "等 " + strconv.Itoa(len(boundPlans)) + " 个套餐"
+		}
+		msg += "绑定，请先解绑"
+		util.BadRequest(c, msg)
 		return
 	}
 	// U18：用户显式绑定检查——删除会让用户静默失去全部节点授权

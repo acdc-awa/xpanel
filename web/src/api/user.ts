@@ -45,6 +45,7 @@ export function resetSubscribeToken() {
 export interface MyServerItem {
   id: number
   name: string
+  public_name?: string
   location: string
   online: boolean
   last_seen_at: string | null

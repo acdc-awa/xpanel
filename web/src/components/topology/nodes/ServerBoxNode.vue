@@ -345,7 +345,7 @@ useGridHeight(boxEl)
             <span
               class="tag out-tag clickable"
               :class="{ draft: out.isDraftTunnel || isOutboundDraft(out) }"
-              :title="out.isDraftTunnel ? `直通草稿「${out.tag}」（拖拽右侧端点至落地入站建立管道）` : out.owner_inbound_id ? `四层直通链路出口「${out.tag}」（点击编辑对应直通管道）` : isOutboundDraft(out) ? `待连线出站「${out.tag}」（拖拽右侧端点至目标入站完成绑定）` : `出站「${out.tag}」`"
+              :title="out.isDraftTunnel ? `Tunnel 草稿「${out.tag}」（拖拽右侧端点至目标入站建立转发）` : out.owner_inbound_id ? `Tunnel 转发出口「${out.tag}」（点击编辑对应 Tunnel 入站）` : isOutboundDraft(out) ? `待连线出站「${out.tag}」（拖拽右侧端点至目标入站完成绑定）` : `出站「${out.tag}」`"
             >
               {{ out.tag }}
             </span>

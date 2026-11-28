@@ -42,6 +42,8 @@ type Server struct {
 	NICQuotaDirection     string `gorm:"column:nic_quota_direction;size:8;default:total" json:"nic_quota_direction"` // 额度口径：total/rx/tx/max
 	Status                int    `gorm:"default:0;index" json:"status"`                                              // 0 离线 1 在线
 	SortOrder             int    `gorm:"default:0;index" json:"sort_order"`                                          // 排序序号（数字越小越靠前，默认 0）
+	ShowInAvailability    bool   `gorm:"column:show_in_availability;default:false" json:"show_in_availability"`      // 是否在用户端「节点可用性」栏目展示（默认关闭）
+	PublicName            string `gorm:"column:public_name;size:64" json:"public_name"`                              // 用户端可用性栏目对外展示名（留空时回退为地区+服务器名）
 	DefaultOutboundTag    string `gorm:"size:64;default:direct" json:"default_outbound_tag"`                         // 默认出口（路由未命中时的出站标签）
 	RoutingDomainStrategy string `gorm:"size:32;default:AsIs" json:"routing_domain_strategy"`                        // 路由域名策略 AsIs/IPIfNonMatch/IPOnDemand
 	// 出站域名解析策略不在此建模：它是出站级属性，唯一入口是出站编辑器，

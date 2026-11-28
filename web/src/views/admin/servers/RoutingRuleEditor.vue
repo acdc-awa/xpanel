@@ -293,9 +293,9 @@ function closeEditor() {
     :close-on-click-overlay="false"
   >
     <CsSpaceBetween size="l">
-      <!-- 顶部四层直通派生规则提示 -->
-      <CsAlert v-if="isDerived" type="info" header="四层直通派生转发规则">
-        本规则由四层直通入站自动派生维护。来源入站与启用状态自动跟随直通本身（已锁定）；您可调整优先级（以便在直通前插入过滤规则）或调整目标出口。
+      <!-- 顶部 Tunnel 派生规则提示 -->
+      <CsAlert v-if="isDerived" type="info" header="Tunnel 派生转发规则">
+        本规则由 Tunnel 入站自动派生维护。来源入站与启用状态自动跟随 Tunnel 入站本身（已锁定）；您可调整优先级（以便在转发前插入过滤规则）或调整目标出口。
       </CsAlert>
 
       <!-- 顶部常用预设（仅非直通派生规则展示） -->
@@ -362,7 +362,7 @@ function closeEditor() {
                     placeholder="默认匹配全部入站流量"
                   />
                   <span v-if="isDerived" class="cs-text-secondary field-hint">
-                    直通派生规则的来源入站由直通入站本身维护，已锁定不可更改
+                    Tunnel 派生规则的来源入站由 Tunnel 入站本身维护，已锁定不可更改
                   </span>
                 </CsFormItem>
               </CsSpaceBetween>

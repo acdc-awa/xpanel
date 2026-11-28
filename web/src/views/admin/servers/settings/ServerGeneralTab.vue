@@ -11,6 +11,7 @@ import {
   CsInput,
   CsInputNumber,
   CsSelect,
+  CsToggle,
   toast,
   messageBox,
 } from '@acdc-awa/cloudscape-vue'
@@ -74,6 +75,8 @@ const form = reactive({
   nic_cycle_days: 0 as number | null,
   nic_quota_gb: 0 as number | null,
   nic_quota_direction: 'total' as NicQuotaDirection,
+  show_in_availability: false,
+  public_name: '',
 })
 
 // 旧数据可能存着非枚举的自定义周期：作为「旧值」保留在选项里，避免编辑时被静默清空。
@@ -131,6 +134,8 @@ function resetForm() {
     nic_cycle_days: props.server.nic_cycle_days ?? 0,
     nic_quota_gb: props.server.nic_quota_gb ?? 0,
     nic_quota_direction: props.server.nic_quota_direction ?? 'total',
+    show_in_availability: Boolean(props.server.show_in_availability),
+    public_name: props.server.public_name ?? '',
   })
   errors.name = ''
   errors.host = ''
@@ -158,7 +163,9 @@ const dirty = computed(
     norm(form.nic_cycle_start) !== norm(props.server.nic_cycle_start) ||
     Number(form.nic_cycle_days ?? 0) !== Number(props.server.nic_cycle_days ?? 0) ||
     Number(form.nic_quota_gb ?? 0) !== Number(props.server.nic_quota_gb ?? 0) ||
-    norm(form.nic_quota_direction) !== norm(props.server.nic_quota_direction ?? 'total'),
+    norm(form.nic_quota_direction) !== norm(props.server.nic_quota_direction ?? 'total') ||
+    Boolean(form.show_in_availability) !== Boolean(props.server.show_in_availability) ||
+    norm(form.public_name) !== norm(props.server.public_name),
 )
 
 async function save() {
@@ -190,6 +197,8 @@ async function save() {
       nic_cycle_days: Number(form.nic_cycle_days) || 0,
       nic_quota_gb: Number(form.nic_quota_gb) || 0,
       nic_quota_direction: form.nic_quota_direction,
+      show_in_availability: form.show_in_availability,
+      public_name: form.public_name.trim(),
     })
     if (data.code === 0) {
       toast.success('已保存')
@@ -306,6 +315,17 @@ async function copyText(text: string, label: string) {
           </CsFormItem>
           <CsFormItem label="管理备注">
             <CsInput v-model="form.remark" placeholder="选填" />
+          </CsFormItem>
+          <CsFormItem label="在可用性栏目展示" description="开启后向用户端「节点可用性」展示该服务器在线状态，顺序跟随服务器列表排序">
+            <CsToggle v-model="form.show_in_availability">向用户端展示</CsToggle>
+          </CsFormItem>
+          <CsFormItem label="对外展示名" description="选填；留空时客户端回退显示「地区 + 服务器名」，填写后隐藏内部机器名">
+            <CsInput
+              v-model="form.public_name"
+              :disabled="!form.show_in_availability"
+              placeholder="如 香港 BGP 01（留空默认用服务器名）"
+              clearable
+            />
           </CsFormItem>
         </div>
       </CsForm>
