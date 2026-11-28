@@ -36,8 +36,6 @@ import BatchActionModal, {
   type BatchActionRequest,
 } from './servers/BatchActionModal.vue'
 import XrayUpgradeDialog from './servers/XrayUpgradeDialog.vue'
-import ServerSettingsModal from './servers/ServerSettingsModal.vue'
-import ServerMetricsDrawer from './servers/ServerMetricsDrawer.vue'
 import {
   createServer,
   getAgentLatestVersion,
@@ -62,12 +60,8 @@ const loading = ref(false)
 const keyword = ref('')
 const filterExpiring = ref(false)
 
-const metricsOpen = ref(false)
-const metricsServer = ref<ServerItem | null>(null)
-
-function openMetrics(row: any) {
-  metricsServer.value = row
-  metricsOpen.value = true
+function openMetrics(row: ServerItem) {
+  void router.push({ name: 'admin.server-detail', params: { id: row.id }, query: { tab: 'metrics' } })
 }
 
 // 接入点计数：server_id → 入站数（服务器页摘要，跳转节点页按服务器过滤）
@@ -183,10 +177,6 @@ async function load() {
       list.value = data.data.items
       const validIds = new Set(list.value.map((s) => s.id))
       selectedIds.value = selectedIds.value.filter((id) => validIds.has(id))
-      // 设置弹窗持有的是快照，列表刷新后按 id 回填，保存/换版本后立即反映
-      if (settingsServer.value) {
-        settingsServer.value = list.value.find((s) => s.id === settingsServer.value!.id) ?? settingsServer.value
-      }
       // 待续费筛选项会随列表消失，避免筛选项没了列表还停在空结果上
       if (statusFilter.value === 'expiring' && expiringServers.value.length === 0) {
         statusFilter.value = 'all'
@@ -286,19 +276,9 @@ function closeCreate() {
   createForm.idc_address = ''
 }
 
-// ---- 服务器设置弹窗 ----
-const settingsOpen = ref(false)
-const settingsServer = ref<ServerItem | null>(null)
-
+// ---- 跳转服务器详情页 ----
 function openSettings(row: ServerItem) {
-  settingsServer.value = row
-  settingsOpen.value = true
-}
-
-function onSettingsRemoved() {
-  settingsOpen.value = false
-  settingsServer.value = null
-  load()
+  void router.push({ name: 'admin.server-detail', params: { id: row.id } })
 }
 
 // ---- 单选 / 多选 ----
@@ -852,22 +832,6 @@ const billingCycleOptions = [
       :count="selectedIds.length"
       :offline-count="selectedOfflineCount"
       @start="startXrayUpgrade"
-    />
-
-    <!-- 服务器设置弹窗 -->
-    <ServerSettingsModal
-      v-if="settingsOpen"
-      v-model="settingsOpen"
-      :server="settingsServer"
-      @removed="onSettingsRemoved"
-      @changed="load"
-    />
-
-    <!-- 时序性能监控抽屉 -->
-    <ServerMetricsDrawer
-      v-model="metricsOpen"
-      :server-id="metricsServer?.id || 0"
-      :server-name="metricsServer?.name || ''"
     />
 
     <!-- 移动端多选：常驻底部操作栏（蓝色计数 + 全选 + 批量操作入口） -->

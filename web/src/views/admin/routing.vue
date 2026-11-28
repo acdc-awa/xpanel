@@ -29,7 +29,6 @@ import {
 } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import RoutingRuleEditor from './servers/RoutingRuleEditor.vue'
-import ServerSettingsModal from './servers/ServerSettingsModal.vue'
 import TopologyCanvas from '@/components/topology/TopologyCanvas.vue'
 import {
   getServerOutbounds,
@@ -39,7 +38,6 @@ import {
   updateServerRoutingRule,
   type ServerOutbound,
   type ServerRoutingRule,
-  type ServerItem,
   type TopologyData,
 } from '@/api/admin'
 import { errMsg } from '@/api/http'
@@ -382,26 +380,9 @@ watch(viewMode, (m) => {
   if (m === 'canvas') loadTopology()
 })
 
-// 双击画布盒子 → 打开服务器详情弹窗
-const drawerOpen = ref(false)
-const drawerServer = ref<ServerItem | null>(null)
-
+// 双击画布盒子 → 跳转服务器详情页
 function openServer(serverId: number) {
-  drawerServer.value = servers.value.find((s) => s.id === serverId) ?? null
-  drawerOpen.value = true
-}
-
-async function onSettingsChanged() {
-  await Promise.all([loadTopology(), loadServers()])
-  if (drawerServer.value) {
-    drawerServer.value = servers.value.find((s) => s.id === drawerServer.value!.id) ?? drawerServer.value
-  }
-}
-
-async function onSettingsRemoved() {
-  drawerOpen.value = false
-  drawerServer.value = null
-  await Promise.all([loadTopology(), loadServers()])
+  void router.push({ name: 'admin.server-detail', params: { id: serverId } })
 }
 
 function openInboundCreateForServer(serverId: number) {
@@ -697,15 +678,6 @@ onMounted(async () => {
         @open-create-outbound="openOutboundCreateForServer"
       />
     </template>
-
-    <!-- 双击画布盒子 → 服务器设置弹窗 -->
-    <ServerSettingsModal
-      v-if="drawerOpen"
-      v-model="drawerOpen"
-      :server="drawerServer"
-      @removed="onSettingsRemoved"
-      @changed="onSettingsChanged"
-    />
   </CsPage>
 </template>
 

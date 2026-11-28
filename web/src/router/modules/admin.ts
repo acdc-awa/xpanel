@@ -25,6 +25,18 @@ export const adminRoutes: RouteRecordRaw[] = [
         meta: { title: '服务器' },
       },
       {
+        path: 'servers/:id',
+        name: 'admin.server-detail',
+        component: () => import('@/views/admin/servers/ServerDetailPage.vue'),
+        meta: { title: '服务器详情' },
+      },
+      {
+        path: 'servers/:id/edit',
+        name: 'admin.server-edit',
+        component: () => import('@/views/admin/servers/ServerEditPage.vue'),
+        meta: { title: '编辑服务器', contentType: 'form' },
+      },
+      {
         path: 'nodes',
         name: 'admin.nodes',
         component: () => import('@/views/admin/nodes.vue'),

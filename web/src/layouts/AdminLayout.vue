@@ -7,6 +7,7 @@ import { useSiteStore } from '@/stores/site'
 import { useThemeStore } from '@/stores/theme'
 import { getSystemStatus } from '@/api/admin'
 import { provideAdminDrawers } from '@/composables/useAdminDrawers'
+import { provideAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
 import UserAvatarDropdown from '@/components/UserAvatarDropdown.vue'
 import NotificationBell from '@/components/NotificationBell.vue'
 import {
@@ -15,6 +16,7 @@ import {
   CsInput,
   CsSideNavigation,
   CsTopNavigation,
+  type AppLayoutContentType,
   type BreadcrumbItem,
   type SideNavigationChangeDetail,
   type SideNavigationFollowDetail,
@@ -34,6 +36,7 @@ const {
   drawerPortalEl,
   onDrawerChange,
 } = provideAdminDrawers()
+const { extraBreadcrumbs } = provideAdminBreadcrumbs()
 
 // 响应式分级：<= 688px 对齐 CsAppLayout 内部 MOBILE_MAX_WIDTH；689px~1024px (Pad端) 默认收起导航
 const mobileMq = typeof window !== 'undefined' ? window.matchMedia('(max-width: 688px)') : null
@@ -91,9 +94,25 @@ const filteredMenuGroups = computed(() => {
     .filter(Boolean) as typeof adminMenuGroups
 })
 
-function groupForPath(path: string): MenuGroup | undefined {
-  return adminMenuGroups.find((group) => group.children?.some((child) => child.path === path))
+function matchMenuForPath(path: string): { group?: MenuGroup; child?: { title: string; path: string } } {
+  for (const group of adminMenuGroups) {
+    if (group.path && (path === group.path || path.startsWith(`${group.path}/`))) {
+      return { group }
+    }
+    const child = group.children?.find((item) => path === item.path || path.startsWith(`${item.path}/`))
+    if (child) return { group, child }
+  }
+  return {}
 }
+
+function groupForPath(path: string): MenuGroup | undefined {
+  return matchMenuForPath(path).group
+}
+
+const activeNavHref = computed(() => {
+  const { group, child } = matchMenuForPath(route.path)
+  return child?.path ?? group?.path ?? route.path
+})
 
 const initialGroup = groupForPath(route.path)
 const expandedGroups = ref<Set<string>>(new Set(initialGroup ? [initialGroup.title] : []))
@@ -211,15 +230,28 @@ watch(
 
 const breadcrumbs = computed<BreadcrumbItem[]>(() => {
   const path = route.path
+  const extra = extraBreadcrumbs.value
   // 根级固定为「管理页面」；分组有独立页面时是二级，否则是三级的中间级。
   const root: BreadcrumbItem = { text: '管理页面', href: '/admin/dashboard' }
-  for (const group of adminMenuGroups) {
-    if (group.path === path) return [root, { text: group.title }]
-    const child = group.children?.find((item) => item.path === path)
-    if (child) return [root, { text: group.title }, { text: child.title }]
+  const { group, child } = matchMenuForPath(path)
+  if (group && !child) {
+    const base: BreadcrumbItem[] = [root, { text: group.title, href: extra.length ? group.path : undefined }]
+    return [...base, ...extra]
   }
-  return [root]
+  if (group && child) {
+    const base: BreadcrumbItem[] = [
+      root,
+      { text: group.title },
+      { text: child.title, href: extra.length ? child.path : undefined },
+    ]
+    return [...base, ...extra]
+  }
+  return [root, ...extra]
 })
+
+function onBreadcrumbFollow(detail: { href?: string }) {
+  if (detail.href) void router.push(detail.href)
+}
 
 const topbarIdentity = computed<TopNavigationIdentity>(() => ({
   href: '/admin/dashboard',
@@ -251,7 +283,11 @@ function goDashboard() {
   void router.push('/admin/dashboard')
 }
 
-const contentType = computed(() => (route.path === '/admin/dashboard' ? 'dashboard' : 'default'))
+const contentType = computed<AppLayoutContentType>(() => {
+  const metaType = route.meta.contentType as AppLayoutContentType | undefined
+  if (metaType) return metaType
+  return route.path === '/admin/dashboard' ? 'dashboard' : 'default'
+})
 
 /** 路由级宽度：`meta.contentWidth = 'full'` 用满导航右侧的剩余宽度（画布/大表格用）。 */
 const contentMaxWidth = computed<'full' | undefined>(() =>
@@ -366,7 +402,7 @@ onUnmounted(() => {
       @drawer-change="onDrawerChange"
     >
       <template #breadcrumbs>
-        <CsBreadcrumbGroup v-if="breadcrumbs.length" :items="breadcrumbs" />
+        <CsBreadcrumbGroup v-if="breadcrumbs.length" :items="breadcrumbs" @follow="onBreadcrumbFollow" />
       </template>
 
       <template #navigation>
@@ -384,7 +420,7 @@ onUnmounted(() => {
         </div>
         <CsSideNavigation
           :items="navItems"
-          :active-href="route.path"
+          :active-href="activeNavHref"
           @follow="onNavFollow"
           @change="onNavChange"
         />

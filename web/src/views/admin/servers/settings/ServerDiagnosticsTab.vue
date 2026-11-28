@@ -5,6 +5,7 @@ import {
   CsContainer,
   CsSegmentedControl,
   CsSelect,
+  CsSpaceBetween,
   CsSpinner,
   CsToggle,
   toast,
@@ -148,9 +149,8 @@ watch(
 </script>
 
 <template>
-  <div class="server-tab-stack">
-    <CsContainer>
-      <!-- 模式切换与工具条同一行：卡片不再重复一遍模式名，避免「运行日志」出现两次 -->
+  <CsContainer header="诊断与日志">
+    <CsSpaceBetween size="m">
       <div class="server-diag-toolbar">
         <CsSegmentedControl :model-value="mode" :options="modeOptions" label="诊断内容" @update:model-value="onModeChange" />
         <div class="server-diag-actions">
@@ -189,24 +189,17 @@ watch(
         </div>
         <pre v-else class="server-cfg-view">{{ maskUUIDs(cfgText) || '正在计算并加载配置预览…' }}</pre>
       </template>
-    </CsContainer>
-  </div>
+    </CsSpaceBetween>
+  </CsContainer>
 </template>
 
 <style scoped lang="scss">
-.server-tab-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
 .server-diag-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 12px;
 }
 
 .server-diag-actions {

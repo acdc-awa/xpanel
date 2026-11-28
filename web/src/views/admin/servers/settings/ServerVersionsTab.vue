@@ -5,12 +5,12 @@ import {
   CsBadge,
   CsButton,
   CsContainer,
-  CsForm,
-  CsFormItem,
+  CsFormField,
   CsIcon,
   CsIconButton,
   CsSegmentedControl,
   CsSelect,
+  CsSpaceBetween,
   CsSpinner,
   CsStatusIndicator,
   CsSteps,
@@ -377,7 +377,7 @@ onUnmounted(stopPolling)
 </script>
 
 <template>
-  <div class="server-tab-stack">
+  <CsSpaceBetween size="l">
     <CsContainer header="版本切换">
       <template #info>
         <TipIcon content="Agent 与内核版本相互独立，切换其中一个不会改动另一个。" />
@@ -386,16 +386,16 @@ onUnmounted(stopPolling)
         <CsSegmentedControl :model-value="subject" :options="subjectOptions" label="版本对象" @update:model-value="onSubjectChange" />
       </template>
 
-      <div class="server-version-flow">
-        <span class="server-version-label">当前</span>
-        <CsBadge color="grey">{{ current || '未知（旧 Agent 未上报）' }}</CsBadge>
-        <span class="server-version-arrow">→</span>
-        <span class="server-version-label">目标</span>
-        <CsBadge :color="risk ? 'severity-medium' : 'blue'">{{ target || '未选择' }}</CsBadge>
-      </div>
+      <CsSpaceBetween size="l">
+        <div class="server-version-flow">
+          <span class="server-version-label">当前</span>
+          <CsBadge color="grey">{{ current || '未知（旧 Agent 未上报）' }}</CsBadge>
+          <span class="server-version-arrow">→</span>
+          <span class="server-version-label">目标</span>
+          <CsBadge :color="risk ? 'severity-medium' : 'blue'">{{ target || '未选择' }}</CsBadge>
+        </div>
 
-      <CsForm>
-        <CsFormItem label="目标版本" :description="hint" :constraint-text="versionConstraint">
+        <CsFormField label="目标版本" :description="hint" :constraint-text="versionConstraint">
           <div class="server-version-select-row">
             <CsSelect
               :model-value="target"
@@ -418,66 +418,60 @@ onUnmounted(stopPolling)
               <CsIcon v-else name="refresh" size="normal" />
             </CsIconButton>
           </div>
-        </CsFormItem>
-      </CsForm>
+        </CsFormField>
 
-      <CsAlert
-        v-if="risk"
-        type="warning"
-        :header="`降级${subjectLabel}有风险`"
-        class="server-version-alert"
-      >
-        {{
-          subject === 'agent'
-            ? '更老的 Agent 可能不认识主控新下发的协议消息（未知消息会被静默丢弃），请确认主控与之兼容。服务重启期间服务器短暂离线。'
-            : 'Xray ≥26.9.8 起 REALITY 强制要求 MLKEM keyshare，更老的内核也可能无法加载当前配置。安装失败会自动回滚，期间 xray 短暂中断。'
-        }}
-      </CsAlert>
+        <CsAlert
+          v-if="risk"
+          type="warning"
+          :header="`降级${subjectLabel}有风险`"
+        >
+          {{
+            subject === 'agent'
+              ? '更老的 Agent 可能不认识主控新下发的协议消息（未知消息会被静默丢弃），请确认主控与之兼容。服务重启期间服务器短暂离线。'
+              : 'Xray ≥26.9.8 起 REALITY 强制要求 MLKEM keyshare，更老的内核也可能无法加载当前配置。安装失败会自动回滚，期间 xray 短暂中断。'
+          }}
+        </CsAlert>
 
-      <div class="server-version-actions">
-        <CsStatusIndicator v-if="server.status !== 1" type="stopped" class="server-version-offline">
-          服务器离线，无法切换版本
-        </CsStatusIndicator>
-        <CsButton
-          variant="primary"
-          :loading="switching"
-          :disabled="!target || server.status !== 1"
-          @click="apply"
-        >{{ actionLabel }}</CsButton>
-      </div>
+        <div class="server-version-actions">
+          <CsStatusIndicator v-if="server.status !== 1" type="stopped" class="server-version-offline">
+            服务器离线，无法切换版本
+          </CsStatusIndicator>
+          <CsButton
+            variant="primary"
+            :loading="switching"
+            :disabled="!target || server.status !== 1"
+            @click="apply"
+          >{{ actionLabel }}</CsButton>
+        </div>
+      </CsSpaceBetween>
     </CsContainer>
 
     <CsContainer v-if="upgradeStatus" header="切换进度">
-      <div class="server-version-flow">
-        <span class="server-version-label">版本流转</span>
-        <CsBadge color="grey">{{ upgradeFrom }}</CsBadge>
-        <span class="server-version-arrow">→</span>
-        <CsBadge :color="upgradeIsRollback ? 'severity-medium' : 'green'">{{ upgradeTo }}</CsBadge>
-      </div>
+      <CsSpaceBetween size="m">
+        <div class="server-version-flow">
+          <span class="server-version-label">版本流转</span>
+          <CsBadge color="grey">{{ upgradeFrom }}</CsBadge>
+          <span class="server-version-arrow">→</span>
+          <CsBadge :color="upgradeIsRollback ? 'severity-medium' : 'green'">{{ upgradeTo }}</CsBadge>
+        </div>
 
-      <CsSteps :steps="steps" orientation="horizontal" aria-label="版本切换进度" class="server-version-steps" />
+        <CsSteps :steps="steps" orientation="horizontal" aria-label="版本切换进度" />
 
-      <CsAlert
-        v-if="progressAlert"
-        :type="progressAlert.type"
-        :header="progressAlert.header"
-        class="server-version-alert"
-      >{{ progressAlert.body }}</CsAlert>
+        <CsAlert
+          v-if="progressAlert"
+          :type="progressAlert.type"
+          :header="progressAlert.header"
+        >{{ progressAlert.body }}</CsAlert>
 
-      <p v-if="upgradeRunning" class="server-version-hint">
-        服务器正在后台执行操作，通常耗时 10–60 秒；关闭弹窗会停止进度轮询，但不会中断升级。
-      </p>
+        <p v-if="upgradeRunning" class="server-version-hint">
+          服务器正在后台执行操作，通常耗时 10–60 秒；离开页面会停止进度轮询，但不会中断升级。
+        </p>
+      </CsSpaceBetween>
     </CsContainer>
-  </div>
+  </CsSpaceBetween>
 </template>
 
 <style scoped lang="scss">
-.server-tab-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
 .server-version-label {
   color: var(--color-text-body-secondary-66ygbb, #656871);
   font-size: 13px;
@@ -489,7 +483,6 @@ onUnmounted(stopPolling)
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 16px;
 }
 
 .server-version-arrow {
@@ -513,17 +506,12 @@ onUnmounted(stopPolling)
   flex: none;
 }
 
-.server-version-alert {
-  margin-top: 14px;
-}
-
 .server-version-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
-  margin-top: 16px;
 }
 
 .server-version-offline {
@@ -531,13 +519,9 @@ onUnmounted(stopPolling)
 }
 
 .server-version-hint {
-  margin: 10px 0 0;
+  margin: 0;
   font-size: 13px;
   line-height: 1.5;
   color: var(--color-text-body-secondary-66ygbb, #656871);
-}
-
-.server-version-steps {
-  margin-bottom: 4px;
 }
 </style>
