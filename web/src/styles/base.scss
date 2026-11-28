@@ -1,12 +1,9 @@
-// 通过 @use 加载的 partial 不会拿到 vite 的 additionalData 前缀，这里显式引入断点变量
-@use 'breakpoints' as *;
-
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body, #app { height: 100%; }
 body {
-  font-family: var(--x-font-family);
-  background: var(--x-bg);
-  color: var(--x-text);
+  font-family: var(--font-family-base-c9u5cr);
+  background: var(--color-background-layout-main-y4565g);
+  color: var(--color-text-body-default-b2us04);
   font-size: 14px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
@@ -14,259 +11,22 @@ body {
 a { color: inherit; text-decoration: none; }
 
 // 等宽字体与数字表格类
-.font-mono-num, .cell-mono, .x-mono, code {
+.cell-mono, code {
   font-family: var(--x-font-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.font-normal { font-weight: var(--x-weight-normal, 400) !important; }
-.font-medium { font-weight: var(--x-weight-medium, 500) !important; }
-.font-semibold { font-weight: var(--x-weight-semibold, 600) !important; }
-.font-bold { font-weight: var(--x-weight-bold, 700) !important; }
-
-// 页面容器（内边距一律由 layout 单独提供，此处只负责最大宽度与居中；
-// 曾经这里在 900/768 两档也加 padding，与 .admin-content 叠加后正文左右边距
-// 变成 24 → 38 → 22px，缩放窗口时整页内容会左右跳）
-.x-page {
-  padding: 0;
-  max-width: var(--x-content-max, 1320px);
-  margin: 0 auto;
-  width: 100%;
-}
-
-// 统计卡网格
-.x-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 20px; }
-.x-stat-card {
-  background: var(--x-card);
-  border: 1px solid var(--x-border);
-  border-radius: var(--x-radius);
-  padding: 16px 18px;
-  box-shadow: var(--x-shadow-xs);
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
-  &:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--x-shadow-md);
-    border-color: rgba(0, 108, 224, 0.25);
-  }
-
-  &__top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 8px;
-  }
-}
-.x-stat-icon { width: 36px; height: 36px; border-radius: var(--x-radius-sm, 8px); display: flex; align-items: center; justify-content: center; font-size: 16px; }
-.x-stat-icon.purple { background: var(--x-primary-soft); color: var(--x-primary); }
-.x-stat-icon.green { background: var(--x-success-soft); color: var(--x-success); }
-.x-stat-icon.blue { background: var(--x-info-soft); color: var(--x-info); }
-.x-stat-icon.orange { background: var(--x-warning-soft); color: var(--x-warning); }
-.x-stat-icon.cyan { background: rgba(6, 182, 212, 0.12); color: #0891b2; }
-.x-stat-icon.amber { background: rgba(245, 158, 11, 0.12); color: #d97706; }
-.x-stat-icon.emerald { background: rgba(16, 185, 129, 0.12); color: #059669; }
-.x-stat-icon.indigo { background: var(--x-primary-soft); color: var(--x-primary); }
-.x-stat-value { font-size: var(--x-font-lg, 20px); font-weight: 700; line-height: 1.25; font-family: var(--x-font-mono); font-variant-numeric: tabular-nums; }
-.x-stat-label { color: var(--x-text-2); font-size: var(--x-font-xs, 12px); font-weight: 500; }
-.x-stat-sub { color: var(--x-text-3); font-size: 12px; margin-top: 4px; font-family: var(--x-font-mono); font-variant-numeric: tabular-nums; }
-
-// 工具栏
-.x-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
-}
-.x-toolbar-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.x-toolbar-right, .toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-// 状态点（带平滑在线呼吸脉冲）
-.x-status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  display: inline-block;
-  margin-right: 6px;
-  position: relative;
-  flex: none;
-
-  &.online {
-    background: var(--x-success);
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.4);
-    animation: status-pulse 2.2s infinite ease-in-out;
-  }
-  &.offline {
-    background: var(--x-text-3);
-  }
-  &.connecting {
-    background: var(--x-warning);
-    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2);
-  }
-}
-
-@keyframes status-pulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5);
-  }
-  70% {
-    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
-  }
-}
-
-// 条形图（占位）
-.x-bar-chart { display: flex; align-items: flex-end; gap: 8px; height: 140px; padding: 10px 4px 0; }
-.x-bar { flex: 1; background: var(--x-primary); border-radius: var(--x-radius-2xs, 4px) var(--x-radius-2xs, 4px) 0 0; min-width: 14px; opacity: 0.9; }
-.x-bar:nth-child(odd) { opacity: 0.6; }
-.x-chart-x { display: flex; gap: 8px; color: var(--x-text-3); font-size: 12px; padding-top: 6px; }
-.x-chart-x span { flex: 1; text-align: center; }
-
-// 提示条
-.x-pill-note {
-  background: var(--x-primary-soft);
-  border: 1px solid var(--x-border);
-  color: var(--x-primary);
-  border-radius: var(--x-radius);
-  padding: 12px 16px;
-  font-size: 13px;
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-
-// 统一胶囊芯片 (Chip / Badge / Pill)
-.x-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--x-radius-xs, 4px);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.4;
-  white-space: nowrap;
-  transition: all 0.15s ease;
-
-  &.purple { background: var(--x-primary-soft); color: var(--x-primary); }
-  &.green  { background: var(--x-success-soft); color: var(--x-success); }
-  &.orange { background: var(--x-warning-soft); color: var(--x-warning); }
-  &.red    { background: var(--x-danger-soft);  color: var(--x-danger); }
-  &.blue   { background: var(--x-info-soft);    color: var(--x-info); }
-  &.cyan   { background: rgba(6, 182, 212, 0.12); color: #0891b2; }
-  &.teal   { background: rgba(20, 184, 166, 0.14); color: #0f766e; }
-  &.gray   { background: var(--x-fill-2);       color: var(--x-text-2); }
-  &.deep-orange { background: rgba(234, 88, 12, 0.12); color: #ea580c; }
-  &.yellow      { background: rgba(234, 179, 8, 0.15); color: #ca8a04; }
-}
-
-html.dark .x-chip {
-  &.cyan        { background: rgba(6, 182, 212, 0.2);  color: #22d3ee; }
-  &.teal        { background: rgba(20, 184, 166, 0.22); color: #2dd4bf; }
-  &.deep-orange { background: rgba(249, 115, 22, 0.18); color: #fb923c; }
-  &.yellow      { background: rgba(250, 204, 21, 0.18); color: #fde047; }
-}
+.font-bold { font-weight: 700 !important; }
 
 .nowrap-badge {
   white-space: nowrap !important;
   flex-shrink: 0;
 }
 
-// 统一独立开关设置卡片 (Toggle Card)
-.x-toggle-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 18px;
-  background: var(--x-card-soft, #f8fafc);
-  border: 1px solid var(--x-border);
-  border-radius: var(--x-radius-sm, 8px);
-  gap: 16px;
-  transition: border-color 0.18s ease, background 0.18s ease;
-
-  &:hover {
-    border-color: rgba(0, 108, 224, 0.35);
-  }
-
-  .toggle-info {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-
-    .toggle-title {
-      font-size: 14px;
-      font-weight: 600;
-      color: var(--x-text);
-    }
-    .toggle-desc {
-      font-size: 12px;
-      color: var(--x-text-2);
-      line-height: 1.4;
-    }
-  }
-}
-
-// 统一业务分组微卡片 (Micro Card，用于入站编辑器等表单的分组降噪)
-.x-micro-card {
-  background: var(--x-card-soft, #f8fafc);
-  border: 1px solid var(--x-border);
-  border-radius: var(--x-radius-sm, 8px);
-  overflow: hidden;
-  margin-bottom: 14px;
-  transition: border-color 0.18s ease;
-
-  &:last-child {
-    margin-bottom: 0;
-  }
-
-  &__head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 14px;
-    background: var(--x-fill-1, #f8fafc);
-    border-bottom: 1px solid var(--x-border);
-    min-height: 38px;
-
-    .head-title {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--x-text);
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .head-meta {
-      font-size: 12px;
-      color: var(--x-text-3);
-    }
-  }
-
-  &__body {
-    padding: 14px 16px;
-  }
-}
-
 // 通用响应式表单网格系统 (Form Grids)
 //
-// 列数按「可用宽度」自动收，不用视口断点：侧栏 236px 在 768 消失、内容宽度
-// 因此跳变 ~245px，视口宽度无法表达表单实际有多宽（768–870 区间视口够宽、
-// 内容只剩 470–570，两列会把输入框压到 ~230）。auto-fit + min 列宽让表单
-// 跟着自己的容器走：能放下几列就排几列，窄到放不下自动落成一列。
+// 列数按「可用宽度」自动收，不用视口断点：侧栏在窄屏消失、内容宽度跳变，
+// auto-fit + min 列宽让表单跟着自己的容器走：能放下几列就排几列，窄到放不下自动落成一列。
 .form-grid-2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
@@ -277,16 +37,10 @@ html.dark .x-chip {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
   gap: 12px 16px;
 }
-.form-grid-4 {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
-  gap: 10px 14px;
-}
 /* 网格自带行距：表单格自带的 16px 下边距会叠加成 28px，且卡片末行多留一截。
    双写类名是为了压过 FormItem 组件内 scoped 的同名规则（不依赖样式注入顺序）。 */
 .form-grid-2 > .cs-form-item.cs-form-item,
-.form-grid-3 > .cs-form-item.cs-form-item,
-.form-grid-4 > .cs-form-item.cs-form-item {
+.form-grid-3 > .cs-form-item.cs-form-item {
   margin-block-end: 0;
 }
 /* 单控件格（开关 / 单选）与同排输入框垂直居中，避免开关比输入框高一截。 */
@@ -296,77 +50,17 @@ html.dark .x-chip {
   min-height: 32px;
 }
 
-// 客户端共用 (Fluid 响应式容器)
-.x-client-body {
-  width: 100%;
-  max-width: var(--x-content-max, 1320px);
-  margin: 0 auto;
-  padding: 0;
-}
-.x-card {
-  background: var(--x-card);
-  border: 1px solid var(--x-border);
-  border-radius: var(--x-radius);
-  box-shadow: var(--x-shadow);
-  margin-bottom: 16px;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-.x-card-head {
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--x-border);
-  font-weight: 600;
-  font-size: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.x-card-body { padding: 18px; }
-.x-row-line { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--x-border); font-size: 14px; }
-.x-row-line:last-child { border-bottom: none; }
-.x-row-line .k { color: var(--x-text-2); display: flex; align-items: center; }
-.x-row-line .v { font-weight: 500; }
-.x-notice-item { padding: 12px 18px; border-bottom: 1px solid var(--x-border); }
-.x-notice-item:last-child { border-bottom: none; }
-.x-notice-title { font-size: 14px; font-weight: 500; }
-.x-notice-date { font-size: 12px; color: var(--x-text-3); margin-top: 3px; font-family: var(--x-font-mono); }
-
-// 响应式
-@media (max-width: 900px) {
-  // 注意：这里不再给 .x-page 加 padding —— 内边距只由 layout 提供，避免两处叠加
-  .x-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .x-stat-value { font-size: 20px; }
-}
-@media (max-width: 480px) {
-  // 375px 下两列统计卡每列仅约 170px，收紧内边距与字号避免数值被挤压换行
-  .x-stat-grid { gap: 8px; }
-  .x-stat-card { padding: 14px; }
-  .x-stat-value { font-size: 16px; }
-}
-
-@media (min-width: 768px) {
-  .x-dash-grid { display: grid; grid-template-columns: 1fr; gap: 20px; align-items: start; }
-  .x-acct-grid { display: grid; grid-template-columns: 1fr; gap: 20px; align-items: start; }
-}
-@media (min-width: 992px) {
-  .x-dash-grid { grid-template-columns: 1.4fr 1fr; gap: 20px; }
-  .x-acct-grid { grid-template-columns: 1.2fr 1fr; gap: 20px; }
-}
-@media (min-width: 1280px) {
-  .x-dash-grid { grid-template-columns: 1.55fr 1fr; gap: 24px; }
-  .x-acct-grid { grid-template-columns: 1.25fr 1fr; gap: 24px; }
-}
-
 // ==========================================
 // 统一 Markdown 内容排版规范 (.markdown-content)
 // ==========================================
 .markdown-content {
   font-size: 14px;
   line-height: 1.6;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
   word-break: break-word;
 
   h1, h2, h3, h4, h5, h6 {
-    color: var(--x-text);
+    color: var(--color-text-body-default-b2us04);
     font-weight: 600;
     margin-top: 12px;
     margin-bottom: 6px;
@@ -374,8 +68,8 @@ html.dark .x-chip {
     &:first-child { margin-top: 0; }
   }
 
-  h1 { font-size: 24px; border-bottom: 1px solid var(--x-border); padding-bottom: 4px; }
-  h2 { font-size: 20px; border-bottom: 1px solid var(--x-border); padding-bottom: 3px; }
+  h1 { font-size: 24px; border-bottom: 1px solid var(--color-border-divider-default-diwd4w); padding-bottom: 4px; }
+  h2 { font-size: 20px; border-bottom: 1px solid var(--color-border-divider-default-diwd4w); padding-bottom: 3px; }
   h3 { font-size: 16px; }
   h4 { font-size: 14px; }
 
@@ -393,37 +87,36 @@ html.dark .x-chip {
     }
   }
 
-  strong { font-weight: 600; color: var(--x-text); }
+  strong { font-weight: 600; color: var(--color-text-body-default-b2us04); }
   em { font-style: italic; }
 
   blockquote {
     margin: 8px 0;
     padding: 6px 12px;
-    background: var(--x-fill-2, rgba(0, 0, 0, 0.03));
-    border-left: 3.5px solid var(--x-primary, #006ce0);
-    border-radius: 0 var(--x-radius-xs, 4px) var(--x-radius-xs, 4px) 0;
-    color: var(--x-text-2);
+    background: var(--color-background-cell-shaded-twxsbz);
+    border-left: 3.5px solid var(--color-text-link-default-qabnuk);
+    border-radius: 0 4px 4px 0;
+    color: var(--color-text-body-secondary-66ygbb);
     font-size: 14px;
     p { margin: 0; }
   }
 
   code {
-    font-family: var(--x-font-mono, monospace);
+    font-family: var(--x-font-mono);
     font-size: 13px;
     padding: 2px 6px;
-    background: var(--x-fill-2, rgba(0, 0, 0, 0.05));
-    border-radius: var(--x-radius-2xs, 4px);
-    color: var(--x-primary);
+    background: var(--color-background-cell-shaded-twxsbz);
+    border-radius: 4px;
+    color: var(--color-text-link-default-qabnuk);
   }
 
   pre {
     margin: 8px 0;
     padding: 10px 12px;
-    // 底色与文字必须成对走 token：原来底色用 --x-fill-1（亮色 = #f8fafc）而文字
-    // 写死 #e2e8f0，亮色下是浅底浅字（对比度 ≈1.05:1），公告里的代码块近乎空白
+    // 底色与文字必须成对走 token：两套主题都用深底浅字，避免亮色下对比度不足
     background: var(--x-code-block-bg, #0f172a);
     color: var(--x-code-block-text, #e2e8f0);
-    border-radius: var(--x-radius-xs, 4px);
+    border-radius: 4px;
     overflow-x: auto;
     code {
       padding: 0;
@@ -434,7 +127,7 @@ html.dark .x-chip {
   }
 
   a {
-    color: var(--x-primary);
+    color: var(--color-text-link-default-qabnuk);
     text-decoration: none;
     font-weight: 500;
     &:hover { text-decoration: underline; }
@@ -442,7 +135,7 @@ html.dark .x-chip {
 
   hr {
     border: none;
-    border-top: 1px solid var(--x-border);
+    border-top: 1px solid var(--color-border-divider-default-diwd4w);
     margin: 12px 0;
   }
 
@@ -452,127 +145,19 @@ html.dark .x-chip {
     margin: 8px 0;
     font-size: 13px;
     th, td {
-      border: 1px solid var(--x-border);
+      border: 1px solid var(--color-border-divider-default-diwd4w);
       padding: 6px 10px;
       text-align: left;
     }
     th {
-      background: var(--x-fill-1, #f8fafc);
+      background: var(--color-background-cell-shaded-twxsbz);
       font-weight: 600;
-    }
-  }
-}
-
-// ================= 通用移动端卡片流与双模式表格体系 (Dual-Mode Tables & Cards) =================
-.desktop-table-view {
-  display: block;
-}
-.mobile-cards-view {
-  display: none;
-}
-
-@media (max-width: $bp-tablet-max) {
-  .desktop-table-view {
-    display: none !important;
-  }
-  .mobile-cards-view {
-    display: block !important;
-  }
-
-  .x-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-
-    .x-toolbar-left {
-      width: 100%;
-      flex-direction: column;
-      align-items: stretch;
-      gap: 8px;
-    }
-
-    .toolbar-actions {
-      width: 100%;
-    }
-  }
-
-  .mobile-data-card-list {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .mobile-data-card {
-    background: var(--x-card, #ffffff);
-    border: 1px solid var(--x-border, #e5e7eb);
-    border-radius: var(--x-radius, 8px);
-    padding: 14px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-    transition: all 0.2s ease;
-
-    .card-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding-bottom: 10px;
-      border-bottom: 1px dashed var(--x-border, #e5e7eb);
-      gap: 8px;
-
-      .head-title {
-        font-weight: 600;
-        font-size: 14px;
-        color: var(--x-text, #111827);
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        flex-wrap: wrap;
-        min-width: 0;
-      }
-    }
-
-    .card-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px 12px;
-      padding: 10px 0;
-
-      .grid-item {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-
-        &.full-width {
-          grid-column: 1 / -1;
-        }
-
-        .item-label {
-          font-size: 12px;
-          color: var(--x-text-3, #9ca3af);
-        }
-
-        .item-value {
-          font-size: 13px;
-          color: var(--x-text, #1f2937);
-          font-weight: 500;
-          word-break: break-all;
-        }
-      }
-    }
-
-    .card-foot-actions {
-      display: flex;
-      gap: 6px;
-      justify-content: flex-end;
-      padding-top: 8px;
-      border-top: 1px solid var(--x-border);
     }
   }
 }
 
 // ==========================================
 // 无障碍：尊重系统「减少动态效果」
-// 管理面板常开时，状态点呼吸脉冲 / 卡片 hover 位移 / 侧栏过渡会持续合成重绘，
-// 低端机上表现为耗电与卡顿；系统开启该偏好后应当全部停下。
 // ==========================================
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -583,11 +168,4 @@ html.dark .x-chip {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-
-  .x-status-dot.online {
-    animation: none !important;
-    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
-  }
 }
-
-

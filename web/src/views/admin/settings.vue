@@ -505,7 +505,7 @@ const backupColumns: TableColumn[] = [
   { id: 'actions', header: '操作', width: '1%' },
 ]
 
-/** 文件选择器承载上传：隐藏 input + 按钮，替换掉 el-upload（本页只用到 file 一项）。 */
+/** 文件选择器承载上传：隐藏 input + 按钮（本页只用到 file 一项）。 */
 function pickBackupFile() {
   backupInputRef.value?.click()
 }
@@ -517,7 +517,7 @@ function onBackupFileSelected(e: Event) {
   if (file) onUploadBackup({ file })
 }
 
-/** el-upload 自定义上传：走后端 multipart 接口，由后端校验后落入备份目录。 */
+/** 备份文件上传：走后端 multipart 接口，由后端校验后落入备份目录。 */
 async function onUploadBackup(options: any) {
   const file = options?.file as File | undefined
   if (!file) return
@@ -673,7 +673,7 @@ const updateActiveStep = computed(() => {
 
 /**
  * 把 phase 映射成官方的逐步状态。失败的落点是「最后经历的有效阶段」：
- * 该步标记 error，后续步骤保持 not-started，和原 el-steps 的 process-status 口径一致。
+ * 该步标记 error，后续步骤保持 not-started。
  */
 const updateSteps = computed<StepItem[]>(() => {
   const phase = updateStatus.value?.phase
@@ -2126,7 +2126,7 @@ async function save() {
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: var(--x-primary);
+  background: var(--color-text-link-default-qabnuk);
   color: #fff;
   display: flex;
   align-items: center;
@@ -2159,7 +2159,7 @@ async function save() {
   width: 38px;
   height: 38px;
   border-radius: 8px;
-  background: var(--x-primary);
+  background: var(--color-text-link-default-qabnuk);
   color: #fff;
   font-size: 16px;
   font-weight: 700;
@@ -2192,7 +2192,7 @@ async function save() {
 .proxy-snippet-box {
   background: var(--x-code-block-bg, var(--color-background-cell-shaded-twxsbz));
   border-radius: 8px;
-  border: 1px solid var(--x-code-block-border, var(--color-border-divider-default-diwd4w));
+  border: 1px solid var(--color-border-divider-default-diwd4w);
   overflow: hidden;
 
   .snippet-header {
@@ -2201,7 +2201,7 @@ async function save() {
     justify-content: space-between;
     padding: 8px 14px;
     background: var(--color-background-container-header-irktp5, var(--color-background-cell-shaded-twxsbz));
-    border-bottom: 1px solid var(--x-code-block-border, var(--color-border-divider-default-diwd4w));
+    border-bottom: 1px solid var(--color-border-divider-default-diwd4w);
     color: var(--color-text-body-secondary-66ygbb);
     font-size: 12px;
     font-weight: 600;

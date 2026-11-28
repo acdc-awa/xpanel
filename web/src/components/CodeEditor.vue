@@ -23,7 +23,7 @@ import { useThemeStore } from '@/stores/theme'
 
 const props = withDefaults(
   defineProps<{
-    // 可选：绑定源是可选字段（如 RoutingRulePayload.rule_json）时与 el-input 行为一致
+    // 可选：绑定源是可选字段（如 RoutingRulePayload.rule_json）时允许 undefined
     modelValue?: string
     language?: 'yaml' | 'json'
     height?: string
@@ -295,19 +295,19 @@ const buildEditorTheme = (dark: boolean): Extension => EditorView.theme({
   },
   // 搜索 / 替换面板（Ctrl+F）：默认是浅灰底 + 原生控件，暗色下刺眼且文字不可读
   '.cm-panels': {
-    backgroundColor: 'var(--x-card)',
-    color: 'var(--x-text)',
-    borderColor: 'var(--x-border)',
+    backgroundColor: 'var(--color-background-container-content-mjfil9)',
+    color: 'var(--color-text-body-default-b2us04)',
+    borderColor: 'var(--color-border-divider-default-diwd4w)',
   },
-  '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--x-border)' },
-  '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--x-border)' },
+  '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--color-border-divider-default-diwd4w)' },
+  '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--color-border-divider-default-diwd4w)' },
   '.cm-panel.cm-search': { fontSize: '13px' },
-  '.cm-panel.cm-search label': { color: 'var(--x-text-2)' },
-  '.cm-panel.cm-search [name=close]': { color: 'var(--x-text-2)' },
+  '.cm-panel.cm-search label': { color: 'var(--color-text-body-secondary-66ygbb)' },
+  '.cm-panel.cm-search [name=close]': { color: 'var(--color-text-body-secondary-66ygbb)' },
   '.cm-textfield': {
-    backgroundColor: 'var(--color-background-input-default-1u0v1p, var(--x-card))',
-    color: 'var(--x-text)',
-    border: '1px solid var(--color-border-input-default-jtkw9d, var(--x-border))',
+    backgroundColor: 'var(--color-background-input-default-1u0v1p)',
+    color: 'var(--color-text-body-default-b2us04)',
+    border: '1px solid var(--color-border-input-default-jtkw9d)',
     borderRadius: '4px',
     padding: '2px 6px',
   },
@@ -317,15 +317,15 @@ const buildEditorTheme = (dark: boolean): Extension => EditorView.theme({
   },
   '.cm-button': {
     backgroundImage: 'none',
-    backgroundColor: 'var(--x-fill-2)',
-    color: 'var(--x-text)',
-    border: '1px solid var(--x-border)',
+    backgroundColor: 'var(--color-background-cell-shaded-twxsbz)',
+    color: 'var(--color-text-body-default-b2us04)',
+    border: '1px solid var(--color-border-divider-default-diwd4w)',
     borderRadius: '4px',
     padding: '2px 8px',
     cursor: 'pointer',
   },
-  '.cm-button:hover': { backgroundImage: 'none', backgroundColor: 'var(--x-fill-3, var(--x-fill-2))' },
-  '.cm-button:active': { backgroundImage: 'none', backgroundColor: 'var(--x-fill-2)' },
+  '.cm-button:hover': { backgroundImage: 'none', backgroundColor: 'var(--color-background-cell-shaded-twxsbz)' },
+  '.cm-button:active': { backgroundImage: 'none', backgroundColor: 'var(--color-background-cell-shaded-twxsbz)' },
   '.cm-gutters': {
     backgroundColor: 'var(--color-background-code-editor-gutter-default-8n8dxf, #f3f3f7)',
     color: 'var(--color-text-code-editor-gutter-default-u68cfj, #0f141a)',
@@ -349,17 +349,17 @@ const buildEditorTheme = (dark: boolean): Extension => EditorView.theme({
   },
   '.cm-lintRange-warning': { backgroundImage: 'none', backgroundColor: 'var(--x-code-warn-bg)' },
   '.cm-tooltip': {
-    backgroundColor: 'var(--x-card)',
-    color: 'var(--x-text)',
-    border: '1px solid var(--x-border)',
+    backgroundColor: 'var(--color-background-container-content-mjfil9)',
+    color: 'var(--color-text-body-default-b2us04)',
+    border: '1px solid var(--color-border-divider-default-diwd4w)',
     borderRadius: '8px',
   },
   '.cm-tooltip-lint': { padding: '4px 8px', fontSize: '12px' },
   '.cm-diagnostic': { paddingLeft: '18px' },
   '.cm-foldPlaceholder': {
-    backgroundColor: 'var(--x-fill-2)',
-    border: '1px solid var(--x-border)',
-    color: 'var(--x-text-2)',
+    backgroundColor: 'var(--color-background-cell-shaded-twxsbz)',
+    border: '1px solid var(--color-border-divider-default-diwd4w)',
+    color: 'var(--color-text-body-secondary-66ygbb)',
   },
 }, { dark })
 

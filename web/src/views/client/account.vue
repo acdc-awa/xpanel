@@ -884,7 +884,7 @@ async function onResetSubscribe() {
 .balance-value {
   font-size: 24px;
   font-weight: 700;
-  color: var(--x-primary);
+  color: var(--color-text-link-default-qabnuk);
 }
 
 .switch-row {
@@ -905,13 +905,13 @@ async function onResetSubscribe() {
 .switch-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
 }
 
 .switch-desc {
   margin-top: 2px;
   font-size: 12px;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
 }
 
 .kv-item {
@@ -922,12 +922,12 @@ async function onResetSubscribe() {
 
 .kv-label {
   font-size: 12px;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
 }
 
 .kv-value {
   font-size: 14px;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
 }
 
 .twofa-qr-wrap {
@@ -941,7 +941,7 @@ async function onResetSubscribe() {
   padding: 8px;
   border-radius: 8px;
   background-color: #ffffff;
-  border: 1px solid var(--x-border);
+  border: 1px solid var(--color-border-divider-default-diwd4w);
 }
 
 .backup-codes-grid {
@@ -953,7 +953,7 @@ async function onResetSubscribe() {
 .backup-code-item {
   padding: 8px;
   border-radius: 4px;
-  border: 1px solid var(--x-border);
+  border: 1px solid var(--color-border-divider-default-diwd4w);
   text-align: center;
   font-size: 13px;
 }
@@ -964,15 +964,15 @@ async function onResetSubscribe() {
   justify-content: space-between;
   gap: 12px;
   padding: 8px 12px;
-  border: 1px solid var(--x-border);
+  border: 1px solid var(--color-border-divider-default-diwd4w);
   border-radius: 8px;
-  background-color: var(--x-card-soft);
+  background-color: var(--color-background-cell-shaded-twxsbz);
 }
 
 .twofa-secret-code {
   min-inline-size: 0;
   font-size: 13px;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
   word-break: break-all;
   user-select: all;
 }
@@ -1008,11 +1008,11 @@ async function onResetSubscribe() {
 .log-amount {
   font-size: 14px;
   font-weight: 700;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
   flex-shrink: 0;
 
   &.is-plus {
-    color: var(--x-primary);
+    color: var(--color-text-link-default-qabnuk);
   }
 }
 

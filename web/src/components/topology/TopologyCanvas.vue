@@ -2128,7 +2128,7 @@ function handleMobileAction(id: string | number) {
   --topo-radius: 16px;
   --topo-radius-sm: 8px;
   --topo-canvas-bg: #f0f1f3;
-  --topo-card-bg: var(--x-card, #ffffff);
+  --topo-card-bg: var(--color-background-container-content-mjfil9);
   --topo-card-border: #d5dbdb;
   --topo-card-border-hover: #aab7b8;
   --topo-card-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
@@ -2173,8 +2173,8 @@ function handleMobileAction(id: string | number) {
   --topo-edge-tunnel-hover: #0f766e;
 
   height: var(--topo-fill-h, 640px);
-  border: 1px solid var(--x-border);
-  border-radius: var(--x-radius-sm, 8px);
+  border: 1px solid var(--color-border-divider-default-diwd4w);
+  border-radius: 8px;
   overflow: hidden;
   background: var(--topo-canvas-bg);
   position: relative;
@@ -2393,7 +2393,7 @@ function handleMobileAction(id: string | number) {
 <style lang="scss">
 html.dark .topology-wrap {
   --topo-canvas-bg: #0f1419;
-  --topo-card-bg: var(--x-card, #161d26);
+  --topo-card-bg: var(--color-background-container-content-mjfil9);
   --topo-card-border: #2a3441;
   --topo-card-border-hover: #3e4c5e;
   --topo-card-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);

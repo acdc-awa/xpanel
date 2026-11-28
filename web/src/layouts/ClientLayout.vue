@@ -209,7 +209,7 @@ onUnmounted(() => {
 .client-shell {
   min-height: 100dvh;
   box-sizing: border-box;
-  background-color: var(--color-background-layout-main-y4565g, var(--x-bg));
+  background-color: var(--color-background-layout-main-y4565g);
 
   &.is-mobile {
     padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
@@ -240,7 +240,7 @@ onUnmounted(() => {
   min-height: 56px;
   padding-bottom: env(safe-area-inset-bottom, 0px);
   background-color: var(--color-background-container-content-mjfil9);
-  border-top: 1px solid var(--x-border);
+  border-top: 1px solid var(--color-border-divider-default-diwd4w);
 }
 
 .bottom-nav-item {
@@ -251,14 +251,14 @@ onUnmounted(() => {
   justify-content: center;
   gap: 3px;
   padding: 6px 4px;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
   text-decoration: none;
   font-size: 12px;
   font-weight: 500;
   transition: color 0.15s ease;
 
   &.is-active {
-    color: var(--x-primary);
+    color: var(--color-text-link-default-qabnuk);
     font-weight: 600;
   }
 }

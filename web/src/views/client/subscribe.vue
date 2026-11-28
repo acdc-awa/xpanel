@@ -292,20 +292,20 @@ async function onResetSubscribe() {
 
 .sub-url-box {
   padding: 12px 14px;
-  border: 1px solid var(--x-border);
+  border: 1px solid var(--color-border-divider-default-diwd4w);
   border-radius: 8px;
 }
 
 .sub-url-label {
   font-size: 12px;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
   margin-bottom: 6px;
 }
 
 .sub-url-code {
   display: block;
   font-size: 13px;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
   word-break: break-all;
 }
 
@@ -340,7 +340,7 @@ async function onResetSubscribe() {
   inline-size: 132px;
   block-size: 132px;
   padding: 6px;
-  border: 1px solid var(--x-border);
+  border: 1px solid var(--color-border-divider-default-diwd4w);
   border-radius: 8px;
   background-color: #ffffff;
 }
@@ -353,12 +353,12 @@ async function onResetSubscribe() {
 
 .sub-qr-empty {
   font-size: 14px;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
 }
 
 .qr-tip {
   font-size: 12px;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
 }
 
 .guide-single-head {
@@ -370,13 +370,13 @@ async function onResetSubscribe() {
 .guide-single-title {
   font-size: 16px;
   font-weight: 600;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
 }
 
 .guide-body {
   font-size: 14px;
   line-height: 1.65;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
 }
 
 .qr-modal-body {
@@ -393,13 +393,13 @@ async function onResetSubscribe() {
   border-radius: 8px;
   background-color: #ffffff;
   padding: 8px;
-  border: 1px solid var(--x-border);
+  border: 1px solid var(--color-border-divider-default-diwd4w);
 }
 
 .qr-modal-tip {
   margin: 0;
   font-size: 13px;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
   text-align: center;
 }
 

@@ -499,7 +499,7 @@ function handleConfirm() {
 
 .cropper-stage {
   position: relative;
-  border-radius: var(--x-radius, 8px);
+  border-radius: 8px;
   overflow: hidden;
   background: #1e1e24;
   cursor: grab;
@@ -537,7 +537,7 @@ function handleConfirm() {
 .crop-box {
   position: relative;
   border: 2px solid var(--color-text-status-info-su6k9n, #006ce0);
-  border-radius: var(--x-radius-lg, 16px);
+  border-radius: 16px;
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
   box-sizing: border-box;
 }
@@ -573,14 +573,14 @@ function handleConfirm() {
   padding: 0 4px;
 
   .ctrl-icon {
-    color: var(--x-text-2, #64748b);
+    color: var(--color-text-body-secondary-66ygbb);
     flex: none;
   }
 
   .ctrl-label {
     flex: none;
     font-size: 12px;
-    color: var(--x-text-2, #64748b);
+    color: var(--color-text-body-secondary-66ygbb);
   }
 
   .ctrl-value {
@@ -588,7 +588,7 @@ function handleConfirm() {
     min-width: 32px;
     font-size: 12px;
     font-variant-numeric: tabular-nums;
-    color: var(--x-text-2, #64748b);
+    color: var(--color-text-body-secondary-66ygbb);
     text-align: end;
   }
 
@@ -618,10 +618,10 @@ function handleConfirm() {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: var(--x-bg, #f8fafc);
+  background: var(--color-background-layout-main-y4565g);
   padding: 4px 8px;
-  border-radius: var(--x-radius-sm, 8px);
-  border: 1px solid var(--x-border, #e2e8f0);
+  border-radius: 8px;
+  border: 1px solid var(--color-border-divider-default-diwd4w);
 }
 
 .preview-canvas {
@@ -650,7 +650,7 @@ function handleConfirm() {
   flex-direction: column;
   font-size: 12px;
   line-height: 1.2;
-  color: var(--x-text-3, #94a3b8);
+  color: var(--color-text-status-inactive-fqjc97);
 
   .kb-text {
     color: var(--color-text-status-info-su6k9n, #006ce0);

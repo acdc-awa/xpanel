@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 顶栏用户菜单。原实现用 Element Plus 的 el-dropdown + el-icon，
+ * 顶栏用户菜单。使用 CsPopover + CsIcon 呈现，
  * 与 Cloudscape 外壳并排时是两套视觉（阴影、圆角、hover 底色都不同）。
  * 这里改用 CsPopover（官方浮层定位与 Esc/外部点击关闭）+ CsButtonDropdown 的
  * 菜单项样式，头像仍保留渐变徽标（顶部只有 32px，官方 Avatar 未移植）。

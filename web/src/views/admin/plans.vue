@@ -692,26 +692,26 @@ async function restore(row: any) {
 }
 
 .soft-tag--info {
-  color: var(--x-tag-info-color, #006ce0);
-  background: var(--x-tag-info-bg, #f0fbff);
-  border-color: var(--x-tag-info-border, var(--color-border-status-info-e5c14y, #0972d3));
+  color: var(--color-text-status-info-su6k9n);
+  background: var(--color-background-status-info-lki61z);
+  border-color: var(--color-border-status-info-e5c14y);
 }
 
 .soft-tag--success {
   color: var(--color-text-status-success-1i2jf8, #00802f);
-  background: var(--x-success-soft, #ecfdf5);
+  background: var(--color-background-status-success-1woffs);
   border-color: var(--color-border-status-success-zsy8d6, #037f0c);
 }
 
 .soft-tag--warn {
   color: var(--color-text-status-warning-fabq6h, #8d6605);
-  background: var(--x-warning-soft, #fffbeb);
+  background: var(--color-background-status-warning-52cylj);
   border-color: var(--color-border-status-warning-zj1tu9, #8d6605);
 }
 
 .soft-tag--neutral {
   color: var(--color-text-body-secondary-66ygbb, #656871);
-  background: var(--x-card-soft, #f8fafc);
+  background: var(--color-background-cell-shaded-twxsbz);
   border-color: var(--color-border-divider-default-diwd4w, #e9ebed);
 }
 
@@ -860,21 +860,21 @@ async function restore(row: any) {
 .plan-preview-box {
   margin-top: 8px;
   padding: 12px 14px;
-  border: 1px solid var(--x-border);
-  border-radius: var(--x-radius-sm);
-  background: var(--x-card-soft);
+  border: 1px solid var(--color-border-divider-default-diwd4w);
+  border-radius: 8px;
+  background: var(--color-background-cell-shaded-twxsbz);
 }
 
 .plan-preview-label {
   margin-bottom: 6px;
   font-size: 12px;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
 }
 
 .plan-preview-body {
   font-size: 13px;
   line-height: 1.65;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
 
   :deep(h1),
   :deep(h2),

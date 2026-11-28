@@ -1,19 +1,15 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue'
-import * as echarts from 'echarts'
+import { computed, inject, ref } from 'vue'
 import {
-  CsBox,
   CsSegmentedControl,
   CsTable,
   CsTabs,
   type TableColumn,
 } from '@acdc-awa/cloudscape-vue'
-import { CsBarChart, type BarSeries } from '@acdc-awa/cloudscape-vue/chart'
+import { CsBarChart, CsPieChart, type BarSeries, type PieChartDatum } from '@acdc-awa/cloudscape-vue/chart'
 import type { RankPeriod } from '@/api/admin'
-import { useThemeStore } from '@/stores/theme'
 import { formatBytes, formatMoney } from '@/utils/format'
 import DashboardBoardItem from '../DashboardBoardItem.vue'
-import { CHART_FONT_FAMILY, escapeChartHtml, getChartPalette, readChartToken } from '../chart-theme'
 import { rankPeriodOptions } from '../rank-period'
 import type { DashboardContext } from '../types'
 
@@ -22,7 +18,6 @@ const emit = defineEmits<{
 }>()
 
 const ctx = inject<DashboardContext>('adminDashboardContext')!
-const theme = useThemeStore()
 
 /**
  * 只认自己的数据：`rankingData` 由 dashboard.vue 维护，粒度与饼图相同时它指向
@@ -114,151 +109,34 @@ const revenueBarSeries = computed<BarSeries[]>(() => {
 
 const formatRevenueAxis = (value: number) => (value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value))
 
-/** 今日模式环形饼图（同服务器流量分布图风格） */
-const pieChartRef = ref<HTMLDivElement | null>(null)
-let pieChart: echarts.ECharts | null = null
-let pieRo: ResizeObserver | null = null
-let lastNarrow: boolean | null = null
-
-function disposePieChart() {
-  pieRo?.disconnect()
-  pieRo = null
-  pieChart?.dispose()
-  pieChart = null
-  lastNarrow = null
-}
-
-function updatePieChart() {
-  const el = pieChartRef.value
-  if (!el || !isRevenueTab.value || !isTodayRevenue.value || !revenueBreakdown.value.length) {
-    return
-  }
-  if (el.clientWidth <= 0 || el.clientHeight <= 0) {
-    return
-  }
-  if (!pieChart) {
-    pieChart = echarts.init(el)
-  }
-
-  const hostEl = document.body || el
-  const textColor = readChartToken(hostEl, '--color-text-body-secondary-66ygbb', '--x-text-2')
-  const titleColor = readChartToken(hostEl, '--color-text-body-default-b2us04', '--x-text')
-  const accentColor = readChartToken(hostEl, '--color-text-link-default-qabnuk', '--x-primary')
-  const tooltipBg = readChartToken(hostEl, '--color-background-container-content-mjfil9', '--x-card')
-  const tooltipBorder = readChartToken(hostEl, '--color-border-divider-default-diwd4w', '--x-border')
-  const chartPalette = getChartPalette(hostEl)
-
-  const pieData = revenueBreakdown.value.map((item) => ({
-    name: item.channel_name || item.channel,
-    value: Number((item.amount_cents / 100).toFixed(2)),
-    amountCents: item.amount_cents,
-    count: item.count,
-    percent: item.percent,
-  }))
-
-  const isNarrow = el.clientWidth < 420
-  lastNarrow = isNarrow
-
-  pieChart.setOption({
-    animationDuration: 300,
-    color: chartPalette,
-    tooltip: {
-      trigger: 'item',
-      backgroundColor: tooltipBg,
-      borderColor: tooltipBorder,
-      borderWidth: 1,
-      textStyle: { color: titleColor, fontSize: 12, fontFamily: CHART_FONT_FAMILY },
-      formatter: (params: any) => {
-        const item = params.data
-        const pct = item.percent !== undefined ? item.percent.toFixed(1) : params.percent
-        return `<div style="font-weight:700;margin-bottom:4px;color:${titleColor}">${escapeChartHtml(params.name)}</div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px">
-          <span style="color:${textColor};font-size:12px">实收金额</span>
-          <b style="color:${titleColor};font-variant-numeric:tabular-nums">${escapeChartHtml(formatMoney(item.amountCents || 0))}</b>
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:2px">
-          <span style="color:${textColor};font-size:12px">入账笔数</span>
-          <b style="color:${titleColor};font-variant-numeric:tabular-nums">${item.count || 0} 笔</b>
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:2px">
-          <span style="color:${textColor};font-size:12px">渠道占比</span>
-          <b style="color:${accentColor};font-variant-numeric:tabular-nums">${pct}%</b>
-        </div>`
-      },
-    },
-    legend: isNarrow
-      ? {
-          orient: 'horizontal',
-          bottom: 4,
-          left: 'center',
-          itemWidth: 8,
-          itemHeight: 8,
-          textStyle: { color: textColor, fontSize: 12, fontFamily: CHART_FONT_FAMILY },
-        }
-      : {
-          orient: 'vertical',
-          right: '8%',
-          top: 'middle',
-          itemWidth: 9,
-          itemHeight: 9,
-          textStyle: { color: textColor, fontSize: 12, fontFamily: CHART_FONT_FAMILY },
-        },
-    series: [
-      {
-        name: '今日收入分布',
-        type: 'pie',
-        radius: isNarrow ? ['46%', '72%'] : ['58%', '84%'],
-        center: isNarrow ? ['50%', '38%'] : ['34%', '52%'],
-        avoidLabelOverlap: false,
-        itemStyle: {
-          borderRadius: 3,
-          borderColor: tooltipBg,
-          borderWidth: 2,
-        },
-        label: { show: false },
-        labelLine: { show: false },
-        emphasis: {
-          scale: true,
-          scaleSize: 5,
-        },
-        data: pieData,
-      },
-    ],
-  }, true)
-}
-
-watch(
-  [pieChartRef, isRevenueTab, isTodayRevenue, revenueBreakdown, () => theme.isDark],
-  ([el, revTab, todayMode, breakdown]) => {
-    if (!el || !revTab || !todayMode || !breakdown.length) {
-      disposePieChart()
-      return
-    }
-    void nextTick(() => {
-      updatePieChart()
-      if (pieChartRef.value && !pieRo) {
-        pieRo = new ResizeObserver(() => {
-          if (!pieChartRef.value) return
-          if (!pieChart) {
-            updatePieChart()
-            return
-          }
-          const narrow = pieChartRef.value.clientWidth < 420
-          if (lastNarrow !== null && narrow !== lastNarrow) {
-            updatePieChart()
-          }
-          pieChart.resize()
-        })
-        pieRo.observe(pieChartRef.value)
-      }
-    })
-  },
-  { flush: 'post' },
+const revenueTotalCents = computed(() =>
+  revenueBreakdown.value.reduce((acc, item) => acc + (item.amount_cents || 0), 0),
 )
 
-onUnmounted(() => {
-  disposePieChart()
-})
+const revenuePieData = computed<PieChartDatum[]>(() =>
+  revenueBreakdown.value
+    .filter((item) => (item.amount_cents || 0) > 0)
+    .map((item) => {
+      const pct = item.percent !== undefined
+        ? item.percent.toFixed(1)
+        : revenueTotalCents.value > 0
+          ? (((item.amount_cents || 0) / revenueTotalCents.value) * 100).toFixed(1)
+          : '0.0'
+      return {
+        title: item.channel_name || item.channel,
+        value: item.amount_cents,
+        details: [
+          { key: '实收金额', value: formatMoney(item.amount_cents || 0) },
+          { key: '入账笔数', value: `${item.count || 0} 笔` },
+          { key: '渠道占比', value: `${pct}%`, accent: true },
+        ],
+      }
+    }),
+)
+
+const revenuePieTotal = computed(() =>
+  revenueTotalCents.value > 0 ? formatMoney(revenueTotalCents.value) : undefined,
+)
 </script>
 
 <template>
@@ -353,12 +231,16 @@ onUnmounted(() => {
 
           <!-- 3. 收入趋势（今日：渠道环形饼图；7天/30天：按渠道分色堆叠柱状图） -->
           <div v-else-if="activeTab === 'revenue'" class="revenue-chart-wrap">
-            <template v-if="isTodayRevenue">
-              <div v-if="revenueBreakdown.length" ref="pieChartRef" class="aws-echart"></div>
-              <div v-else class="revenue-empty">
-                <CsBox color="text-body-secondary" font-size="body-s">今日暂无收入数据</CsBox>
-              </div>
-            </template>
+            <CsPieChart
+              v-if="isTodayRevenue"
+              :data="revenuePieData"
+              variant="donut"
+              fit-height
+              :inner-metric-value="revenuePieTotal"
+              inner-metric-description="今日实收"
+              aria-label="今日收入分布"
+              empty-text="今日暂无收入数据"
+            />
             <CsBarChart
               v-else
               :series="revenueBarSeries"
@@ -435,21 +317,6 @@ onUnmounted(() => {
   overflow: hidden;
   padding-top: 8px;
   box-sizing: border-box;
-}
-
-.aws-echart {
-  width: 100%;
-  min-width: 0;
-  min-height: 0;
-  flex: 1 1 0;
-}
-
-.revenue-empty {
-  width: 100%;
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 /* 窄卡片里页签标签不要折成两行：交给 CsTabs 的左右翻页按钮横向滚动 */

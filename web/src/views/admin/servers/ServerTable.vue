@@ -338,7 +338,7 @@ function onTableReorder(detail: TableReorderDetail) {
 
 <style scoped lang="scss">
 .server-cs-table :deep(tr.server-row--selected) {
-  background: var(--x-primary-soft, #f0fbff);
+  background: var(--color-background-status-info-lki61z);
 }
 
 .server-cell {
@@ -506,26 +506,26 @@ function onTableReorder(detail: TableReorderDetail) {
 }
 
 .soft-tag--info {
-  color: var(--x-tag-info-color, #006ce0);
-  background: var(--x-tag-info-bg, #f0fbff);
-  border-color: var(--x-tag-info-border, rgba(0, 108, 224, 0.25));
+  color: var(--color-text-status-info-su6k9n);
+  background: var(--color-background-status-info-lki61z);
+  border-color: var(--color-border-status-info-e5c14y);
 }
 
 .soft-tag--warn {
   color: var(--color-text-status-warning-fabq6h, #8d6605);
-  background: var(--x-warning-soft, #fffbeb);
+  background: var(--color-background-status-warning-52cylj);
   border-color: rgba(245, 158, 11, 0.3);
 }
 
 .soft-tag--error {
   color: var(--color-text-status-error-ri38gt, #db0000);
-  background: var(--x-danger-soft, #fef2f2);
+  background: var(--color-background-status-error-edh6bo);
   border-color: rgba(239, 68, 68, 0.3);
 }
 
 .soft-tag--neutral {
   color: var(--color-text-body-secondary-66ygbb, #656871);
-  background: var(--x-card-soft, #f8fafc);
+  background: var(--color-background-cell-shaded-twxsbz);
   border-color: var(--color-border-divider-default-diwd4w, #e9ebed);
 }
 

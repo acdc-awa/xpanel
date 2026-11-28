@@ -564,14 +564,14 @@ async function remove(row: any) {
 }
 
 .soft-tag--info {
-  color: var(--x-tag-info-color, #006ce0);
-  background: var(--x-tag-info-bg, #f0fbff);
-  border-color: var(--x-tag-info-border, rgba(0, 108, 224, 0.25));
+  color: var(--color-text-status-info-su6k9n);
+  background: var(--color-background-status-info-lki61z);
+  border-color: var(--color-border-status-info-e5c14y);
 }
 
 .soft-tag--neutral {
   color: var(--color-text-body-secondary-66ygbb, #656871);
-  background: var(--x-card-soft, #f8fafc);
+  background: var(--color-background-cell-shaded-twxsbz);
   border-color: var(--color-border-divider-default-diwd4w, #e9ebed);
 }
 

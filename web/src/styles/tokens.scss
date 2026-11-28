@@ -1,82 +1,16 @@
-// 设计 token —— 管理端交互色统一取 Cloudscape 主色阶，亮/暗主题在此统一切换。
-//
-// 2026-11-04 拍板：主色只保留一套（Cloudscape 蓝）。此前这里挂的是品牌靛紫，
-// 而管理端实际渲染的是 vendor 的 primary 色阶，两套并存且靛紫只残留在渐变里。
-// 现在 --x-primary 指向 vendor 的 primary-600，随亮/暗自动切。
+// 应用级业务自定义 token（通用背景/边框/文字/主色/状态色均走 Cloudscape 官方 token）
+// 此处仅保留 Cloudscape 未提供的业务专用变量：代码高亮配色、等宽字体、全屏层级与中文字体覆盖。
 :root {
   color-scheme: light;
-  /* ===== 品牌主色 (Brand Primary) ===== */
-  --x-primary: var(--color-primary-600-su56h9, #006ce0);
-  --x-primary-soft: var(--color-primary-50-hzpado, #f0fbff);
-  --x-tag-info-color: var(--color-text-link-default-qabnuk, #006ce0);
-  --x-tag-info-bg: var(--x-primary-soft, #f0fbff);
-  --x-tag-info-border: rgba(0, 108, 224, 0.25);
 
-  /* ===== 背景与表面 (Surfaces & Backgrounds) ===== */
-  --x-bg: #f4f5fb;
-  --x-card: #ffffff;
-  --x-card-soft: #f8fafc;
-  --x-border: #e6e8f0;
-  --x-fill-1: #f8fafc;
-  --x-fill-2: rgba(0, 0, 0, 0.04);
-
-  /* ===== 文字颜色阶梯 (Typography Colors) ===== */
-  --x-text: #1e2333;
-  --x-text-2: #6b7280;
-  --x-text-secondary: var(--color-text-body-secondary-66ygbb, #656871);
-  --x-text-3: #9ca3af;
-
-  /* ===== 字体字号阶梯 (Typography Scale) =====
-     2026-11-04 收敛为 6 档（12/13/14/16/20/24），硬下限 12px：11px 及以下的辅助文字
-     在 100% 缩放下中文已经发虚。这里只声明真正经 token 引用的两档，其余档位由组件
-     按规范直接写 px（`check:design` 校验取值）。 */
-  --x-font-xs: 12px;     /* 辅助说明、单位、徽标、统计副标、状态元数据 */
-  --x-font-lg: 20px;     /* 二级标题（Cloudscape heading-l） */
-
-  /* ===== 字重阶梯 (Font Weights) ===== */
-  --x-weight-normal: 400;
-  --x-weight-medium: 500;
-  --x-weight-semibold: 600;
-  --x-weight-bold: 700;
-
-  /* ===== 语义状态色 (Semantic Status) ===== */
-  --x-success: #10b981;
-  --x-success-soft: #ecfdf5;
-  --x-warning: #f59e0b;
-  --x-warning-soft: #fffbeb;
-  --x-danger: #ef4444;
-  --x-danger-soft: #fef2f2;
-  --x-info: #3b82f6;
-  --x-info-soft: #eff6ff;
-
-  /* ===== 尺寸与圆角 =====
-     2026-11-04 收敛为 3 档，与 Cloudscape 的 input/item(8)、container(16) 对齐。
-     嵌套用同心圆角：内 = 外 − 内边距。 */
-  --x-radius: 8px;            /* 卡片、面板、按钮 */
-  --x-radius-sm: 8px;
-  --x-radius-xs: 4px;         /* 输入、chip、徽标 */
-  --x-radius-2xs: 4px;
-  --x-radius-lg: 16px;
-  /* 只声明各端真实存在的等宽字体。'JetBrains Mono' / 'Fira Code' 从未加载，
-     留着只会让 Windows 落 Consolas、macOS 落 SF Mono，同串数字宽度不同。 */
+  /* ===== 等宽字体 =====
+     只声明各端真实存在的等宽字体。 */
   --x-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
 
-  /* ===== 布局常量（单源：组件里不要再手写 px，否则折叠/展开必然错位） ===== */
-  --x-sidebar-w: 236px;
-  --x-sidebar-w-mini: 58px;
-  --x-topbar-h: 56px;
-  --x-tabbar-h: 54px;
-  --x-content-max: 1320px;
-  /* 侧栏宽度与内容 margin-left 的过渡必须同时长同曲线，否则交界处露缝 */
-  --x-collapse-dur: 0.24s;
-  --x-collapse-ease: cubic-bezier(0.2, 0, 0, 1);
-
-  /* ===== 层级阶梯（新组件从这里取值，不要写裸数字） ===== */
-  --x-z-sidebar: 80;
-  --x-z-sidebar-hover: 200;
+  /* ===== 层级常量 ===== */
   --x-z-fullscreen: 1500;
 
-  /* ===== 代码编辑器配色（YAML 语法高亮 / 错误标记） ===== */
+  /* ===== 代码编辑器配色（YAML / JSON 语法高亮与错误标记） ===== */
   --x-code-key: #006ce0;     /* 键名 */
   --x-code-string: #0f766e;  /* 字符串 */
   --x-code-number: #b45309;  /* 数字与布尔 */
@@ -88,22 +22,9 @@
   --x-code-active-line: rgba(0, 108, 224, 0.06);
   --x-code-selection: rgba(0, 108, 224, 0.18);
 
-  /* Markdown 围栏代码块：两套主题都用深底浅字。此前用 --x-fill-1 当底色而文字写死
-     #e2e8f0，亮色下变成浅底浅字（对比度 ≈1.05:1），肉眼近似空白。 */
+  /* Markdown 围栏代码块与脚本预览块：两套主题都用深底浅字 */
   --x-code-block-bg: #0f172a;
   --x-code-block-text: #e2e8f0;
-
-  /* ===== 阴影系统 ===== */
-  --x-shadow-xs: 0 1px 2px rgba(23, 27, 46, 0.04);
-  --x-shadow: 0 1px 3px rgba(23, 27, 46, 0.06);
-  --x-shadow-md: 0 4px 12px rgba(23, 27, 46, 0.08);
-  --x-shadow-lg: 0 10px 30px rgba(23, 27, 46, 0.12);
-  --x-shadow-xl: 0 20px 25px -5px rgba(23, 27, 46, 0.16);
-
-  /* 只声明随系统存在的字体。'Inter' 全项目未加载（无 @font-face / 无 webfont），
-     留着会让 Windows 落 Segoe UI、macOS 落 SF Pro，字宽差 5%~8%。 */
-  --x-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC',
-    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
 }
 
 /* 字体单一来源：Cloudscape 组件默认走 Open Sans（它没有中文字形，中文会回退到
@@ -117,27 +38,6 @@ body {
 
 html.dark {
   color-scheme: dark;
-  /* ===== 品牌主色 (Brand Primary in Dark) =====
-     暗色下 Cloudscape 的 primary-400 是更好的对比档，同样取自 vendor token。 */
-  --x-primary: var(--color-primary-400-x68qyw, #42b4ff);
-  --x-primary-soft: var(--color-primary-1000-cr22ew, #001129);
-  --x-tag-info-color: #ffffff;
-  --x-tag-info-bg: var(--color-primary-600-su56h9, #006ce0);
-  --x-tag-info-border: var(--color-primary-600-su56h9, #006ce0);
-
-  /* ===== 背景与表面 (Surfaces & Backgrounds in Dark) ===== */
-  --x-bg: #0b0f19;
-  --x-card: #131b2e;
-  --x-card-soft: #1a233a;
-  --x-border: #1e293b;
-  --x-fill-1: #1a233a;
-  --x-fill-2: rgba(255, 255, 255, 0.06);
-
-  /* ===== 文字阶梯 (Typography Colors in Dark) ===== */
-  --x-text: #f8fafc;
-  --x-text-2: #94a3b8;
-  --x-text-secondary: var(--color-text-body-secondary-66ygbb, #9ba7b6);
-  --x-text-3: #64748b;
 
   /* ===== 代码编辑器配色（暗色） ===== */
   --x-code-key: #93c5fd;     /* 键名 */
@@ -154,21 +54,4 @@ html.dark {
   /* Markdown 围栏代码块（暗色下用比卡片更深的底，和亮色保持同一观感层次） */
   --x-code-block-bg: #0b1120;
   --x-code-block-text: #e2e8f0;
-
-  /* ===== 语义状态色 (Semantic Status in Dark) ===== */
-  --x-success: #34d399;
-  --x-success-soft: rgba(16, 185, 129, 0.16);
-  --x-warning: #fbbf24;
-  --x-warning-soft: rgba(245, 158, 11, 0.16);
-  --x-danger: #f87171;
-  --x-danger-soft: rgba(239, 68, 68, 0.16);
-  --x-info: #60a5fa;
-  --x-info-soft: rgba(59, 130, 246, 0.16);
-
-  /* ===== 阴影系统 (Elevation in Dark) ===== */
-  --x-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --x-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  --x-shadow-md: 0 4px 16px rgba(0, 0, 0, 0.5);
-  --x-shadow-lg: 0 10px 32px rgba(0, 0, 0, 0.6);
-  --x-shadow-xl: 0 20px 28px -6px rgba(0, 0, 0, 0.7);
 }

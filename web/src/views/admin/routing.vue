@@ -738,7 +738,7 @@ onMounted(async () => {
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
   color: var(--color-text-body-default-b2us04, #0f141a);
-  background: var(--x-card-soft, #f8fafc);
+  background: var(--color-background-cell-shaded-twxsbz);
   border: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
   padding: 1px 6px;
   border-radius: 4px;

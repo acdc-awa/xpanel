@@ -976,7 +976,7 @@ useGridHeight(boxEl)
         min-width: 14px;
         height: 14px;
         cursor: pointer;
-        border-radius: var(--x-radius-2xs, 4px);
+        border-radius: 4px;
         display: flex;
         align-items: center;
         justify-content: center;

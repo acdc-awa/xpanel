@@ -452,7 +452,7 @@ onUnmounted(() => {
   inline-size: 220px;
   block-size: 220px;
   padding: 8px;
-  border: 1px solid var(--x-border);
+  border: 1px solid var(--color-border-divider-default-diwd4w);
   border-radius: 8px;
   background-color: #ffffff;
 }

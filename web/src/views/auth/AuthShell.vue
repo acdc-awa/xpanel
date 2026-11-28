@@ -193,7 +193,7 @@ const theme = useThemeStore()
   inline-size: 40px;
   block-size: 40px;
   border-radius: 8px;
-  background: var(--x-primary);
+  background: var(--color-text-link-default-qabnuk);
   color: #ffffff;
   font-size: 20px;
   font-weight: 800;

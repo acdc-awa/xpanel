@@ -449,16 +449,16 @@ function viewNotice(n: NoticeItem) {
 
 .stat-label {
   font-size: 12px;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
 }
 
 .stat-value {
   font-size: 20px;
   font-weight: 700;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
 
   &.is-remain {
-    color: var(--x-primary);
+    color: var(--color-text-link-default-qabnuk);
   }
 }
 
@@ -491,8 +491,8 @@ function viewNotice(n: NoticeItem) {
   inline-size: 40px;
   block-size: 40px;
   border-radius: 8px;
-  background-color: var(--x-primary-soft);
-  color: var(--x-primary);
+  background-color: var(--color-background-status-info-lki61z);
+  color: var(--color-text-link-default-qabnuk);
   flex-shrink: 0;
 }
 
@@ -503,7 +503,7 @@ function viewNotice(n: NoticeItem) {
 .tile-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
 }
 
 .node-list {
@@ -517,7 +517,7 @@ function viewNotice(n: NoticeItem) {
   justify-content: space-between;
   gap: 12px;
   padding: 8px 0;
-  border-bottom: 1px solid var(--x-border);
+  border-bottom: 1px solid var(--color-border-divider-default-diwd4w);
 
   &:last-child {
     border-bottom: none;
@@ -535,13 +535,13 @@ function viewNotice(n: NoticeItem) {
   min-inline-size: 0;
   font-size: 13px;
   font-weight: 600;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
 }
 
 .node-sub {
   font-size: 12px;
   font-weight: 400;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
 }
 
 .notice-list {
@@ -557,7 +557,7 @@ function viewNotice(n: NoticeItem) {
   inline-size: 100%;
   padding: 10px 0;
   border: none;
-  border-bottom: 1px solid var(--x-border);
+  border-bottom: 1px solid var(--color-border-divider-default-diwd4w);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -573,7 +573,7 @@ function viewNotice(n: NoticeItem) {
   }
 
   &:hover .notice-title {
-    color: var(--x-primary);
+    color: var(--color-text-link-default-qabnuk);
   }
 }
 
@@ -583,13 +583,13 @@ function viewNotice(n: NoticeItem) {
   gap: 6px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
   transition: color 0.15s ease;
 }
 
 .notice-date {
   font-size: 12px;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
 }
 
 .notice-detail {
@@ -606,13 +606,13 @@ function viewNotice(n: NoticeItem) {
 
 .notice-time {
   font-size: 12px;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
 }
 
 .notice-body {
   font-size: 14px;
   line-height: 1.65;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
 }
 
 @media (max-width: $bp-two-pane) {

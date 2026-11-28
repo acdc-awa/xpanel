@@ -230,10 +230,10 @@ async function handleRecharged() {
 <style scoped lang="scss">
 .shop-balance-chip {
   font-size: 13px;
-  color: var(--x-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb);
 
   strong {
-    color: var(--x-text);
+    color: var(--color-text-body-default-b2us04);
   }
 }
 
@@ -247,7 +247,7 @@ async function handleRecharged() {
 .plan-markdown {
   font-size: 13px;
   line-height: 1.65;
-  color: var(--x-text);
+  color: var(--color-text-body-default-b2us04);
 
   :deep(h1),
   :deep(h2),
@@ -256,7 +256,7 @@ async function handleRecharged() {
     margin: 0 0 8px;
     font-weight: 700;
     line-height: 1.35;
-    color: var(--x-text);
+    color: var(--color-text-body-default-b2us04);
   }
 
   :deep(h1) {
@@ -291,7 +291,7 @@ async function handleRecharged() {
 
   :deep(del),
   :deep(s) {
-    color: var(--x-text-secondary);
+    color: var(--color-text-body-secondary-66ygbb);
   }
 
   :deep(> :last-child) {
