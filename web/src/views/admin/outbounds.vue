@@ -4,7 +4,7 @@
 // 默认兜底出口与路由 DomainStrategy 属于全局路由策略，仍留在路由页。
 // 四层直通的派生出口由通道/入站生命周期自动维护，本页只读展示。
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   CsBadge,
   CsButton,
@@ -22,7 +22,6 @@ import {
   type BadgeColor,
   type TableColumn,
 } from '@acdc-awa/cloudscape-vue'
-import OutboundConfigEditor from './servers/OutboundConfigEditor.vue'
 import { useServerInbounds, useServerScope } from '@/composables/useServerScope'
 import {
   getServerOutbounds,
@@ -62,8 +61,6 @@ const statusFilterOptions = [
 
 const outbounds = ref<ServerOutbound[]>([])
 const loading = ref(false)
-const editorOpen = ref(false)
-const editing = ref<ServerOutbound | null>(null)
 
 const keyword = ref('')
 const protocolFilter = ref('')
@@ -174,14 +171,18 @@ async function refreshAll() {
 }
 
 function openCreate() {
-  editing.value = null
-  editorOpen.value = true
+  void router.push({
+    name: 'admin.outbound-create',
+    query: serverFilter.value ? { server_id: String(serverFilter.value) } : {},
+  })
 }
 
 function openEdit(row: EffectiveOutbound) {
-  if (row.owner_inbound_id) return
-  editing.value = row
-  editorOpen.value = true
+  if (row.owner_inbound_id || !serverFilter.value) return
+  void router.push({
+    name: 'admin.outbound-edit',
+    params: { serverId: serverFilter.value, id: row.id },
+  })
 }
 
 async function toggleOutbound(row: EffectiveOutbound) {
@@ -197,12 +198,6 @@ async function toggleOutbound(row: EffectiveOutbound) {
   } catch (e) {
     toast.error(errMsg(e, '操作失败'))
   }
-}
-
-async function onOutboundDeleted() {
-  // 删除默认出口时后端会回退到 direct，顺带刷新服务器以更新关联状态；
-  // 引用该出站 tag 的路由规则由后端级联删除，本页无需感知规则列表。
-  await Promise.all([loadOutbounds(), loadServers(), loadServerInbounds()])
 }
 
 function protocolBadge(row: EffectiveOutbound): { text: string; color: BadgeColor } {
@@ -262,10 +257,10 @@ onMounted(async () => {
   syncServerQuery()
 
   if (route.query.create === '1') {
-    openCreate()
-    const query: LocationQueryRaw = { ...route.query }
-    delete query.create
-    router.replace({ query })
+    void router.replace({
+      name: 'admin.outbound-create',
+      query: serverFilter.value ? { server_id: String(serverFilter.value) } : {},
+    })
   }
 })
 </script>
@@ -401,15 +396,6 @@ onMounted(async () => {
         </CsPaginationBar>
       </template>
     </CsContainer>
-
-    <OutboundConfigEditor
-      v-if="editorOpen"
-      :server-id="serverFilter ?? 0"
-      :outbound="editing"
-      @saved="loadOutbounds"
-      @deleted="onOutboundDeleted"
-      @close="editorOpen = false"
-    />
   </CsPage>
 </template>
 

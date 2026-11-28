@@ -1,28 +1,28 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { toast, messageBox, CsButton, CsModal } from '@acdc-awa/cloudscape-vue'
-import {
-  createInbound,
-  deleteInbound,
-  updateInbound,
-  type InboundPayload,
-} from '@/api/admin'
+import { useRouter } from 'vue-router'
+import { toast, messageBox, CsButton, CsDrawer, CsSpaceBetween } from '@acdc-awa/cloudscape-vue'
+import { createInbound, deleteInbound, updateInbound } from '@/api/admin'
 import type { InboundItem } from '@/api/types'
 import { errMsg } from '@/api/http'
 import InboundConfigEditor, {
   type InboundEditorChangePayload,
 } from '@/views/admin/servers/InboundConfigEditor.vue'
+import { buildInboundPayload, serializeInboundForEditor } from '@/views/admin/nodes/inboundSerializer'
 
 const props = defineProps<{
   visible: boolean
   serverId: number
   inbound: InboundItem | null
+  fullscreen?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:visible', value: boolean): void
   (e: 'changed'): void
 }>()
+
+const router = useRouter()
 
 const visibleModel = computed({
   get: () => props.visible,
@@ -33,60 +33,27 @@ const formType = ref('user')
 const formCertId = ref(0)
 const changePayload = ref<InboundEditorChangePayload | null>(null)
 const saving = ref(false)
+const deleting = ref(false)
 
 watch(
-  () => props.visible,
-  (open) => {
+  () => [props.visible, props.inbound?.id ?? 0] as const,
+  ([open]) => {
     if (!open) return
     formType.value = props.inbound?.type ?? 'user'
     formCertId.value = props.inbound?.cert_id ?? 0
     changePayload.value = null
-  }
+  },
 )
 
-/** 把入库行还原成编辑器认识的 `{tag, port, settings, streamSettings, _panel}` 结构。 */
-function editorModelValue(): string {
-  const inb = props.inbound
-  if (!inb) return '{}'
-  let settingsObj: Record<string, unknown> = {}
-  let streamObj: Record<string, unknown> = {}
-  let sniffObj: Record<string, unknown> | undefined
-  try {
-    settingsObj = JSON.parse(inb.settings_json || '{}')
-    streamObj = JSON.parse(inb.stream_settings || '{}')
-    sniffObj = inb.sniffing ? JSON.parse(inb.sniffing) : undefined
-  } catch {
-    /* 存量行 JSON 非法时按空对象渲染，由编辑器校验兜底 */
-  }
-  return JSON.stringify({
-    tag: inb.tag,
-    port: inb.port,
-    listen: inb.listen,
-    protocol: inb.protocol || 'vless',
-    settings: settingsObj,
-    streamSettings: streamObj,
-    ...(sniffObj ? { sniffing: sniffObj } : {}),
-    _panel: {
-      remark: inb.remark || '',
-      traffic_reset: inb.traffic_reset || 'never',
-      flow: inb.flow || '',
-      ratio: inb.ratio,
-      total_gb: inb.total_gb ?? 0,
-      up: inb.up ?? 0,
-      down: inb.down ?? 0,
-      expiry_time: inb.expiry_time ?? null,
-      type: inb.type || 'user',
-      target_inbound_id: inb.target_inbound_id,
-      target_address: inb.target_address,
-      target_port: inb.target_port,
-      cert_id: inb.cert_id || 0,
-      share_addr_strategy: inb.share_addr_strategy,
-      share_addr: inb.share_addr,
-      share_port: inb.share_port,
-      share_sni: inb.share_sni,
-      share_allow_insecure: inb.share_allow_insecure,
-      layer_id: inb.layer_id || 0,
-    },
+const editorModel = computed(() => serializeInboundForEditor(props.inbound))
+
+function openFullPage() {
+  if (!props.inbound?.id) return
+  visibleModel.value = false
+  void router.push({
+    name: 'admin.node-edit',
+    params: { id: props.inbound.id },
+    query: props.serverId ? { server_id: String(props.serverId) } : {},
   })
 }
 
@@ -106,37 +73,10 @@ async function save() {
   }
   saving.value = true
   try {
-    const payload: Partial<InboundPayload> = {
-      server_id: props.serverId,
-      tag: c.tag,
-      // 这一路径和 nodes.vue 共用同一套终态语义：0 / 空串必须显式送达。
-      remark: c.remark ?? '',
-      traffic_reset: c.traffic_reset || 'never',
-      protocol: c.protocol,
-      port: c.port,
-      listen: c.listen,
-      settings_json: c.settingsJson,
-      stream_settings: c.streamSettings,
-      sniffing: c.sniffing,
-      ratio: c.ratio,
-      total_gb: c.total_gb,
-      expiry_time: c.expiry_time && c.expiry_time.trim() ? c.expiry_time : null,
-      type: c.type || formType.value,
-      target_inbound_id: c.targetInboundId ?? 0,
-      target_address: c.targetAddress ?? '',
-      target_port: c.targetPort ?? 0,
-      flow: c.flow,
-      cert_id: formCertId.value,
-      share_addr_strategy: c.shareAddrStrategy || 'node',
-      share_addr: c.shareAddr ?? '',
-      share_port: c.sharePort ?? 0,
-      share_sni: c.shareSni ?? '',
-      share_allow_insecure: c.shareAllowInsecure,
-      layer_id: c.layerId ?? 0,
-    }
+    const payload = buildInboundPayload(props.serverId, c, formType.value, formCertId.value)
     const { data } = props.inbound
       ? await updateInbound(props.inbound.id, payload)
-      : await createInbound(payload as InboundPayload)
+      : await createInbound(payload)
     if (data.code === 0) {
       toast.success(props.inbound ? '入站已保存' : '入站已创建')
       visibleModel.value = false
@@ -159,6 +99,7 @@ async function remove() {
   } catch {
     return
   }
+  deleting.value = true
   try {
     const { data } = await deleteInbound(inb.id)
     if (data.code === 0) {
@@ -170,20 +111,32 @@ async function remove() {
     }
   } catch (e) {
     toast.error(errMsg(e, '删除失败'))
+  } finally {
+    deleting.value = false
   }
 }
 </script>
 
 <template>
-  <CsModal
+  <CsDrawer
     v-model:visible="visibleModel"
     :header="inbound ? `编辑入站：${inbound.tag}` : '新建入站'"
-    size="large"
-    scrollable
-    :close-on-click-overlay="false"
+    :size="680"
+    :mode="fullscreen ? 'overlay' : 'docked'"
   >
+    <template v-if="inbound" #actions>
+      <CsButton
+        variant="icon"
+        icon-name="external"
+        aria-label="在完整页面中编辑"
+        title="在完整页面中编辑"
+        @click="openFullPage"
+      />
+    </template>
+
     <InboundConfigEditor
-      :key="inbound ? `edit-${inbound.id}` : `create-${serverId}`"
+      v-if="visibleModel"
+      :key="inbound ? `drawer-edit-${inbound.id}` : `drawer-create-${serverId}`"
       :server-id="serverId"
       :inbound-id="inbound?.id || 0"
       :inbound-type="formType"
@@ -191,8 +144,10 @@ async function remove() {
       :target-address="inbound?.target_address || ''"
       :target-port="inbound?.target_port || 0"
       :protocol="inbound?.protocol || 'vless'"
+      :listen="inbound?.listen || '0.0.0.0'"
+      :layer-id="inbound?.layer_id || 0"
       :cert-id="formCertId"
-      :model-value="editorModelValue()"
+      :model-value="editorModel"
       @change="changePayload = $event"
       @update:inbound-type="formType = $event"
       @update:cert-id="formCertId = $event || 0"
@@ -201,17 +156,26 @@ async function remove() {
     <template #footer>
       <div class="dlg-footer">
         <div>
-          <CsButton v-if="inbound" variant="danger-outline" @click="remove">删除入站</CsButton>
-        </div>
-        <div class="dlg-footer-right">
-          <CsButton @click="visibleModel = false">取消</CsButton>
-          <CsButton variant="primary" :loading="saving" @click="save">
-            {{ inbound ? '保存入站' : '创建入站' }}
+          <CsButton
+            v-if="inbound"
+            variant="danger-outline"
+            icon-name="remove"
+            :loading="deleting"
+            :disabled="saving"
+            @click="remove"
+          >
+            删除入站
           </CsButton>
         </div>
+        <CsSpaceBetween direction="horizontal" size="xs" align-items="center">
+          <CsButton :disabled="saving || deleting" @click="visibleModel = false">取消</CsButton>
+          <CsButton variant="primary" :loading="saving" :disabled="deleting" @click="save">
+            {{ inbound ? '保存入站' : '创建入站' }}
+          </CsButton>
+        </CsSpaceBetween>
       </div>
     </template>
-  </CsModal>
+  </CsDrawer>
 </template>
 
 <style scoped>
@@ -219,10 +183,7 @@ async function remove() {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   width: 100%;
-}
-.dlg-footer-right {
-  display: flex;
-  gap: 8px;
 }
 </style>

@@ -389,9 +389,9 @@ function openInboundCreateForServer(serverId: number) {
   openServer(serverId)
 }
 
-// 画布里的「新建出站」已归属独立页面：带上服务器上下文跳转，由出站页自动打开新建弹窗。
+// 画布里的「新建出站」跳独立新建页并带上服务器上下文。
 function openOutboundCreateForServer(serverId: number) {
-  router.push({ path: '/admin/outbounds', query: { server_id: String(serverId), create: '1' } })
+  void router.push({ name: 'admin.outbound-create', query: { server_id: String(serverId) } })
 }
 
 onMounted(async () => {

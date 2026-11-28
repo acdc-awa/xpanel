@@ -5,10 +5,7 @@ import {
   CsBadge,
   CsButton,
   CsContainer,
-  CsForm,
-  CsFormField,
   CsInput,
-  CsModal,
   CsPage,
   CsPagination,
   CsPaginationBar,
@@ -20,24 +17,18 @@ import {
   CsToolbar,
   CsTooltip,
   toast,
-  messageBox,
   type TabItem,
   type TableColumn,
 } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
-import InboundConfigEditor, { type InboundEditorChangePayload } from './servers/InboundConfigEditor.vue'
 import AccessPointDialog from './servers/AccessPointDialog.vue'
 import {
-  createInbound,
-  deleteInbound,
   getInbounds,
   getPermissionGroups,
   toggleInbound,
-  updateInbound,
   updateAccessPoint,
   getAccessPoints,
   type InboundItem,
-  type InboundPayload,
   type PermissionGroup,
   type UserAccessPoint,
 } from '@/api/admin'
@@ -61,9 +52,6 @@ const tabs: TabItem[] = [
 const activeTab = ref('inbounds')
 
 const serverFilterOptions = computed(() => servers.value.map((s) => ({ label: s.name, value: s.id })))
-const serverFormOptions = computed(() =>
-  servers.value.map((s) => ({ label: `${s.name} (${s.host})`, value: s.id })),
-)
 const protocolFilterOptions = [
   { label: 'VLESS', value: 'vless' },
   { label: 'Hysteria 2', value: 'hysteria' },
@@ -201,7 +189,7 @@ const mutating = ref(false)
 
 async function refreshUsage() {
   if (document.visibilityState !== 'visible') return
-  if (activeTab.value !== 'inbounds' || loading.value || saving.value || editorOpen.value || mutating.value) return
+  if (activeTab.value !== 'inbounds' || loading.value || mutating.value) return
   const sid = typeof serverFilter.value === 'number' ? serverFilter.value : undefined
   try {
     const { data } = await getInbounds(sid)
@@ -411,166 +399,26 @@ async function toggleAccessPoint(ap: any) {
   }
 }
 
-// ---- 新增 / 编辑（复用 InboundConfigEditor） ----
-const editorOpen = ref(false)
-const editing = ref<InboundItem | null>(null)
-const inboundChange = ref<InboundEditorChangePayload | null>(null)
-const formServerId = ref(0)
-const formType = ref('user')
-const formCertId = ref(0)
-const saving = ref(false)
-
-function editorModelValue(): string {
-  if (!editing.value) return '{}'
-  let settingsObj: Record<string, any> = {}
-  let streamObj: Record<string, any> = {}
-  let sniffObj: Record<string, any> | undefined
-  try {
-    settingsObj = JSON.parse(editing.value.settings_json || '{}')
-    streamObj = JSON.parse(editing.value.stream_settings || '{}')
-    sniffObj = editing.value.sniffing ? JSON.parse(editing.value.sniffing) : undefined
-  } catch {
-    /* 保持空对象，交给编辑器按默认值处理 */
-  }
-  return JSON.stringify({
-    tag: editing.value.tag,
-    port: editing.value.port,
-    listen: editing.value.listen,
-    protocol: editing.value.protocol,
-    settings: settingsObj,
-    streamSettings: streamObj,
-    ...(sniffObj ? { sniffing: sniffObj } : {}),
-    _panel: {
-      remark: editing.value.remark || '',
-      traffic_reset: editing.value.traffic_reset || 'never',
-      flow: editing.value.flow || '',
-      ratio: editing.value.ratio,
-      total_gb: editing.value.total_gb ?? 0,
-      up: editing.value.up ?? 0,
-      down: editing.value.down ?? 0,
-      expiry_time: editing.value.expiry_time ?? null,
-      type: editing.value.type || 'user',
-      target_inbound_id: editing.value.target_inbound_id,
-      target_address: editing.value.target_address,
-      target_port: editing.value.target_port,
-      cert_id: editing.value.cert_id || 0,
-      share_addr_strategy: editing.value.share_addr_strategy,
-      share_addr: editing.value.share_addr,
-      share_port: editing.value.share_port,
-      share_sni: editing.value.share_sni,
-      share_allow_insecure: editing.value.share_allow_insecure,
-      layer_id: editing.value.layer_id || 0,
-    },
+// ---- 新增 / 编辑（跳转独立全页表单） ----
+function openCreate() {
+  const sid = typeof serverFilter.value === 'number' ? serverFilter.value : undefined
+  void router.push({
+    name: 'admin.node-create',
+    query: sid ? { server_id: String(sid) } : {},
   })
 }
 
-function closeEditor() {
-  editorOpen.value = false
-  editing.value = null
-  inboundChange.value = null
+function openEdit(row: InboundItem) {
+  const sid = typeof serverFilter.value === 'number' ? serverFilter.value : undefined
+  void router.push({
+    name: 'admin.node-edit',
+    params: { id: row.id },
+    query: sid ? { server_id: String(sid) } : {},
+  })
 }
 
-function openCreate() {
-  editing.value = null
-  inboundChange.value = null
-  formServerId.value = serverFilter.value || servers.value[0]?.id || 0
-  formType.value = 'user'
-  formCertId.value = 0
-  editorOpen.value = true
-}
-
-function openEdit(row: any) {
-  editing.value = row as InboundItem
-  inboundChange.value = null
-  formServerId.value = row.server_id
-  formType.value = row.type || 'user'
-  formCertId.value = row.cert_id || 0
-  editorOpen.value = true
-}
-
-function onInboundEditorChange(payload: InboundEditorChangePayload) {
-  inboundChange.value = payload
-}
-
-async function save() {
-  const c = inboundChange.value
-  if (!c) {
-    toast.warning('请先在表单中编辑入站配置')
-    return
-  }
-  if (!formServerId.value) {
-    toast.warning('请选择所属服务器')
-    return
-  }
-  if (!c.tag.trim() || !c.port) {
-    toast.warning('请填写标签与端口')
-    return
-  }
-  if (c.validationError) {
-    toast.warning(`请先修正配置：${c.validationError}`)
-    return
-  }
-
-  saving.value = true
-  try {
-    const payload: InboundPayload = {
-      server_id: formServerId.value,
-      tag: c.tag,
-      // 0 / 空串都是有效终态（解绑、关闭、清空），不能再用 `|| undefined` 吞掉：
-      // 后端收到 nil 会保留旧值，界面显示保存成功但设置没变。
-      remark: c.remark ?? '',
-      traffic_reset: c.traffic_reset || 'never',
-      protocol: c.protocol,
-      port: c.port,
-      listen: c.listen,
-      settings_json: c.settingsJson,
-      stream_settings: c.streamSettings,
-      sniffing: c.sniffing,
-      ratio: c.ratio,
-      total_gb: c.total_gb,
-      expiry_time: (c.expiry_time && c.expiry_time.trim()) ? c.expiry_time : null,
-      type: c.type || formType.value,
-      target_inbound_id: c.targetInboundId ?? 0,
-      target_address: c.targetAddress ?? '',
-      target_port: c.targetPort ?? 0,
-      cert_id: formCertId.value,
-      flow: c.flow,
-      share_addr_strategy: c.shareAddrStrategy || 'node',
-      share_addr: c.shareAddr ?? '',
-      share_port: c.sharePort ?? 0,
-      share_sni: c.shareSni ?? '',
-      share_allow_insecure: c.shareAllowInsecure,
-      layer_id: c.layerId ?? 0,
-    }
-
-    if (editing.value) {
-      const { data } = await updateInbound(editing.value.id, payload)
-      if (data.code === 0) {
-        toast.success('入站已保存')
-        closeEditor()
-        load()
-      } else {
-        toast.error(data.message)
-      }
-    } else {
-      const { data } = await createInbound(payload)
-      if (data.code === 0) {
-        toast.success('入站已创建')
-        closeEditor()
-        load()
-      } else {
-        toast.error(data.message)
-      }
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '保存失败'))
-  } finally {
-    saving.value = false
-  }
-}
-
-// ---- 启用 / 删除 ----
-async function toggle(row: any) {
+// ---- 启用 ----
+async function toggle(row: InboundItem) {
   // 与用量轮询互斥：否则轮询可能在 toggle 请求在途时把开关刷回旧值
   mutating.value = true
   try {
@@ -586,32 +434,6 @@ async function toggle(row: any) {
   } finally {
     mutating.value = false
   }
-}
-
-async function remove(row: any) {
-  try {
-    await messageBox.confirm(`确认删除入站「${row.tag}」？`, '删除入站', { type: 'error' })
-  } catch {
-    return
-  }
-  try {
-    const { data } = await deleteInbound(row.id)
-    if (data.code === 0) {
-      toast.success('已删除')
-      load()
-    } else {
-      toast.error(errMsg(data.message, '删除失败'))
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '删除失败'))
-  }
-}
-
-function removeFromEditor() {
-  const target = editing.value
-  if (!target) return
-  closeEditor()
-  remove(target)
 }
 
 function transportOf(row: any): string {
@@ -948,7 +770,7 @@ function inboundTrafficTitle(row: InboundItem): string {
           </template>
         </CsContainer>
 
-        <!-- 新建/编辑用户接入点（弹窗本体仍在后续批次迁移） -->
+        <!-- 新建/编辑用户接入点（轻量弹窗） -->
         <AccessPointDialog
           v-model="apDialogOpen"
           :access-point="apEditingItem"
@@ -960,63 +782,6 @@ function inboundTrafficTitle(row: InboundItem): string {
         />
       </div>
     </CsTabs>
-
-    <!-- 新增/编辑入站（编辑器本体仍在后续批次迁移） -->
-    <CsModal
-      v-model:visible="editorOpen"
-      :header="editing ? `编辑入站：${editing.tag}` : '新建入站'"
-      size="large"
-      scrollable
-      :close-on-click-overlay="false"
-      @close="closeEditor"
-    >
-      <CsForm v-if="!editing" label-position="top">
-        <CsFormField label="所属目标服务器" required>
-          <CsSelect
-            v-model="formServerId"
-            :options="serverFormOptions"
-            placeholder="请选择要绑定入站的服务器"
-          />
-        </CsFormField>
-      </CsForm>
-
-      <InboundConfigEditor
-        :key="editing ? `edit-${editing.id}` : 'create'"
-        :model-value="editorModelValue()"
-        :protocol="editing?.protocol || 'vless'"
-        :inbound-type="formType"
-        :listen="editing?.listen || '0.0.0.0'"
-        :inbound-id="editing?.id || 0"
-        :cert-id="formCertId"
-        :server-id="formServerId"
-        :layer-id="editing?.layer_id || 0"
-        :target-inbound-id="editing?.target_inbound_id"
-        :target-address="editing?.target_address || ''"
-        :target-port="editing?.target_port || 0"
-        @change="onInboundEditorChange"
-        @update:inbound-type="(v: string) => (formType = v)"
-        @update:cert-id="(v: number) => (formCertId = v || 0)"
-      />
-
-      <template #footer>
-        <div class="modal-footer-split">
-          <div class="modal-footer-left">
-            <CsButton
-              v-if="editing"
-              variant="danger-outline"
-              :disabled="saving"
-              @click="removeFromEditor"
-            >
-              删除入站
-            </CsButton>
-          </div>
-          <div class="modal-footer-right">
-            <CsButton @click="closeEditor">取消</CsButton>
-            <CsButton variant="primary" :loading="saving" @click="save">保存入站</CsButton>
-          </div>
-        </div>
-      </template>
-    </CsModal>
   </CsPage>
 </template>
 
@@ -1141,22 +906,6 @@ function inboundTrafficTitle(row: InboundItem): string {
   flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
-}
-
-.modal-footer-split {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  width: 100%;
-}
-
-.modal-footer-left,
-.modal-footer-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 @media (max-width: $bp-tablet-max) {

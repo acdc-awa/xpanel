@@ -38,7 +38,7 @@ import {
 import type { InboundItem, ServerOutbound, PermissionGroup, UserAccessPoint, AccessLayer } from '@/api/types'
 import { errMsg } from '@/api/http'
 import { useThemeStore } from '@/stores/theme'
-import OutboundConfigEditor from '@/views/admin/servers/OutboundConfigEditor.vue'
+import OutboundDrawer from './dialogs/OutboundDrawer.vue'
 import AccessPointDialog from '@/views/admin/servers/AccessPointDialog.vue'
 import ServerBoxNode from './nodes/ServerBoxNode.vue'
 import APBoxNode from './nodes/APBoxNode.vue'
@@ -2065,14 +2065,14 @@ function handleMobileAction(id: string | number) {
       :dimensions="dimensions"
     />
 
-    <!-- 出站新建/编辑弹窗 -->
-    <OutboundConfigEditor
-      v-if="outboundEditorOpen"
+    <!-- 出站新建/编辑右侧抽屉 -->
+    <OutboundDrawer
+      v-model:visible="outboundEditorOpen"
       :server-id="outboundServerId"
       :outbound="outboundEditing"
+      :fullscreen="isFullscreen"
       @saved="handleOutboundSaved"
       @deleted="handleOutboundSaved"
-      @close="outboundEditorOpen = false"
     />
 
     <!-- 用户接入点新建/编辑弹窗 (Consumer Pipeline Model) -->
@@ -2086,11 +2086,12 @@ function handleMobileAction(id: string | number) {
       @deleted="emit('changed')"
     />
 
-    <!-- 入站新建/编辑弹窗 -->
+    <!-- 入站新建/编辑右侧抽屉 -->
     <InboundDialog
       v-model:visible="inboundCreateOpen"
       :server-id="inboundCreateServerId"
       :inbound="inboundEditingItem"
+      :fullscreen="isFullscreen"
       @changed="emit('changed')"
     />
 

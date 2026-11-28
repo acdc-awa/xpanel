@@ -49,10 +49,34 @@ export const adminRoutes: RouteRecordRaw[] = [
         meta: { title: '接入点' },
       },
       {
+        path: 'nodes/create',
+        name: 'admin.node-create',
+        component: () => import('@/views/admin/nodes/InboundFormPage.vue'),
+        meta: { title: '新建入站', contentType: 'form' },
+      },
+      {
+        path: 'nodes/:id/edit',
+        name: 'admin.node-edit',
+        component: () => import('@/views/admin/nodes/InboundFormPage.vue'),
+        meta: { title: '编辑入站', contentType: 'form' },
+      },
+      {
         path: 'outbounds',
         name: 'admin.outbounds',
         component: () => import('@/views/admin/outbounds.vue'),
         meta: { title: '出站管理' },
+      },
+      {
+        path: 'outbounds/create',
+        name: 'admin.outbound-create',
+        component: () => import('@/views/admin/outbounds/OutboundFormPage.vue'),
+        meta: { title: '新建出站', contentType: 'form' },
+      },
+      {
+        path: 'outbounds/:serverId/:id/edit',
+        name: 'admin.outbound-edit',
+        component: () => import('@/views/admin/outbounds/OutboundFormPage.vue'),
+        meta: { title: '编辑出站', contentType: 'form' },
       },
       {
         path: 'routing',
