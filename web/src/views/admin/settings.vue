@@ -14,6 +14,7 @@ import {
   CsContainer,
   CsEmpty,
   CsExpandableSection,
+  CsFileUpload,
   CsForm,
   CsFormItem,
   CsIcon,
@@ -73,7 +74,6 @@ const loading = ref(false)
 const saving = ref(false)
 const logoInputRef = ref<HTMLInputElement | null>(null)
 const faviconInputRef = ref<HTMLInputElement | null>(null)
-const backupInputRef = ref<HTMLInputElement | null>(null)
 
 const settingsTabs: TabItem[] = [
   { id: 'site', label: '常规设置' },
@@ -506,14 +506,8 @@ const backupColumns: TableColumn[] = [
 ]
 
 /** 文件选择器承载上传：隐藏 input + 按钮（本页只用到 file 一项）。 */
-function pickBackupFile() {
-  backupInputRef.value?.click()
-}
-
-function onBackupFileSelected(e: Event) {
-  const target = e.target as HTMLInputElement
-  const file = target.files?.[0]
-  target.value = ''
+function onBackupFilesSelected(files: File[]) {
+  const file = files[0]
   if (file) onUploadBackup({ file })
 }
 
@@ -1427,14 +1421,14 @@ async function save() {
                 content="备份文件保存在主控备份目录，按保留策略定期轮转，建议定期下载重要备份离线保存。上传时会先校验完整性与数据库版本再入库。"
               />
               <template #actions>
-                <input
-                  ref="backupInputRef"
-                  type="file"
+                <CsFileUpload
                   accept=".db,.sqlite,.db3"
-                  style="display: none"
-                  @change="onBackupFileSelected"
+                  dropzone="none"
+                  hide-tokens
+                  :disabled="backupUploading"
+                  :button-text="backupUploading ? '上传中...' : '上传备份'"
+                  @change="onBackupFilesSelected"
                 />
-                <CsButton :icon-name="'upload'" :loading="backupUploading" @click="pickBackupFile">上传备份</CsButton>
                 <CsButton variant="primary" :loading="backupCreating" @click="createBackupNow">立即备份</CsButton>
               </template>
             </CsToolbar>

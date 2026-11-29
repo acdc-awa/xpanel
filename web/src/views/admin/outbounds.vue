@@ -11,7 +11,6 @@ import {
   CsContainer,
   CsInput,
   CsPage,
-  CsPagination,
   CsPaginationBar,
   CsSelect,
   CsTable,
@@ -393,16 +392,16 @@ onMounted(async () => {
       </CsTable>
 
       <template #footer>
-        <CsPaginationBar v-if="filteredOutbounds.length > 0">
-          <CsPagination
-            v-model:current-page="page"
-            v-model:page-size="pageSize"
-            :total="filteredOutbounds.length"
-            :page-sizes="[10, 20, 50, 100]"
-            layout="total, sizes, prev, pager, next"
-            @size-change="page = 1"
-          />
-        </CsPaginationBar>
+        <CsPaginationBar
+          v-if="filteredOutbounds.length > 0"
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :total="filteredOutbounds.length"
+          :page-sizes="[10, 20, 50, 100]"
+          show-total
+          show-page-sizes
+          @size-change="page = 1"
+        />
       </template>
     </CsContainer>
 

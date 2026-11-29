@@ -10,7 +10,6 @@ import {
   CsInput,
   CsOption,
   CsPage,
-  CsPagination,
   CsPaginationBar,
   CsSelect,
   CsTable,
@@ -203,18 +202,17 @@ function orderMethodLabel(row: Order) {
       </CsTable>
 
       <template #footer>
-        <CsPaginationBar v-if="total > 0">
-          <CsPagination
-            v-model:current-page="page"
-            v-model:page-size="size"
-            :total="total"
-            :page-sizes="[10, 20, 50, 100]"
-            layout="total, sizes, prev, pager, next"
-            simple
-            @current-change="load"
-            @size-change="() => { page = 1; load() }"
-          />
-        </CsPaginationBar>
+        <CsPaginationBar
+          v-if="total > 0"
+          v-model:current-page="page"
+          v-model:page-size="size"
+          :total="total"
+          :page-sizes="[10, 20, 50, 100]"
+          show-total
+          show-page-sizes
+          @current-change="load"
+          @size-change="() => { page = 1; load() }"
+        />
       </template>
     </CsContainer>
   </CsPage>

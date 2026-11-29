@@ -788,15 +788,10 @@ async function onResetSubscribe() {
 
             <div v-if="orderTotal > 0" class="record-footer-bar">
               <CsPagination
-                v-model:current-page="orderPage"
-                v-model:page-size="orderPageSize"
-                :total="orderTotal"
-                :page-sizes="[10, 20, 50]"
-                layout="prev, pager, next"
-                simple
+                v-model:current-page-index="orderPage"
+                :pages-count="Math.max(1, Math.ceil(orderTotal / orderPageSize))"
                 class="record-footer-pager"
-                @current-change="loadOrders"
-                @size-change="() => { orderPage = 1; loadOrders() }"
+                @change="loadOrders"
               />
               <span class="record-total record-footer-total">共 {{ orderTotal }} 条</span>
             </div>
@@ -837,15 +832,10 @@ async function onResetSubscribe() {
 
             <div v-if="logTotal > 0" class="record-footer-bar">
               <CsPagination
-                v-model:current-page="logPage"
-                v-model:page-size="logPageSize"
-                :total="logTotal"
-                :page-sizes="[10, 20, 50]"
-                layout="prev, pager, next"
-                simple
+                v-model:current-page-index="logPage"
+                :pages-count="Math.max(1, Math.ceil(logTotal / logPageSize))"
                 class="record-footer-pager"
-                @current-change="loadRecentLogs"
-                @size-change="() => { logPage = 1; loadRecentLogs() }"
+                @change="loadRecentLogs"
               />
               <span class="record-total record-footer-total">共 {{ logTotal }} 条</span>
             </div>

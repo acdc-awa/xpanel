@@ -8,7 +8,17 @@ export default defineConfig({
   ],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
-    dedupe: ['vue'],
+    dedupe: [
+      'vue',
+      'codemirror',
+      '@codemirror/state',
+      '@codemirror/view',
+      '@codemirror/language',
+      '@codemirror/language-data',
+      '@codemirror/lint',
+      '@codemirror/search',
+      '@lezer/highlight',
+    ],
   },
   css: {
     preprocessorOptions: {

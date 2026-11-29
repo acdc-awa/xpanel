@@ -7,7 +7,6 @@ import {
   CsContainer,
   CsInput,
   CsPage,
-  CsPagination,
   CsPaginationBar,
   CsProgressRing,
   CsSelect,
@@ -618,16 +617,16 @@ function inboundTrafficTitle(row: InboundItem): string {
           </CsTable>
 
           <template #footer>
-            <CsPaginationBar v-if="filteredInbounds.length > 0">
-              <CsPagination
-                v-model:current-page="inboundPage"
-                v-model:page-size="inboundSize"
-                :total="filteredInbounds.length"
-                :page-sizes="[10, 20, 50, 100]"
-                layout="total, sizes, prev, pager, next"
-                @size-change="inboundPage = 1"
-              />
-            </CsPaginationBar>
+            <CsPaginationBar
+              v-if="filteredInbounds.length > 0"
+              v-model:current-page="inboundPage"
+              v-model:page-size="inboundSize"
+              :total="filteredInbounds.length"
+              :page-sizes="[10, 20, 50, 100]"
+              show-total
+              show-page-sizes
+              @size-change="inboundPage = 1"
+            />
           </template>
         </CsContainer>
       </div>
@@ -757,16 +756,16 @@ function inboundTrafficTitle(row: InboundItem): string {
           </CsTable>
 
           <template #footer>
-            <CsPaginationBar v-if="filteredAccessPoints.length > 0">
-              <CsPagination
-                v-model:current-page="apPage"
-                v-model:page-size="apSize"
-                :total="filteredAccessPoints.length"
-                :page-sizes="[10, 20, 50, 100]"
-                layout="total, sizes, prev, pager, next"
-                @size-change="apPage = 1"
-              />
-            </CsPaginationBar>
+            <CsPaginationBar
+              v-if="filteredAccessPoints.length > 0"
+              v-model:current-page="apPage"
+              v-model:page-size="apSize"
+              :total="filteredAccessPoints.length"
+              :page-sizes="[10, 20, 50, 100]"
+              show-total
+              show-page-sizes
+              @size-change="apPage = 1"
+            />
           </template>
         </CsContainer>
 

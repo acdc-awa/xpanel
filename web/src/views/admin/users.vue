@@ -15,7 +15,6 @@ import {
   CsInput,
   CsModal,
   CsPage,
-  CsPagination,
   CsPaginationBar,
   CsProgressRing,
   CsSelect,
@@ -601,17 +600,17 @@ const tableColumns = computed<TableColumn[]>(() => {
       </CsTable>
 
       <template #footer>
-        <CsPaginationBar v-if="total > 0">
-          <CsPagination
-            v-model:current-page="page"
-            v-model:page-size="size"
-            :total="total"
-            :page-sizes="[10, 20, 50, 100]"
-            :layout="isMobile ? 'prev, pager, next' : 'total, sizes, prev, pager, next'"
-            @current-change="load"
-            @size-change="() => { page = 1; load() }"
-          />
-        </CsPaginationBar>
+        <CsPaginationBar
+          v-if="total > 0"
+          v-model:current-page="page"
+          v-model:page-size="size"
+          :total="total"
+          :page-sizes="[10, 20, 50, 100]"
+          :show-total="!isMobile"
+          :show-page-sizes="!isMobile"
+          @current-change="load"
+          @size-change="() => { page = 1; load() }"
+        />
       </template>
     </CsContainer>
 

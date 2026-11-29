@@ -3,12 +3,11 @@ import { computed, onMounted, ref } from 'vue'
 import {
   CsButton,
   CsContainer,
-  CsDatePicker,
+  CsDateRangePicker,
   CsInput,
   CsModal,
   CsOption,
   CsPage,
-  CsPagination,
   CsPaginationBar,
   CsSelect,
   CsSpinner,
@@ -16,7 +15,7 @@ import {
   CsTabs,
   CsToolbar,
 } from '@acdc-awa/cloudscape-vue'
-import type { TabItem, TableColumn } from '@acdc-awa/cloudscape-vue'
+import type { DateRangeValue, TabItem, TableColumn } from '@acdc-awa/cloudscape-vue'
 import { exportAuditLogs, getAuditLog, getAuditLogs, type AuditLog } from '@/api/admin'
 import { getActionMeta, renderAudit, type AuditView } from '@/utils/auditRender'
 import { formatDateTime } from '@/utils/timezone'
@@ -37,6 +36,13 @@ const targetType = ref('')
 const result = ref('')
 const startTime = ref<string | null>(null)
 const endTime = ref<string | null>(null)
+const timeRange = computed<DateRangeValue | null>({
+  get: () => (startTime.value && endTime.value ? { start: startTime.value, end: endTime.value } : null),
+  set: (val) => {
+    startTime.value = val?.start ?? null
+    endTime.value = val?.end ?? null
+  },
+})
 
 const exporting = ref(false)
 
@@ -301,23 +307,13 @@ function fmtTime(t: string) {
           <CsOption label="成功" value="success" />
           <CsOption label="失败" value="fail" />
         </CsSelect>
-        <div class="range-filter">
-          <CsDatePicker
-            v-model="startTime"
-            type="datetime"
-            placeholder="开始时间"
-            style="width: min(100%, 165px)"
-            @change="onFilterChange"
-          />
-          <span class="range-sep">至</span>
-          <CsDatePicker
-            v-model="endTime"
-            type="datetime"
-            placeholder="结束时间"
-            style="width: min(100%, 165px)"
-            @change="onFilterChange"
-          />
-        </div>
+        <CsDateRangePicker
+          v-model="timeRange"
+          show-time
+          placeholder="选择时间范围"
+          style="width: min(100%, 340px)"
+          @change="onFilterChange"
+        />
         <CsInput
           v-model="keyword"
           placeholder="搜索操作内容 / 路径 / IP / 操作人 / 目标"
@@ -396,18 +392,17 @@ function fmtTime(t: string) {
       </CsTable>
 
       <template #footer>
-        <CsPaginationBar v-if="total > 0">
-          <CsPagination
-            v-model:current-page="page"
-            v-model:page-size="size"
-            :total="total"
-            :page-sizes="[10, 20, 50, 100]"
-            layout="total, sizes, prev, pager, next"
-            simple
-            @current-change="load"
-            @size-change="() => { page = 1; load() }"
-          />
-        </CsPaginationBar>
+        <CsPaginationBar
+          v-if="total > 0"
+          v-model:current-page="page"
+          v-model:page-size="size"
+          :total="total"
+          :page-sizes="[10, 20, 50, 100]"
+          show-total
+          show-page-sizes
+          @current-change="load"
+          @size-change="() => { page = 1; load() }"
+        />
       </template>
     </CsContainer>
 
