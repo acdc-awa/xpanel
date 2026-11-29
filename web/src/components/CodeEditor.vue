@@ -1,9 +1,17 @@
 <script setup lang="ts">
 // 业务封装版 CodeEditor：底层复用 @acdc-awa/cloudscape-vue/code-editor（CsCodeEditor），
-// 注入面板专属的 YAML 占位符中性化校验、中文化 YAML/JSON 诊断文案与 YAML 标量类型着色。
+// 按需注入 json / yaml / markdown 语言扩展、YAML 占位符中性化校验、中文化诊断文案与 YAML 标量着色。
 import { computed, ref } from 'vue'
-import { CsCodeEditor, type CodeEditorDiagnostic } from '@acdc-awa/cloudscape-vue/code-editor'
+import {
+  CsCodeEditor,
+  type CodeEditorDiagnostic,
+  type CodeEditorMode,
+} from '@acdc-awa/cloudscape-vue/code-editor'
+import { json } from '@codemirror/lang-json'
+import { markdown } from '@codemirror/lang-markdown'
+import { yaml } from '@codemirror/lang-yaml'
 import { syntaxTree } from '@codemirror/language'
+import type { Extension } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { parseDocument } from 'yaml'
 
@@ -12,26 +20,54 @@ const props = withDefaults(
     modelValue?: string
     language?: string
     height?: string | number
+    minHeight?: number
     readonly?: boolean
     placeholder?: string
     lint?: boolean
     resizable?: boolean
+    lineNumbers?: boolean
+    fontFamily?: 'mono' | 'sans'
+    showStatusBar?: boolean
+    previewable?: boolean
+    mode?: CodeEditorMode
+    editTabLabel?: string
+    previewTabLabel?: string
+    extensions?: Extension[]
   }>(),
   {
     modelValue: '',
     language: 'yaml',
     height: '360px',
+    minHeight: 160,
     readonly: false,
     placeholder: '',
     lint: true,
     resizable: true,
+    lineNumbers: true,
+    fontFamily: 'mono',
+    showStatusBar: true,
+    previewable: false,
+    mode: undefined,
+    editTabLabel: '编辑',
+    previewTabLabel: '预览',
+    extensions: () => [],
   }
 )
 
 const emit = defineEmits<{
   (e: 'update:modelValue', v: string): void
+  (e: 'update:mode', mode: CodeEditorMode): void
   (e: 'lint', errors: number, warnings: number): void
 }>()
+
+// ==================== 按需语言扩展（不引入 @codemirror/language-data） ====================
+const languageExtension = computed<Extension | undefined>(() => {
+  const normalized = (props.language || '').trim().toLowerCase()
+  if (normalized === 'json') return json()
+  if (normalized === 'yaml' || normalized === 'yml') return yaml()
+  if (normalized === 'markdown' || normalized === 'md') return markdown()
+  return undefined
+})
 
 // ==================== YAML：占位符中性化 ====================
 const INLINE_PLACEHOLDERS: RegExp[] = [
@@ -220,11 +256,13 @@ const scalarTypeHighlighter = ViewPlugin.fromClass(
   { decorations: (plugin) => plugin.decorations }
 )
 
-const extraExtensions = computed(() =>
-  props.language.toLowerCase() === 'yaml' || props.language.toLowerCase() === 'yml'
-    ? [scalarTypeHighlighter]
-    : []
-)
+const extraExtensions = computed<Extension[]>(() => {
+  const base: Extension[] =
+    props.language.toLowerCase() === 'yaml' || props.language.toLowerCase() === 'yml'
+      ? [scalarTypeHighlighter]
+      : []
+  return props.extensions.length ? [...base, ...props.extensions] : base
+})
 
 const innerRef = ref<InstanceType<typeof CsCodeEditor> | null>(null)
 
@@ -238,6 +276,49 @@ function insertAtCursor(text: string) {
   view.dispatch({
     changes: { from, to, insert: text },
     selection: { anchor: from + text.length },
+  })
+  view.focus()
+}
+
+function wrapSelection(prefix: string, suffix: string, fallbackText = '') {
+  const view = innerRef.value?.getView()
+  if (!view) {
+    emit('update:modelValue', (props.modelValue ?? '') + `${prefix}${fallbackText}${suffix}`)
+    return
+  }
+  const { from, to } = view.state.selection.main
+  const selected = view.state.doc.sliceString(from, to)
+  const inner = selected || fallbackText
+  const insert = `${prefix}${inner}${suffix}`
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: {
+      anchor: from + prefix.length,
+      head: from + prefix.length + inner.length,
+    },
+  })
+  view.focus()
+}
+
+function insertLinePrefix(prefix: string) {
+  const view = innerRef.value?.getView()
+  if (!view) {
+    const cur = props.modelValue ?? ''
+    const sep = cur && !cur.endsWith('\n') ? '\n' : ''
+    emit('update:modelValue', cur + sep + prefix)
+    return
+  }
+  const { from, to } = view.state.selection.main
+  const startLine = view.state.doc.lineAt(from)
+  const endLine = view.state.doc.lineAt(to)
+  const changes: { from: number; to: number; insert: string }[] = []
+  for (let ln = startLine.number; ln <= endLine.number; ln++) {
+    const line = view.state.doc.line(ln)
+    changes.push({ from: line.from, to: line.from, insert: prefix })
+  }
+  view.dispatch({
+    changes,
+    selection: { anchor: to + prefix.length * (endLine.number - startLine.number + 1) },
   })
   view.focus()
 }
@@ -257,9 +338,13 @@ function validate(): { errors: number; warnings: number; messages: string[] } {
 
 defineExpose({
   insertAtCursor,
+  wrapSelection,
+  insertLinePrefix,
   validate,
   focus: () => innerRef.value?.focus(),
   openSearch: () => innerRef.value?.openSearch(),
+  setMode: (m: CodeEditorMode) => innerRef.value?.setMode(m),
+  getView: () => innerRef.value?.getView() ?? null,
 })
 </script>
 
@@ -269,16 +354,33 @@ defineExpose({
       ref="innerRef"
       :model-value="modelValue"
       :language="language"
+      :language-extension="languageExtension"
       :height="height"
+      :min-height="minHeight"
       :readonly="readonly"
       :placeholder="placeholder"
       :lint="lint"
       :linter="businessLinter"
       :extensions="extraExtensions"
       :resizable="resizable"
+      :line-numbers="lineNumbers"
+      :font-family="fontFamily"
+      :show-status-bar="showStatusBar"
+      :previewable="previewable"
+      :mode="mode"
+      :edit-tab-label="editTabLabel"
+      :preview-tab-label="previewTabLabel"
       @update:model-value="(v) => emit('update:modelValue', v)"
+      @update:mode="(m) => emit('update:mode', m)"
       @lint="(e, w) => emit('lint', e, w)"
-    />
+    >
+      <template v-if="$slots.toolbar" #toolbar="slotProps">
+        <slot name="toolbar" v-bind="slotProps" />
+      </template>
+      <template v-if="$slots.preview" #preview>
+        <slot name="preview" />
+      </template>
+    </CsCodeEditor>
   </div>
 </template>
 

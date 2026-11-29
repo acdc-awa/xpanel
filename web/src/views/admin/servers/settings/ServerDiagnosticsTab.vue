@@ -228,7 +228,7 @@ watch(
   border-radius: 8px;
   border: 1px solid var(--color-border-divider-default-diwd4w);
   background: #0b0f19;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--x-font-mono);
   font-size: 12px;
   line-height: 1.55;
   white-space: pre-wrap;

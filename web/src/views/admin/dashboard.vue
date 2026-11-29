@@ -607,7 +607,7 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 .aws-console-page {
-  font-family: var(--font-family-base-c9u5cr, 'Open Sans', 'Helvetica Neue', Roboto, Arial, sans-serif);
+  font-family: var(--x-font-sans);
   background-color: var(--color-background-layout-main-y4565g, #f2f3f3);
   color: var(--color-text-body-default-b2us04, #0f141a);
   min-height: 100%;

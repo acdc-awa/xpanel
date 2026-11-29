@@ -436,7 +436,7 @@ defineExpose({ reload })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--x-font-mono);
   font-size: 12px;
 }
 
@@ -463,7 +463,7 @@ defineExpose({ reload })
 }
 
 .online-rate-value {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--x-font-mono);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

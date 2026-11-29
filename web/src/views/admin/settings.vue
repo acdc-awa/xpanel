@@ -1804,7 +1804,7 @@ async function save() {
     letter-spacing: 0.5px;
   }
   .ver-code {
-    font-family: var(--font-family-monospace-842lr2);
+    font-family: var(--x-font-mono);
     font-size: 14px;
     font-weight: 700;
     color: var(--color-text-body-default-b2us04);
@@ -1863,7 +1863,7 @@ async function save() {
   font-size: 13px;
   color: var(--color-text-body-default-b2us04);
   code {
-    font-family: var(--font-family-monospace-842lr2);
+    font-family: var(--x-font-mono);
     color: var(--color-text-link-default-qabnuk);
     font-weight: 600;
   }
@@ -2204,7 +2204,7 @@ async function save() {
   .snippet-code {
     margin: 0;
     padding: 12px 14px;
-    font-family: var(--font-family-monospace-842lr2);
+    font-family: var(--x-font-mono);
     font-size: 12px;
     line-height: 1.5;
     color: var(--x-code-block-text, var(--color-text-body-default-b2us04));

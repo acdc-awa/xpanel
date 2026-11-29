@@ -615,7 +615,7 @@ const tableColumns = computed<TableColumn[]>(() => {
 
 .user-id {
   flex: none;
-  font-family: var(--font-family-monospace, ui-monospace, Menlo, Consolas, monospace);
+  font-family: var(--x-font-mono);
   font-size: 12px;
   color: var(--color-text-body-secondary-66ygbb, #656871);
 }

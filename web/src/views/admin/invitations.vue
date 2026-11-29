@@ -397,7 +397,7 @@ function fmtTime(t: string | null) {
 }
 
 .inv-code {
-  font-family: var(--font-family-monospace, ui-monospace, Menlo, Consolas, monospace);
+  font-family: var(--x-font-mono);
   font-size: 14px;
   font-weight: 600;
   color: var(--color-text-body-default-b2us04, #0f141a);

@@ -946,7 +946,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
 }
 
 .cert-domain {
-  font-family: var(--font-family-monospace, ui-monospace, Menlo, Consolas, monospace);
+  font-family: var(--x-font-mono);
   font-size: 16px;
   line-height: 20px;
   font-weight: 700;
@@ -974,7 +974,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-family-monospace, ui-monospace, Menlo, Consolas, monospace);
+  font-family: var(--x-font-mono);
   font-size: 12px;
   line-height: 16px;
   color: var(--color-text-body-secondary-66ygbb, #656871);
@@ -1005,7 +1005,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
 }
 
 .pem-input :deep(textarea) {
-  font-family: var(--font-family-monospace, ui-monospace, Menlo, Consolas, monospace);
+  font-family: var(--x-font-mono);
   font-size: 12px;
   line-height: 16px;
 }

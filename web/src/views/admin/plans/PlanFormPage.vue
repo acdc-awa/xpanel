@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   CsAlert,
@@ -34,6 +34,7 @@ import { errMsg } from '@/api/http'
 import { useAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
 import { usePageBack } from '@/composables/usePageBack'
 import PageBackButton from '@/components/base/PageBackButton.vue'
+import MarkdownEditor from '@/components/MarkdownEditor.vue'
 import { DEFAULT_PLAN_MARKDOWN, renderPlanMarkdown } from '@/utils/markdown'
 
 const route = useRoute()
@@ -46,7 +47,6 @@ const notFound = ref(false)
 const archivedPlan = ref<Plan | null>(null)
 const saving = ref(false)
 const groups = ref<PermissionGroup[]>([])
-const descInputRef = ref<any>(null)
 
 const form = reactive({
   id: 0,
@@ -71,13 +71,13 @@ useAdminBreadcrumbs(
   }),
 )
 
-const descPreviewHtml = computed(() =>
-  renderPlanMarkdown(form.description, {
+function renderPlanPreview(src: string): string {
+  return renderPlanMarkdown(src, {
     trafficGb: Number(form.traffic_gb) || 0,
     priceCents: Math.round((Number(form.price_yuan) || 0) * 100),
     durationDays: Number(form.duration_days) || 0,
-  }),
-)
+  })
+}
 
 const { goBack, goAfterSave } = usePageBack('/admin/plans')
 
@@ -162,30 +162,6 @@ watch(
   },
   { immediate: true },
 )
-
-function insertPlaceholder(placeholder: string) {
-  const el = (descInputRef.value?.textarea ||
-    descInputRef.value?.$el?.querySelector('textarea')) as HTMLTextAreaElement | undefined
-
-  if (!el) {
-    form.description += (form.description.endsWith('\n') || !form.description ? '' : '\n') + placeholder
-    toast.success(`已插入占位符 ${placeholder}`)
-    return
-  }
-
-  const start = el.selectionStart ?? form.description.length
-  const end = el.selectionEnd ?? form.description.length
-  const text = form.description || ''
-
-  form.description = text.substring(0, start) + placeholder + text.substring(end)
-  toast.success(`已在光标处插入 ${placeholder}`)
-
-  nextTick(() => {
-    el.focus()
-    const newPos = start + placeholder.length
-    el.setSelectionRange(newPos, newPos)
-  })
-}
 
 async function handleSubmit() {
   if (!form.name.trim() || form.price_yuan < 0 || form.traffic_gb < 1 || form.duration_days < 1) {
@@ -287,44 +263,45 @@ async function handleSubmit() {
           </CsSpaceBetween>
         </CsContainer>
 
-        <!-- 2. 套餐文案（宽屏左右双栏，窄屏上下堆叠） -->
+        <!-- 2. 套餐文案（单框编辑 / 预览） -->
         <CsContainer
           header="套餐文案"
-          description="支持 Markdown 与 <u>下划线</u>，留空则使用系统默认模板。"
+          description="支持 Markdown 与 <u>下划线</u>，留空则使用系统默认模板；切到「预览」可实时查看占位符替换效果。"
         >
-          <CsSpaceBetween size="s">
-            <div class="placeholder-chips">
-              <span class="chip-label">快捷插入占位符：</span>
-              <button type="button" class="placeholder-tag" @click="insertPlaceholder('{{traffic}}')">
-                &#123;&#123;traffic&#125;&#125; (流量)
+          <MarkdownEditor
+            v-model="form.description"
+            :height="280"
+            :show-table-picker="false"
+            :renderer="renderPlanPreview"
+            placeholder="支持 # 标题、**加粗**、~~删除线~~、<u>下划线</u> 与列表"
+          >
+            <template #toolbar-extra="{ insert }">
+              <button
+                type="button"
+                class="plan-var-btn"
+                title="插入流量占位符"
+                @click="insert('{{traffic}}')"
+              >
+                &#123;&#123;traffic&#125;&#125;
               </button>
-              <button type="button" class="placeholder-tag" @click="insertPlaceholder('{{price}}')">
-                &#123;&#123;price&#125;&#125; (价格)
+              <button
+                type="button"
+                class="plan-var-btn"
+                title="插入价格占位符"
+                @click="insert('{{price}}')"
+              >
+                &#123;&#123;price&#125;&#125;
               </button>
-              <button type="button" class="placeholder-tag" @click="insertPlaceholder('{{duration}}')">
-                &#123;&#123;duration&#125;&#125; (周期)
+              <button
+                type="button"
+                class="plan-var-btn"
+                title="插入周期占位符"
+                @click="insert('{{duration}}')"
+              >
+                &#123;&#123;duration&#125;&#125;
               </button>
-            </div>
-
-            <div class="plan-md-split">
-              <div class="plan-md-pane">
-                <span class="plan-md-label">Markdown 源码</span>
-                <CsInput
-                  ref="descInputRef"
-                  v-model="form.description"
-                  type="textarea"
-                  :rows="9"
-                  placeholder="支持 # 标题、**加粗**、~~删除线~~、<u>下划线</u> 与列表"
-                />
-              </div>
-              <div class="plan-md-pane">
-                <span class="plan-md-label">实时预览</span>
-                <div class="plan-preview-box">
-                  <div class="plan-preview-body" v-html="descPreviewHtml" />
-                </div>
-              </div>
-            </div>
-          </CsSpaceBetween>
+            </template>
+          </MarkdownEditor>
         </CsContainer>
 
         <!-- 3. 上架状态与权限绑定 -->
@@ -399,114 +376,28 @@ async function handleSubmit() {
   text-align: center;
 }
 
-.placeholder-chips {
-  display: flex;
+.plan-var-btn {
+  appearance: none;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  font-size: 12px;
-
-  .chip-label {
-    color: var(--color-text-body-secondary-66ygbb);
-    font-size: 12px;
-  }
-
-  .placeholder-tag {
-    appearance: none;
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 8px;
-    border-radius: 4px;
-    border: 1px solid var(--color-border-status-info-e5c14y, #0972d3);
-    background: var(--color-background-status-info-lki61z, #f0fbff);
-    color: var(--color-text-status-info-su6k9n, #0972d3);
-    cursor: pointer;
-    font-family: var(--font-family-monospace-842lr2);
-    font-size: 12px;
-    line-height: 16px;
-    user-select: none;
-    transition: all 0.15s ease;
-
-    &:hover,
-    &:focus-visible {
-      background: var(--color-background-item-selected-dotkup);
-      border-color: var(--color-text-link-default-qabnuk);
-      color: var(--color-text-link-default-qabnuk);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-border-item-focused-sewkzn, #0972d3);
-      outline-offset: 1px;
-    }
-  }
-}
-
-.plan-md-split {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  align-items: stretch;
-
-  @media (max-width: 768px) {
-    grid-template-columns: 1fr;
-  }
-}
-
-.plan-md-pane {
-  display: flex;
-  flex-direction: column;
-  min-inline-size: 0;
-  min-block-size: 0;
-}
-
-.plan-md-label {
-  margin-bottom: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border-status-info-e5c14y, #0972d3);
+  background: var(--color-background-status-info-lki61z, #f0fbff);
+  color: var(--color-text-status-info-su6k9n, #0972d3);
+  cursor: pointer;
+  font-family: var(--x-font-mono);
   font-size: 12px;
   line-height: 16px;
-  color: var(--color-text-body-secondary-66ygbb);
-}
+  user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 
-.plan-preview-box {
-  flex: 1 1 auto;
-  padding: 12px 14px;
-  border: 1px solid var(--color-border-divider-default-diwd4w);
-  border-radius: 8px;
-  background: var(--color-background-cell-shaded-twxsbz);
-  overflow-y: auto;
-}
-
-.plan-preview-body {
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--color-text-body-default-b2us04);
-
-  :deep(h1),
-  :deep(h2),
-  :deep(h3),
-  :deep(h4) {
-    margin: 0 0 6px;
-    font-weight: 700;
-    line-height: 1.35;
-  }
-
-  :deep(h1) { font-size: 24px; }
-  :deep(h2) { font-size: 20px; }
-  :deep(h3) { font-size: 16px; }
-  :deep(h4) { font-size: 14px; }
-
-  :deep(p),
-  :deep(ul),
-  :deep(ol) {
-    margin: 0 0 6px;
-  }
-
-  :deep(ul),
-  :deep(ol) {
-    padding-inline-start: 18px;
-  }
-
-  :deep(> :last-child) {
-    margin-bottom: 0;
+  &:hover,
+  &:focus-visible {
+    background: var(--color-background-item-selected-dotkup);
+    border-color: var(--color-text-link-default-qabnuk);
+    color: var(--color-text-link-default-qabnuk);
   }
 }
 

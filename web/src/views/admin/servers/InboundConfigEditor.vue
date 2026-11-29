@@ -2256,7 +2256,7 @@ watch(
 
 /* 等宽数字：只改字形，不缩字号（cs-text-mono 会把字号降到 12px） */
 .mono {
-  font-family: var(--font-family-monospace-842lr2, ui-monospace, Menlo, Consolas, monospace);
+  font-family: var(--x-font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2280,7 +2280,7 @@ watch(
 }
 
 .usage-text {
-  font-family: var(--font-family-monospace-842lr2, ui-monospace, Menlo, Consolas, monospace);
+  font-family: var(--x-font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--font-size-body-s, 12px);
   line-height: 16px;

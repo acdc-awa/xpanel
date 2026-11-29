@@ -273,7 +273,7 @@ async function copyText(text: string, label: string) {
 .cred-code {
   flex: 1;
   min-width: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--x-font-mono);
   font-size: 12px;
   line-height: 1.5;
   word-break: break-all;

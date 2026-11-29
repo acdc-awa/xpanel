@@ -398,7 +398,7 @@ function onRootClick() {
 }
 
 .traffic-inf {
-  font-family: var(--font-family-base-c9u5cr, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+  font-family: var(--x-font-sans);
   font-size: 16px;
 }
 

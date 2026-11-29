@@ -479,7 +479,7 @@ onUnmounted(() => {
   inset-block-start: 50%;
   transform: translateY(-50%);
   font-size: var(--font-size-body-s-89y7qg, 12px);
-  font-family: var(--font-family-monospace-842lr2, monospace);
+  font-family: var(--x-font-mono);
   color: var(--color-text-body-secondary-66ygbb, #424650);
   background: var(--color-background-container-content-mjfil9, #ffffff);
   border: 1px solid var(--color-border-divider-default-diwd4w, #c6c6cd);

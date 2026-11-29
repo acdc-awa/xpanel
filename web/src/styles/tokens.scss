@@ -3,9 +3,13 @@
 :root {
   color-scheme: light;
 
-  /* ===== 等宽字体 =====
-     只声明各端真实存在的等宽字体。 */
-  --x-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  /* ===== 字体单一来源 =====
+     正文/标题/Markdown 统一走自托管精简分片 HarmonyOS Sans SC（生僻字自动回退系统字体）；
+     代码/YAML/JSON/UUID/IP 走自托管 JetBrains Mono + HarmonyOS Sans SC 中文兜底（彻底避免 Windows 回退宋体）。 */
+  --x-font-sans: 'HarmonyOS Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --x-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas,
+    'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei', monospace;
 
   /* ===== 层级常量 ===== */
   --x-z-fullscreen: 1500;
@@ -27,13 +31,14 @@
   --x-code-block-text: #e2e8f0;
 }
 
-/* 字体单一来源：Cloudscape 组件默认走 Open Sans（它没有中文字形，中文会回退到
-   浏览器默认字体，与数字字宽不同源）。vendor 把这套 token 声明在 body 上（不是
-   :root），所以覆盖也必须落在 body，否则 :root 的值会被 body 的同名声明盖掉。
+/* 字体单一来源覆盖：vendor 把全部字体 token 声明在 body 上（不是 :root），
+   所以覆盖必须落在 body 上，一次性接管正文 / 标题 / 展示字 / 等宽四套官方 token。
    ⚠️ token 名带 vendor 内容哈希，升级 cloudscape vendor 后需重新核对。 */
 body {
-  --font-family-base-c9u5cr: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --font-family-base-c9u5cr: var(--x-font-sans);
+  --font-family-heading-f20kh9: var(--x-font-sans);
+  --font-family-display-vybf2o: var(--x-font-sans);
+  --font-family-monospace-842lr2: var(--x-font-mono);
 }
 
 html.dark {

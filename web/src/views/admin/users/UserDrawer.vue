@@ -924,7 +924,7 @@ watch(
 }
 
 .uuid-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--x-font-mono);
   font-size: 12px;
   word-break: break-all;
 }

@@ -237,12 +237,12 @@ const shareStrategyOptions = [
 }
 
 code {
-  font-family: var(--font-family-monospace-842lr2, ui-monospace, Menlo, Consolas, monospace);
+  font-family: var(--x-font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .mono {
-  font-family: var(--font-family-monospace-842lr2, ui-monospace, Menlo, Consolas, monospace);
+  font-family: var(--x-font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -252,7 +252,7 @@ code {
   border: 1px solid var(--color-border-input-default-jtkw9d, #8c8c94);
   border-radius: 8px;
   padding: 12px 14px;
-  font-family: var(--font-family-monospace-842lr2, ui-monospace, Menlo, Consolas, monospace);
+  font-family: var(--x-font-mono);
   font-size: 12px;
   line-height: 1.5;
   overflow-x: auto;

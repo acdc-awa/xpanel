@@ -73,7 +73,7 @@ const headerTypeOptions = [
 
 <style scoped lang="scss">
 .mono {
-  font-family: var(--font-family-monospace-842lr2, ui-monospace, Menlo, Consolas, monospace);
+  font-family: var(--x-font-mono);
   font-variant-numeric: tabular-nums;
 }
 </style>

@@ -617,7 +617,7 @@ function fmtTime(t: string) {
   background: var(--color-background-cell-shaded-twxsbz);
   padding: 12px 14px;
   border-radius: 8px;
-  font-family: var(--font-family-monospace-842lr2);
+  font-family: var(--x-font-mono);
   font-size: 13px;
   line-height: 1.5;
   color: var(--color-text-body-default-b2us04);

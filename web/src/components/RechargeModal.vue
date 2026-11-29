@@ -301,7 +301,7 @@ async function handleSubmit(replacePending = false) {
   border: 1px solid var(--color-border-divider-default-diwd4w, #d5dbdb);
   background: var(--color-background-container-content-mjfil9, #ffffff);
   color: var(--color-text-body-default-b2us04, #0f141a);
-  font-family: var(--font-family-monospace, monospace);
+  font-family: var(--x-font-mono);
   font-size: 13px;
   cursor: pointer;
 }
