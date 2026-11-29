@@ -92,6 +92,18 @@ export const adminRoutes: RouteRecordRaw[] = [
         meta: { title: '套餐' },
       },
       {
+        path: 'plans/create',
+        name: 'admin.plan-create',
+        component: () => import('@/views/admin/plans/PlanFormPage.vue'),
+        meta: { title: '新建套餐', contentType: 'form' },
+      },
+      {
+        path: 'plans/:id/edit',
+        name: 'admin.plan-edit',
+        component: () => import('@/views/admin/plans/PlanFormPage.vue'),
+        meta: { title: '编辑套餐', contentType: 'form' },
+      },
+      {
         path: 'certs',
         name: 'admin.certs',
         component: () => import('@/views/admin/certs.vue'),
@@ -102,6 +114,18 @@ export const adminRoutes: RouteRecordRaw[] = [
         name: 'admin.permission-groups',
         component: () => import('@/views/admin/permission-groups.vue'),
         meta: { title: '权限组' },
+      },
+      {
+        path: 'permission-groups/create',
+        name: 'admin.permission-group-create',
+        component: () => import('@/views/admin/permission-groups/PermissionGroupFormPage.vue'),
+        meta: { title: '新建权限组', contentType: 'form' },
+      },
+      {
+        path: 'permission-groups/:id/edit',
+        name: 'admin.permission-group-edit',
+        component: () => import('@/views/admin/permission-groups/PermissionGroupFormPage.vue'),
+        meta: { title: '编辑权限组', contentType: 'form' },
       },
       {
         path: 'sub-templates',
@@ -156,6 +180,18 @@ export const adminRoutes: RouteRecordRaw[] = [
         name: 'admin.notices',
         component: () => import('@/views/admin/notices.vue'),
         meta: { title: '公告管理' },
+      },
+      {
+        path: 'notices/create',
+        name: 'admin.notice-create',
+        component: () => import('@/views/admin/notices/NoticeFormPage.vue'),
+        meta: { title: '新建公告' },
+      },
+      {
+        path: 'notices/:id/edit',
+        name: 'admin.notice-edit',
+        component: () => import('@/views/admin/notices/NoticeFormPage.vue'),
+        meta: { title: '编辑公告' },
       },
       {
         path: 'settings',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
   toast,
   messageBox,
@@ -8,13 +8,13 @@ import {
   CsCheckboxGroup,
   CsColumnLayout,
   CsContainer,
+  CsDrawer,
   CsExpandableSection,
   CsForm,
   CsFormItem,
   CsIcon,
   CsInput,
   CsInputNumber,
-  CsModal,
   CsSelect,
   CsSpaceBetween,
   CsToggle,
@@ -35,6 +35,7 @@ import CodeEditor from '@/components/CodeEditor.vue'
 const RULE_JSON_PLACEHOLDER = '{"type":"field","inboundTag":["api"],"outboundTag":"direct"}'
 
 const props = defineProps<{
+  visible: boolean
   serverId: number
   rule?: ServerRoutingRule | null
   outboundTags?: string[]
@@ -42,11 +43,15 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  (e: 'update:visible', value: boolean): void
   (e: 'saved'): void
-  (e: 'close'): void
 }>()
 
-const visible = ref(false)
+const visibleModel = computed({
+  get: () => props.visible,
+  set: (v: boolean) => emit('update:visible', v),
+})
+
 const saving = ref(false)
 const deleting = ref(false)
 
@@ -168,7 +173,8 @@ function applyPreset(p: PresetRule) {
   toast.success(`已应用「${p.name}」规则预设`)
 }
 
-onMounted(() => {
+function resetFromProps() {
+  jsonError.value = ''
   if (props.rule) {
     form.outbound_tag = props.rule.outbound_tag
     form.rule_json = props.rule.rule_json || ''
@@ -182,11 +188,29 @@ onMounted(() => {
     form.priority = props.rule.priority
     form.remark = props.rule.remark
     selectedProtocols.value = form.protocol ? form.protocol.split(',').map((s) => s.trim()).filter(Boolean) : []
-  } else if (props.outboundTags && props.outboundTags.length > 0 && !form.outbound_tag) {
-    form.outbound_tag = props.outboundTags[0]
+  } else {
+    form.outbound_tag = props.outboundTags?.[0] || ''
+    form.rule_json = ''
+    form.domain = ''
+    form.ip = ''
+    form.port = ''
+    form.network = ''
+    form.protocol = ''
+    form.inbound_tag = ''
+    form.enabled = true
+    form.priority = 0
+    form.remark = ''
+    selectedProtocols.value = []
   }
-  visible.value = true
-})
+}
+
+watch(
+  () => [props.visible, props.rule, props.serverId] as const,
+  ([vis]) => {
+    if (vis) resetFromProps()
+  },
+  { immediate: true },
+)
 
 const isDerived = computed(() => !!props.rule?.owner_inbound_id)
 
@@ -275,24 +299,18 @@ const selectedInboundTags = computed<string[]>({
   },
 })
 
-let closed = false
 function closeEditor() {
-  if (closed) return
-  closed = true
-  visible.value = false
-  emit('close')
+  visibleModel.value = false
 }
 </script>
 <template>
-  <CsModal
-    v-model:visible="visible"
+  <CsDrawer
+    v-model:visible="visibleModel"
     :header="rule ? `编辑路由规则：${rule.outbound_tag}` : '新建路由规则'"
-    size="large"
-    scrollable
-    @close="closeEditor"
-    :close-on-click-overlay="false"
+    :size="600"
+    mode="docked"
   >
-    <CsSpaceBetween size="l">
+    <CsSpaceBetween size="m">
       <!-- 顶部 Tunnel 派生规则提示 -->
       <CsAlert v-if="isDerived" type="info" header="Tunnel 派生转发规则">
         本规则由 Tunnel 入站自动派生维护。来源入站与启用状态自动跟随 Tunnel 入站本身（已锁定）；您可调整优先级（以便在转发前插入过滤规则）或调整目标出口。
@@ -300,7 +318,7 @@ function closeEditor() {
 
       <!-- 顶部常用预设（仅非直通派生规则展示） -->
       <div v-else class="preset-section">
-        <CsSpaceBetween direction="horizontal" size="xs" align-items="center">
+        <CsSpaceBetween size="xs">
           <span class="preset-title"><CsIcon name="suggestions" size="small" /> 常用规则一键预设</span>
           <div class="preset-actions">
             <CsButton v-for="p in PRESET_RULES" :key="p.name" @click="applyPreset(p)">{{ p.name }}</CsButton>
@@ -309,101 +327,99 @@ function closeEditor() {
       </div>
 
       <CsForm label-position="top">
-        <CsSpaceBetween size="l">
-          <CsColumnLayout :columns="2">
-            <!-- ===== 左栏：入站匹配条件 ===== -->
-            <CsContainer header="1. 流量匹配条件">
-              <CsSpaceBetween size="m">
-                <CsFormItem label="协议嗅探">
-                  <CsCheckboxGroup
-                    v-model="selectedProtocols"
-                    :options="protocolOptions"
-                    @change="onProtocolsChange"
-                  />
-                </CsFormItem>
+        <CsSpaceBetween size="m">
+          <!-- ===== 1. 转发目标与属性 ===== -->
+          <CsContainer header="1. 转发目标与属性">
+            <template #actions>
+              <CsSpaceBetween direction="horizontal" size="xs" align-items="center">
+                <span class="cs-text-secondary">生效此规则</span>
+                <CsToggle v-model="form.enabled" :disabled="isDerived" />
+              </CsSpaceBetween>
+            </template>
 
-                <CsFormItem label="域名匹配（每行一条）">
-                  <CsInput
-                    v-model="form.domain"
-                    type="textarea"
-                    :rows="3"
-                    class="cs-text-mono"
-                    placeholder="geosite:cn&#10;geosite:netflix&#10;*.example.com"
-                  />
-                </CsFormItem>
-
-                <CsFormItem label="IP 段匹配（每行一条）">
-                  <CsInput
-                    v-model="form.ip"
-                    type="textarea"
-                    :rows="3"
-                    class="cs-text-mono"
-                    placeholder="geoip:private&#10;geoip:cn&#10;8.8.8.8"
-                  />
-                </CsFormItem>
-
-                <CsColumnLayout :columns="2">
-                  <CsFormItem label="目标端口">
-                    <CsInput v-model="form.port" class="cs-text-mono" placeholder="如 443 或 80,443" />
-                  </CsFormItem>
-                  <CsFormItem label="传输层网络">
-                    <CsSelect v-model="form.network" :options="networkOptions" clearable placeholder="全部网络" />
-                  </CsFormItem>
-                </CsColumnLayout>
-
-                <CsFormItem label="限定来源入站">
+            <CsSpaceBetween size="m">
+              <CsColumnLayout :columns="2">
+                <CsFormItem label="目标出站">
                   <CsSelect
-                    v-model="selectedInboundTags"
-                    :options="inboundTagOptions"
-                    :disabled="isDerived"
-                    multiple
+                    v-model="form.outbound_tag"
+                    :options="outboundTagOptions"
                     filterable
                     allow-create
-                    placeholder="默认匹配全部入站流量"
+                    placeholder="请选择转发到的出站"
                   />
-                  <span v-if="isDerived" class="cs-text-secondary field-hint">
-                    Tunnel 派生规则的来源入站由 Tunnel 入站本身维护，已锁定不可更改
-                  </span>
                 </CsFormItem>
-              </CsSpaceBetween>
-            </CsContainer>
 
-            <!-- ===== 右栏：路由目标与控制 ===== -->
-            <CsSpaceBetween size="m">
-              <CsContainer header="2. 转发目标与属性">
-                <template #actions>
-                  <CsSpaceBetween direction="horizontal" size="xs" align-items="center">
-                    <span class="cs-text-secondary">生效此规则</span>
-                    <CsToggle v-model="form.enabled" :disabled="isDerived" />
-                  </CsSpaceBetween>
-                </template>
+                <CsFormItem>
+                  <template #label>
+                    规则优先级
+                    <TipIcon content="数值越小越先匹配。Xray 按优先级从上至下检索，首条完全满足「协议嗅探 / 域名 / IP / 端口」的规则即决定出站走向。" />
+                  </template>
+                  <CsInputNumber v-model="form.priority" :min="0" />
+                </CsFormItem>
+              </CsColumnLayout>
 
-                <CsSpaceBetween size="m">
-                  <CsFormItem label="目标出站">
-                    <CsSelect
-                      v-model="form.outbound_tag"
-                      :options="outboundTagOptions"
-                      filterable
-                      allow-create
-                      placeholder="请选择转发到的出站"
-                    />
-                  </CsFormItem>
-
-                  <CsFormItem>
-                    <template #label>
-                      规则优先级
-                      <TipIcon content="数值越小越先匹配。Xray 按优先级从上至下检索，首条完全满足「协议嗅探 / 域名 / IP / 端口」的规则即决定出站走向。" />
-                    </template>
-                    <CsInputNumber v-model="form.priority" :min="0" />
-                  </CsFormItem>
-
-                  <CsFormItem label="备注">
-                    <CsInput v-model="form.remark" placeholder="如 大陆域名直连 / 屏蔽 BT 下载" />
-                  </CsFormItem>
-                </CsSpaceBetween>
-              </CsContainer>
+              <CsFormItem label="备注">
+                <CsInput v-model="form.remark" placeholder="如 大陆域名直连 / 屏蔽 BT 下载" />
+              </CsFormItem>
             </CsSpaceBetween>
-          </CsColumnLayout>
+          </CsContainer>
+
+          <!-- ===== 2. 流量匹配条件 ===== -->
+          <CsContainer header="2. 流量匹配条件">
+            <CsSpaceBetween size="m">
+              <CsFormItem label="协议嗅探">
+                <CsCheckboxGroup
+                  v-model="selectedProtocols"
+                  :options="protocolOptions"
+                  @change="onProtocolsChange"
+                />
+              </CsFormItem>
+
+              <CsFormItem label="域名匹配（每行一条）">
+                <CsInput
+                  v-model="form.domain"
+                  type="textarea"
+                  :rows="3"
+                  class="cs-text-mono"
+                  placeholder="geosite:cn&#10;geosite:netflix&#10;*.example.com"
+                />
+              </CsFormItem>
+
+              <CsFormItem label="IP 段匹配（每行一条）">
+                <CsInput
+                  v-model="form.ip"
+                  type="textarea"
+                  :rows="3"
+                  class="cs-text-mono"
+                  placeholder="geoip:private&#10;geoip:cn&#10;8.8.8.8"
+                />
+              </CsFormItem>
+
+              <CsColumnLayout :columns="2">
+                <CsFormItem label="目标端口">
+                  <CsInput v-model="form.port" class="cs-text-mono" placeholder="如 443 或 80,443" />
+                </CsFormItem>
+                <CsFormItem label="传输层网络">
+                  <CsSelect v-model="form.network" :options="networkOptions" clearable placeholder="全部网络" />
+                </CsFormItem>
+              </CsColumnLayout>
+
+              <CsFormItem label="限定来源入站">
+                <CsSelect
+                  v-model="selectedInboundTags"
+                  :options="inboundTagOptions"
+                  :disabled="isDerived"
+                  multiple
+                  filterable
+                  allow-create
+                  placeholder="默认匹配全部入站流量"
+                />
+                <span v-if="isDerived" class="cs-text-secondary field-hint">
+                  Tunnel 派生规则的来源入站由 Tunnel 入站本身维护，已锁定不可更改
+                </span>
+              </CsFormItem>
+            </CsSpaceBetween>
+          </CsContainer>
 
           <!-- ===== 高级：自定义 Rule JSON ===== -->
           <CsExpandableSection
@@ -429,26 +445,28 @@ function closeEditor() {
     </CsSpaceBetween>
 
     <template #footer>
-      <div class="modal-footer">
-        <div class="modal-footer-left">
+      <div class="drawer-footer">
+        <div>
           <CsButton
             v-if="rule && !isDerived"
             variant="danger-outline"
             icon-name="remove"
             :loading="deleting"
+            :disabled="saving"
             @click="removeRule"
           >
             删除规则
           </CsButton>
-          <span class="cs-text-secondary footer-hint">保存后主控自动编译并推送到服务器</span>
         </div>
-        <CsSpaceBetween direction="horizontal" size="xs">
-          <CsButton @click="closeEditor">取消</CsButton>
-          <CsButton variant="primary" :loading="saving" icon-name="check" @click="save">保存规则</CsButton>
+        <CsSpaceBetween direction="horizontal" size="xs" align-items="center">
+          <CsButton :disabled="saving || deleting" @click="closeEditor">取消</CsButton>
+          <CsButton variant="primary" :loading="saving" :disabled="deleting" icon-name="check" @click="save">
+            保存规则
+          </CsButton>
         </CsSpaceBetween>
       </div>
     </template>
-  </CsModal>
+  </CsDrawer>
 </template>
 
 <style scoped lang="scss">
@@ -479,18 +497,11 @@ function closeEditor() {
   display: block;
   font-size: 12px;
 }
-.modal-footer {
+.drawer-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-}
-.modal-footer-left {
-  display: flex;
-  align-items: center;
   gap: 12px;
-}
-.footer-hint {
-  font-size: 12px;
+  width: 100%;
 }
 </style>

@@ -62,10 +62,7 @@ const editorModel = computed(() => serializeInboundForEditor(inbound.value))
 useAdminBreadcrumbs(
   computed(() => {
     if (isEdit.value) {
-      return [
-        { text: inbound.value?.tag || `入站 #${inboundId.value}` },
-        { text: '编辑' },
-      ]
+      return [{ text: `编辑：${inbound.value?.tag || `入站 #${inboundId.value}`}` }]
     }
     return [{ text: '新建入站' }]
   }),

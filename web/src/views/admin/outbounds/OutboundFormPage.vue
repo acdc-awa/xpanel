@@ -49,10 +49,7 @@ const serverOptions = computed(() =>
 useAdminBreadcrumbs(
   computed(() => {
     if (isEdit.value) {
-      return [
-        { text: outbound.value?.tag || `出站 #${routeOutboundId.value}` },
-        { text: '编辑' },
-      ]
+      return [{ text: `编辑：${outbound.value?.tag || `出站 #${routeOutboundId.value}`}` }]
     }
     return [{ text: '新建出站' }]
   }),

@@ -655,15 +655,14 @@ onMounted(async () => {
         </template>
       </CsTabs>
 
-      <!-- 路由规则编辑器（自管 dialog） -->
+      <!-- 路由规则编辑器（右侧停靠抽屉） -->
       <RoutingRuleEditor
-        v-if="ruleEditorOpen"
+        v-model:visible="ruleEditorOpen"
         :server-id="serverFilter ?? 0"
         :rule="ruleEditing"
         :outbound-tags="outboundTags"
         :inbound-tags="inboundTags"
         @saved="loadRouting"
-        @close="ruleEditorOpen = false"
       />
     </template>
 
