@@ -17,10 +17,14 @@ import { errMsg } from '@/api/http'
 import { formatAxisTime } from '@/utils/timezone'
 import type { ServerMetricsData } from '@/api/types'
 
-const props = defineProps<{
-  serverId: number
-  active: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    serverId: number
+    active: boolean
+    columns?: 1 | 2
+  }>(),
+  { columns: 2 },
+)
 
 const range = ref<'1h' | '6h' | '24h' | '7d' | '30d'>('1h')
 const loading = ref(false)
@@ -75,14 +79,10 @@ const netSeries = computed<LineSeries[]>(() => {
   ]
 })
 
-const cpuSeries = computed<LineSeries[]>(() => {
-  const data = metricsData.value
-  return [lineSeries('CPU 使用率', PALETTE.green, data?.cpu, percent)]
-})
-
-const memSeries = computed<LineSeries[]>(() => {
+const resourceSeries = computed<LineSeries[]>(() => {
   const data = metricsData.value
   return [
+    lineSeries('CPU', PALETTE.green, data?.cpu, percent),
     lineSeries('内存', PALETTE.pink, data?.mem_percent, percent),
     lineSeries('磁盘', PALETTE.orange, data?.disk_percent, percent),
   ]
@@ -200,8 +200,8 @@ onUnmounted(stopTimer)
       <CsButton icon-name="refresh" :loading="loading" @click="loadData()">刷新</CsButton>
     </div>
 
-    <CsColumnLayout :columns="2">
-      <CsContainer>
+    <CsColumnLayout :columns="columns">
+      <CsContainer fit-height>
         <template #header>
           <CsHeader variant="h2">
             网络速率
@@ -223,46 +223,29 @@ onUnmounted(stopTimer)
         />
       </CsContainer>
 
-      <CsContainer>
-        <template #header>
-          <CsHeader variant="h2">CPU 使用率</CsHeader>
-        </template>
-        <CsLineChart
-          class="chart-box"
-          :series="cpuSeries"
-          :height="220"
-          :loading="loading"
-          legend-align="center"
-          y-title="%"
-          :y-tick-formatter="formatPercentTick"
-          aria-label="CPU 使用率"
-          empty-text="暂无监控数据"
-        />
-      </CsContainer>
-
-      <CsContainer>
+      <CsContainer fit-height>
         <template #header>
           <CsHeader variant="h2">
-            内存与磁盘
+            系统资源占用
             <template #info>
-              <TipIcon content="磁盘统计的是根分区（/）的用量。" />
+              <TipIcon content="CPU、内存与根分区（/）磁盘的实时使用率（%）。" />
             </template>
           </CsHeader>
         </template>
         <CsLineChart
           class="chart-box"
-          :series="memSeries"
+          :series="resourceSeries"
           :height="220"
           :loading="loading"
           legend-align="center"
           y-title="%"
           :y-tick-formatter="formatPercentTick"
-          aria-label="内存与磁盘"
+          aria-label="系统资源占用"
           empty-text="暂无监控数据"
         />
       </CsContainer>
 
-      <CsContainer>
+      <CsContainer fit-height>
         <template #header>
           <CsHeader variant="h2">
             TCP/UDP 连接数
@@ -283,29 +266,29 @@ onUnmounted(stopTimer)
           empty-text="暂无连接数数据"
         />
       </CsContainer>
-    </CsColumnLayout>
 
-    <CsContainer>
-      <template #header>
-        <CsHeader variant="h2">
-          在线用户数
-          <template #info>
-            <TipIcon content="来自 xray 在线统计，同一用户的多个入站连接合并计数。" />
-          </template>
-        </CsHeader>
-      </template>
-      <CsLineChart
-        class="chart-box"
-        :series="userSeries"
-        :height="220"
-        :loading="loading"
-        legend-align="center"
-        y-title="人"
-        :y-tick-formatter="formatCountTick"
-        aria-label="在线用户数"
-        empty-text="暂无监控数据"
-      />
-    </CsContainer>
+      <CsContainer fit-height>
+        <template #header>
+          <CsHeader variant="h2">
+            在线用户数
+            <template #info>
+              <TipIcon content="来自 xray 在线统计，同一用户的多个入站连接合并计数。" />
+            </template>
+          </CsHeader>
+        </template>
+        <CsLineChart
+          class="chart-box"
+          :series="userSeries"
+          :height="220"
+          :loading="loading"
+          legend-align="center"
+          y-title="人"
+          :y-tick-formatter="formatCountTick"
+          aria-label="在线用户数"
+          empty-text="暂无监控数据"
+        />
+      </CsContainer>
+    </CsColumnLayout>
   </CsSpaceBetween>
 </template>
 

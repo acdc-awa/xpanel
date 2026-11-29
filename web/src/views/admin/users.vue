@@ -1,19 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { MQ, useMediaQuery } from '@/utils/media'
 import { toast, messageBox } from '@acdc-awa/cloudscape-vue'
 import {
-  CsAlert,
   CsBadge,
   CsButton,
   CsCheckbox,
   CsContainer,
-  CsDatePicker,
-  CsForm,
-  CsFormItem,
   CsInput,
-  CsModal,
   CsPage,
   CsPaginationBar,
   CsProgressRing,
@@ -24,7 +18,6 @@ import {
 import type { TableColumn } from '@acdc-awa/cloudscape-vue'
 import {
   getUsers,
-  createUser,
   toggleUser,
   getPlans,
   getPermissionGroups,
@@ -36,6 +29,7 @@ import type { AdminUser } from '@/api/types'
 import { formatBytes, formatMoney } from '@/utils/format'
 import { formatDateTime } from '@/utils/timezone'
 import { useAuthStore } from '@/stores/auth'
+import UserDrawer from './users/UserDrawer.vue'
 
 const list = ref<AdminUser[]>([])
 const total = ref(0)
@@ -69,19 +63,6 @@ async function loadAuxData() {
 function planName(id: number) {
   return plans.value.find((p) => p.id === id)?.name ?? (id ? `#${id}` : '无套餐')
 }
-
-const router = useRouter()
-
-// 新建用户只需名称，不展示权限组副标题
-const newUserPlanOptions = computed(() => [
-  { label: '无套餐', value: 0 },
-  ...plans.value.map((p) => ({ label: p.name, value: p.id })),
-])
-
-const newUserGroupOptions = computed(() => [
-  { label: '跟随套餐', value: 0 },
-  ...permissionGroups.value.map((g) => ({ label: g.name, value: g.id })),
-])
 
 const statusFilterOptions = [
   { label: '全部状态', value: '' },
@@ -203,74 +184,21 @@ function fmtTime(t: string | null) {
   return formatDateTime(t, '—')
 }
 
-// ---- 时间快捷设定（新建用户弹窗） ----
-function addNewUserQuickExpire(days: number) {
-  const base = newUserForm.expire_at ? new Date(newUserForm.expire_at) : new Date()
-  const start = base.getTime() < Date.now() ? new Date() : base
-  start.setDate(start.getDate() + days)
-  newUserForm.expire_at = start.toISOString()
-}
+// ---- 抽屉：新建 / 编辑用户 ----
+const drawerVisible = ref(false)
+const drawerMode = ref<'create' | 'edit'>('edit')
+const drawerUserId = ref<number | null>(null)
 
-function clearNewUserExpire() {
-  newUserForm.expire_at = ''
-}
-
-// ---- 跳转用户详情页 ----
 function openDetail(row: AdminUser) {
-  void router.push({ name: 'admin.user-detail', params: { id: row.id } })
+  drawerMode.value = 'edit'
+  drawerUserId.value = row.id
+  drawerVisible.value = true
 }
 
-// ---- 手动创建用户 ----
-const newUserOpen = ref(false)
-const newUserForm = reactive({
-  email: '',
-  password: '',
-  plan_id: 0,
-  permission_group_id: 0,
-  expire_at: '',
-  remark: '',
-})
-const newUserCreating = ref(false)
-const newUserResult = ref<{ uuid: string; email: string } | null>(null)
-
-async function submitNewUser() {
-  if (!newUserForm.email || !newUserForm.password) {
-    toast.warning('请填写邮箱与密码')
-    return
-  }
-  newUserCreating.value = true
-  try {
-    const payload = {
-      email: newUserForm.email,
-      password: newUserForm.password,
-      plan_id: newUserForm.plan_id || undefined,
-      permission_group_id: newUserForm.permission_group_id || undefined,
-      expire_at: newUserForm.expire_at || undefined,
-      remark: newUserForm.remark.trim() || undefined,
-    }
-    const { data } = await createUser(payload)
-    if (data.code === 0) {
-      newUserResult.value = { uuid: data.data.uuid, email: data.data.email }
-      newUserForm.email = ''
-      newUserForm.password = ''
-      newUserForm.plan_id = 0
-      newUserForm.permission_group_id = 0
-      newUserForm.expire_at = ''
-      newUserForm.remark = ''
-      load()
-    } else {
-      toast.error(data.message)
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '创建失败'))
-  } finally {
-    newUserCreating.value = false
-  }
-}
-
-function closeNewUser() {
-  newUserOpen.value = false
-  newUserResult.value = null
+function openCreate() {
+  drawerMode.value = 'create'
+  drawerUserId.value = null
+  drawerVisible.value = true
 }
 
 // ---- 自我守卫（2026-09-04）：管理员不能封禁自己，前端直接禁用封禁触点 ----
@@ -278,11 +206,6 @@ const authStore = useAuthStore()
 const currentUserId = computed(() => authStore.user?.id ?? 0)
 function isSelf(row: { id: number }) {
   return row.id === currentUserId.value
-}
-
-function copyText(text: string, label: string) {
-  navigator.clipboard.writeText(text)
-  toast.success(`${label}已复制到剪贴板`)
 }
 
 // ---- 批量操作与 CSV 导出（显式进入多选模式） ----
@@ -486,7 +409,7 @@ const tableColumns = computed<TableColumn[]>(() => {
         <template v-if="!selectMode">
           <CsButton icon-name="check" @click="enterSelectMode">批量操作</CsButton>
           <CsButton icon-name="download" @click="exportCSV">导出 CSV</CsButton>
-          <CsButton variant="primary" icon-name="add-plus" @click="newUserOpen = true">新增用户</CsButton>
+          <CsButton variant="primary" icon-name="add-plus" @click="openCreate">新增用户</CsButton>
         </template>
         <template v-else>
           <span class="select-count">已选 {{ selected.length }} 项</span>
@@ -614,303 +537,21 @@ const tableColumns = computed<TableColumn[]>(() => {
       </template>
     </CsContainer>
 
-    <!-- 手动创建用户弹窗 -->
-    <CsModal v-model:visible="newUserOpen" header="新建用户" size="medium" scrollable @close="closeNewUser" :close-on-click-overlay="false">
-      <template v-if="!newUserResult">
-        <CsForm label-position="top">
-          <CsFormItem label="邮箱">
-            <CsInput v-model="newUserForm.email" placeholder="user@example.com" />
-          </CsFormItem>
-          <CsFormItem label="密码">
-            <CsInput v-model="newUserForm.password" type="password" show-password placeholder="至少 8 位" />
-          </CsFormItem>
-          <div class="form-grid-2">
-            <CsFormItem label="初始套餐（选填）">
-              <CsSelect v-model="newUserForm.plan_id" style="width: 100%" placeholder="选择套餐" :options="newUserPlanOptions" />
-            </CsFormItem>
-            <CsFormItem label="权限组（选填）">
-              <CsSelect v-model="newUserForm.permission_group_id" style="width: 100%" placeholder="跟随套餐" :options="newUserGroupOptions" />
-            </CsFormItem>
-          </div>
-          <CsFormItem label="到期时间（选填）">
-            <CsDatePicker
-              v-model="newUserForm.expire_at"
-              type="datetime"
-              placeholder="留空表示永不过期"
-              value-format="YYYY-MM-DDTHH:mm:ssZ"
-              style="width: 100%"
-            />
-            <div class="quick-expire-bar">
-              <span class="quick-label">快捷设定：</span>
-              <CsButton @click="addNewUserQuickExpire(30)">+1个月</CsButton>
-              <CsButton @click="addNewUserQuickExpire(90)">+1季度</CsButton>
-              <CsButton @click="addNewUserQuickExpire(180)">+半年</CsButton>
-              <CsButton @click="addNewUserQuickExpire(365)">+1年</CsButton>
-              <CsButton @click="clearNewUserExpire">清空</CsButton>
-            </div>
-          </CsFormItem>
-          <CsFormItem label="备注（选填）">
-            <CsInput
-              v-model="newUserForm.remark"
-              type="textarea"
-              :rows="2"
-              :maxlength="255"
-              show-word-limit
-              placeholder="仅管理员可见，如渠道来源、联系信息等"
-            />
-          </CsFormItem>
-        </CsForm>
-      </template>
-      <template v-else>
-        <CsAlert type="success" header="用户已创建" style="margin-bottom: 12px" />
-        <div class="secret-box">
-          <div class="secret-row">
-            <span class="k">邮箱</span>
-            <code>{{ newUserResult.email }}</code>
-          </div>
-          <div class="secret-row">
-            <span class="k">UUID</span>
-            <code>{{ newUserResult.uuid }}</code>
-            <CsButton variant="inline-icon" icon-name="copy" aria-label="复制 UUID" @click="copyText(newUserResult.uuid, 'UUID')" />
-          </div>
-          <p class="cs-text-secondary" style="margin: 0; font-size: 12px">UUID 已生成，用户购买套餐或由管理员分配权限组后即可生效使用节点。</p>
-        </div>
-      </template>
-      <template #footer>
-        <template v-if="!newUserResult">
-          <CsButton @click="newUserOpen = false">取消</CsButton>
-          <CsButton variant="primary" :loading="newUserCreating" @click="submitNewUser">创建</CsButton>
-        </template>
-        <template v-else>
-          <CsButton variant="primary" @click="closeNewUser">完成</CsButton>
-        </template>
-      </template>
-    </CsModal>
+    <!-- 新建 / 编辑用户抽屉 -->
+    <UserDrawer
+      v-model:visible="drawerVisible"
+      :mode="drawerMode"
+      :user-id="drawerUserId"
+      :plans="plans"
+      :permission-groups="permissionGroups"
+      @saved="load"
+      @deleted="load"
+      @updated="load"
+    />
   </CsPage>
 </template>
 
 <style scoped lang="scss">
-.user-summary {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 24px;
-  background: var(--color-background-cell-shaded-twxsbz);
-  border: 1px solid var(--color-border-divider-default-diwd4w);
-  border-radius: 8px;
-  padding: 12px 16px;
-  margin-bottom: 14px;
-}
-
-.sum-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  font-size: 13px;
-}
-
-.sum-label {
-  flex: none;
-  font-size: 12px;
-  color: var(--color-text-body-secondary-66ygbb);
-}
-
-.sum-value {
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--color-text-body-default-b2us04);
-  text-align: end;
-
-  code {
-    font-size: 12px;
-  }
-}
-
-/* 值里带操作按钮时横向排布；按钮与固定标签不收缩，需要截断的文本使用 .sum-truncate */
-.sum-inline {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-
-  > :deep([class*='awsui_button_']) {
-    flex: none;
-  }
-}
-
-.sum-truncate {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sum-id {
-  flex: none;
-  font-family: var(--font-family-monospace, ui-monospace, Menlo, Consolas, monospace);
-  font-size: 12px;
-  color: var(--color-text-body-secondary-66ygbb);
-}
-
-.balance-text {
-  font-weight: 700;
-  color: var(--color-text-status-success-1i2jf8, #00802f);
-}
-
-.edit-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.edit-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--color-border-divider-default-diwd4w);
-  border-radius: 8px;
-  background: var(--color-background-container-content-mjfil9, transparent);
-
-  :deep(.cs-form-item) {
-    margin-block-end: 0;
-  }
-}
-
-.edit-section-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text-body-default-b2us04);
-}
-
-.form-grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 16px;
-}
-
-.detail-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  /* 占满 footer 宽度，左侧危险动作与右侧主操作才能分列两端 */
-  width: 100%;
-}
-
-.detail-footer-left,
-.detail-footer-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.secret-box {
-  background: var(--color-background-cell-shaded-twxsbz);
-  border-radius: var(--border-radius-input-k1q34z);
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.secret-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 13px;
-}
-.secret-row .k {
-  color: var(--color-text-body-secondary-66ygbb);
-}
-.secret-row code {
-  font-size: 12px;
-}
-.adjust-header {
-  background: var(--color-background-cell-shaded-twxsbz);
-  border-radius: 8px;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
-}
-.adjust-header .user-meta {
-  display: flex;
-  justify-content: space-between;
-}
-
-.sub-info-body .user-meta {
-  display: flex;
-  gap: 8px;
-  font-size: 13px;
-  .k {
-    color: var(--color-text-body-secondary-66ygbb);
-    flex: none;
-  }
-  .v {
-    flex: 1;
-    min-width: 0;
-    word-break: break-all; // 长邮箱/长 URL 换行，防止溢出弹窗被裁切
-  }
-}
-.sub-url-row {
-  display: flex;
-  gap: 8px;
-  width: 100%;
-  :deep(.cs-input-root) {
-    flex: 1;
-    min-width: 0; // 弹性收缩，保证复制按钮在窄屏下不被挤出弹窗
-  }
-}
-.autorenew-admin-grid {
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 12px;
-}
-
-.autorenew-admin-card {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--color-border-divider-default-diwd4w);
-  border-radius: 8px;
-  background: var(--color-background-cell-shaded-twxsbz);
-}
-
-.autorenew-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-body-default-b2us04);
-}
-
-.autorenew-desc {
-  font-size: 12px;
-  color: var(--color-text-body-secondary-66ygbb);
-}
-
-.quick-expire-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  flex-wrap: wrap;
-}
-
-.quick-label {
-  font-size: 12px;
-  color: var(--color-text-body-secondary-66ygbb);
-  margin-right: 2px;
-}
-
 /* ================= 用户表格与工具栏 ================= */
 .filter-search {
   width: 220px;
@@ -1039,12 +680,6 @@ const tableColumns = computed<TableColumn[]>(() => {
     flex-wrap: wrap;
     inline-size: 100%;
     gap: 6px;
-  }
-
-  .user-summary,
-  .form-grid-2,
-  .autorenew-admin-grid {
-    grid-template-columns: 1fr;
   }
 }
 </style>

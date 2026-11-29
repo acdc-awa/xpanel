@@ -207,11 +207,6 @@ watch(
   { immediate: true },
 )
 
-function goEdit() {
-  if (!server.value) return
-  void router.push({ name: 'admin.server-edit', params: { id: server.value.id } })
-}
-
 function goInbounds() {
   if (!server.value) return
   void router.push({ path: '/admin/nodes', query: { server_id: server.value.id } })
@@ -347,7 +342,6 @@ async function handleAction(detail: ButtonDropdownItemClickDetail) {
             <CsSpaceBetween direction="horizontal" size="xs">
               <CsButton icon-name="refresh" :loading="refreshing" @click="refreshAll">刷新</CsButton>
               <CsButtonDropdown :items="actionItems" @item-click="handleAction">操作</CsButtonDropdown>
-              <CsButton variant="primary" @click="goEdit">编辑</CsButton>
             </CsSpaceBetween>
           </template>
         </CsHeader>
@@ -413,6 +407,7 @@ async function handleAction(detail: ButtonDropdownItemClickDetail) {
             :server="server"
             :status-data="statusData"
             :status-loading="statusLoading"
+            @saved="refreshAll"
           />
         </div>
         <div v-show="activeTab === 'metrics'">

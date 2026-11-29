@@ -286,10 +286,30 @@ const contentType = computed<AppLayoutContentType>(() => {
   return route.path === '/admin/dashboard' ? 'dashboard' : 'default'
 })
 
-/** 路由级宽度：`meta.contentWidth = 'full'` 用满导航右侧的剩余宽度（画布/大表格用）。 */
-const contentMaxWidth = computed<'full' | undefined>(() =>
-  route.meta.contentWidth === 'full' ? 'full' : undefined
-)
+const CONTENT_WIDTH_PRESETS = {
+  narrow: 1040,
+  default: 1280,
+  full: 'full',
+} as const
+
+type ContentWidthPreset = keyof typeof CONTENT_WIDTH_PRESETS
+
+/**
+ * 路由级内容区宽度模板：
+ * - `narrow` (1040px)：详情页、独立表单页、系统设置（对齐 AWS Lightsail 居中阅读流）
+ * - `default` (1280px)：列表、表格、仪表盘
+ * - `full` (100%)：画布类页面（如路由拓扑）
+ * - 也支持直接传具体数字 px；未显式指定时，`contentType === 'form'` 自动走 `narrow`，其余走 `default`。
+ */
+const contentMaxWidth = computed<number | 'full'>(() => {
+  const raw = route.meta.contentWidth as ContentWidthPreset | number | undefined
+  if (typeof raw === 'number' && raw > 0) return raw
+  if (typeof raw === 'string' && raw in CONTENT_WIDTH_PRESETS) {
+    return CONTENT_WIDTH_PRESETS[raw as ContentWidthPreset]
+  }
+  if (route.meta.contentType === 'form') return CONTENT_WIDTH_PRESETS.narrow
+  return CONTENT_WIDTH_PRESETS.default
+})
 
 // 顶栏已全尺寸固定为 56px（外加 1px 底边共 57px）；仍保留 ResizeObserver
 // 同步实际渲染高度，以兼容浏览器缩放下的像素取整并避免应用栏之间露出缝隙。

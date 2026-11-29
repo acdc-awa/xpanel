@@ -330,3 +330,17 @@ onUnmounted(() => {
   }
 }
 </style>
+
+<style>
+/* 单列移动端模式下，fit-content 图表卡片不能被 flex: 1 (basis: 0%) + min-block-size: 0 压成 0px */
+.cs-board-single-col .dashboard-board-item.is-fit-content [class*='content-fit-height'] {
+  flex: 0 0 auto !important;
+  block-size: 240px !important;
+  min-block-size: 240px !important;
+}
+
+.cs-board-single-col .dashboard-board-item.is-fit-content [class*='content-inner'] {
+  flex: 1 1 auto !important;
+  block-size: 100% !important;
+}
+</style>

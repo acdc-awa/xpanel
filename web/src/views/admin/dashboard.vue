@@ -1,19 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   CsAlert,
   CsBadge,
   CsBox,
   CsButton,
   CsContainer,
+  CsDrawer,
   CsHeader,
-  CsModal,
   CsSelect,
   CsSpaceBetween,
   CsStatusIndicator,
+  CsTabs,
   messageBox,
   toast,
   type AppLayoutDrawer,
+  type TabItem,
 } from '@acdc-awa/cloudscape-vue'
 import {
   CsBoard,
@@ -26,7 +29,7 @@ import type { RankPeriod } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import type { DashboardData, ServerMatrixItem } from '@/api/types'
 import { useAdminDrawers } from '@/composables/useAdminDrawers'
-import ServerMetricsDrawer from './servers/ServerMetricsDrawer.vue'
+import ServerMetricsTab from './servers/settings/ServerMetricsTab.vue'
 import OnlineUsersPanel from './servers/OnlineUsersPanel.vue'
 import {
   BOARD_I18N_STRINGS,
@@ -89,9 +92,16 @@ function openWidgetPalette() {
   adminDrawers?.openDrawer('widget-palette')
 }
 
-// 抽屉监控
-const metricsOpen = ref(false)
-const selectedServer = ref<ServerMatrixItem | null>(null)
+const router = useRouter()
+
+// 统一服务器监测抽屉（历史监控 + 在线用户）
+const inspectOpen = ref(false)
+const inspectServer = ref<ServerMatrixItem | null>(null)
+const inspectTab = ref<'metrics' | 'online'>('metrics')
+const inspectTabs: TabItem[] = [
+  { id: 'metrics', label: '历史监控' },
+  { id: 'online', label: '在线用户' },
+]
 
 // 集群整体健康度计算
 const onlineServersCount = computed(() => dashData.value?.summary.online_servers || 0)
@@ -101,28 +111,34 @@ const isClusterHealthy = computed(() => {
   return onlineServersCount.value === totalServersCount.value
 })
 
-// 在线用户弹窗
-const onlineDialogOpen = ref(false)
-const onlineServer = ref<ServerMatrixItem | null>(null)
-
-function closeOnlineUsers() {
-  onlineDialogOpen.value = false
-  onlineServer.value = null
+function closeInspectDrawer() {
+  inspectOpen.value = false
+  inspectServer.value = null
 }
 
-// 无论通过遮罩、Esc 还是按钮关闭，都清空 onlineServer，避免面板在后台持续 3 秒轮询
-watch(onlineDialogOpen, (open) => {
-  if (!open) onlineServer.value = null
+// 无论通过 Esc、关闭按钮还是切页关闭，都清空 inspectServer，避免子面板在后台继续轮询
+watch(inspectOpen, (open) => {
+  if (!open) inspectServer.value = null
 })
 
 function openOnlineUsers(s: ServerMatrixItem) {
-  onlineServer.value = s
-  onlineDialogOpen.value = true
+  inspectServer.value = s
+  inspectTab.value = 'online'
+  inspectOpen.value = true
 }
 
 function openServerMetrics(s: ServerMatrixItem) {
-  selectedServer.value = s
-  metricsOpen.value = true
+  inspectServer.value = s
+  inspectTab.value = 'metrics'
+  inspectOpen.value = true
+}
+
+function goServerDetail() {
+  if (!inspectServer.value) return
+  const id = inspectServer.value.id
+  const tab = inspectTab.value
+  closeInspectDrawer()
+  void router.push({ name: 'admin.server-detail', params: { id }, query: { tab } })
 }
 
 // 布局变更与管理事件处理
@@ -494,24 +510,32 @@ onUnmounted(() => {
         </template>
       </CsBoard>
 
-      <ServerMetricsDrawer
-        v-model="metricsOpen"
-        :server-id="selectedServer?.id || 0"
-        :server-name="selectedServer?.name || ''"
-      />
-
-      <CsModal
-        v-model:visible="onlineDialogOpen"
-        :header="onlineServer ? `在线用户名单：${onlineServer.name}` : '在线用户名单'"
-        size="large"
-        scrollable
-        @close="closeOnlineUsers"
+      <CsDrawer
+        v-model:visible="inspectOpen"
+        :header="inspectServer ? `服务器监测：${inspectServer.name}` : '服务器监测'"
+        :size="680"
+        mode="docked"
       >
-        <OnlineUsersPanel v-if="onlineDialogOpen && onlineServer" :server-id="onlineServer.id" />
+        <CsTabs v-if="inspectOpen && inspectServer" v-model="inspectTab" :tabs="inspectTabs">
+          <div v-show="inspectTab === 'metrics'">
+            <ServerMetricsTab
+              :server-id="inspectServer.id"
+              :active="inspectOpen && inspectTab === 'metrics'"
+              :columns="1"
+            />
+          </div>
+          <div v-if="inspectTab === 'online'">
+            <OnlineUsersPanel :server-id="inspectServer.id" boxed />
+          </div>
+        </CsTabs>
+
         <template #footer>
-          <CsButton @click="closeOnlineUsers">关闭</CsButton>
+          <div class="inspect-drawer-footer">
+            <CsButton variant="link" icon-name="external" @click="goServerDetail">查看完整服务器详情</CsButton>
+            <CsButton @click="closeInspectDrawer">关闭</CsButton>
+          </div>
         </template>
-      </CsModal>
+      </CsDrawer>
     </CsSpaceBetween>
 
     <Teleport
@@ -652,6 +676,14 @@ onUnmounted(() => {
 
 .palette-board-item :deep([class*='awsui_settings_9ckv7']) {
   white-space: nowrap;
+}
+
+.inspect-drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  inline-size: 100%;
 }
 
 @media (max-width: $bp-tablet-max) {
