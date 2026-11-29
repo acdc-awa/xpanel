@@ -67,18 +67,6 @@ export const adminRoutes: RouteRecordRaw[] = [
         meta: { title: '出站管理' },
       },
       {
-        path: 'outbounds/create',
-        name: 'admin.outbound-create',
-        component: () => import('@/views/admin/outbounds/OutboundFormPage.vue'),
-        meta: { title: '新建出站', contentType: 'form' },
-      },
-      {
-        path: 'outbounds/:serverId/:id/edit',
-        name: 'admin.outbound-edit',
-        component: () => import('@/views/admin/outbounds/OutboundFormPage.vue'),
-        meta: { title: '编辑出站', contentType: 'form' },
-      },
-      {
         path: 'routing',
         name: 'admin.routing',
         component: () => import('@/views/admin/routing.vue'),

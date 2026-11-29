@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import {
   CsAlert,
   CsButton,
@@ -32,10 +32,11 @@ import {
 } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { useAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
+import { usePageBack } from '@/composables/usePageBack'
+import PageBackButton from '@/components/base/PageBackButton.vue'
 import { DEFAULT_PLAN_MARKDOWN, renderPlanMarkdown } from '@/utils/markdown'
 
 const route = useRoute()
-const router = useRouter()
 
 const routePlanId = computed(() => Number(route.params.id) || 0)
 const isEdit = computed(() => routePlanId.value > 0)
@@ -78,8 +79,10 @@ const descPreviewHtml = computed(() =>
   }),
 )
 
+const { goBack, goAfterSave } = usePageBack('/admin/plans')
+
 function goBackToList() {
-  void router.push('/admin/plans')
+  goAfterSave()
 }
 
 function resetCreateForm() {
@@ -243,6 +246,7 @@ async function handleSubmit() {
 
     <CsForm v-else variant="full-page" @submit="handleSubmit">
       <template #header>
+        <PageBackButton fallback="/admin/plans" fallback-label="返回套餐管理" />
         <CsHeader
           variant="h1"
           :description="
@@ -379,7 +383,7 @@ async function handleSubmit() {
 
       <template #actions>
         <CsSpaceBetween direction="horizontal" size="xs">
-          <CsButton :disabled="saving" @click="goBackToList">取消</CsButton>
+          <CsButton :disabled="saving" @click="goBack">取消</CsButton>
           <CsButton variant="primary" :loading="saving" @click="handleSubmit">
             {{ isEdit ? '保存修改' : '创建套餐' }}
           </CsButton>

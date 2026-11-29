@@ -24,11 +24,15 @@ import TipIcon from '@/components/base/TipIcon.vue'
 import { getServers, updateServer, type NicQuotaDirection, type ServerItem } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { useAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
+import { usePageBack } from '@/composables/usePageBack'
+import PageBackButton from '@/components/base/PageBackButton.vue'
 
 const route = useRoute()
 const router = useRouter()
 
 const serverId = computed(() => Number(route.params.id) || 0)
+const detailRoute = () => ({ name: 'admin.server-detail', params: { id: serverId.value } })
+const { goBack, goAfterSave } = usePageBack(detailRoute)
 const server = ref<ServerItem | null>(null)
 const loading = ref(true)
 const notFound = ref(false)
@@ -170,7 +174,7 @@ async function loadServer() {
 watch(serverId, () => void loadServer(), { immediate: true })
 
 function cancel() {
-  void router.push({ name: 'admin.server-detail', params: { id: serverId.value } })
+  goBack()
 }
 
 async function save() {
@@ -209,7 +213,7 @@ async function save() {
     })
     if (data.code === 0) {
       toast.success('已保存')
-      void router.push({ name: 'admin.server-detail', params: { id: server.value.id } })
+      goAfterSave(detailRoute())
       return
     }
     errors.form = data.message || '保存失败'
@@ -235,6 +239,7 @@ async function save() {
 
     <CsForm v-else variant="full-page" :error-text="errors.form || undefined" @submit="save">
       <template #header>
+        <PageBackButton :fallback="detailRoute" fallback-label="返回服务器详情" />
         <CsHeader variant="h1" description="修改服务器的基础资料、对外展示方式以及计费与流量周期配置。">
           编辑服务器：{{ server.name }}
         </CsHeader>

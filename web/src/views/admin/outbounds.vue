@@ -30,6 +30,7 @@ import {
 } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { isReservedOutboundTag } from '@/utils/outbound'
+import OutboundDrawer from './outbounds/OutboundDrawer.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -170,19 +171,22 @@ async function refreshAll() {
   await reloadList()
 }
 
+const drawerOpen = ref(false)
+const editingOutbound = ref<ServerOutbound | null>(null)
+
 function openCreate() {
-  void router.push({
-    name: 'admin.outbound-create',
-    query: serverFilter.value ? { server_id: String(serverFilter.value) } : {},
-  })
+  if (!serverFilter.value) {
+    toast.warning('请先选择目标服务器')
+    return
+  }
+  editingOutbound.value = null
+  drawerOpen.value = true
 }
 
 function openEdit(row: EffectiveOutbound) {
   if (row.owner_inbound_id || !serverFilter.value) return
-  void router.push({
-    name: 'admin.outbound-edit',
-    params: { serverId: serverFilter.value, id: row.id },
-  })
+  editingOutbound.value = row
+  drawerOpen.value = true
 }
 
 async function toggleOutbound(row: EffectiveOutbound) {
@@ -239,6 +243,8 @@ function statusTooltip(row: EffectiveOutbound): string {
 let initialized = false
 watch(serverFilter, (v) => {
   if (!initialized) return
+  drawerOpen.value = false
+  editingOutbound.value = null
   syncServerQuery()
   if (!v) {
     outbounds.value = []
@@ -257,10 +263,13 @@ onMounted(async () => {
   syncServerQuery()
 
   if (route.query.create === '1') {
-    void router.replace({
-      name: 'admin.outbound-create',
-      query: serverFilter.value ? { server_id: String(serverFilter.value) } : {},
-    })
+    if (serverFilter.value) {
+      editingOutbound.value = null
+      drawerOpen.value = true
+    }
+    const nextQuery = { ...route.query }
+    delete nextQuery.create
+    void router.replace({ query: nextQuery })
   }
 })
 </script>
@@ -396,6 +405,15 @@ onMounted(async () => {
         </CsPaginationBar>
       </template>
     </CsContainer>
+
+    <!-- 新建/编辑出站（右侧停靠抽屉） -->
+    <OutboundDrawer
+      v-model:visible="drawerOpen"
+      :server-id="serverFilter ?? 0"
+      :outbound="editingOutbound"
+      @saved="reloadList"
+      @deleted="reloadList"
+    />
   </CsPage>
 </template>
 

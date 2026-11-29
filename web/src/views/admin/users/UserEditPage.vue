@@ -32,11 +32,15 @@ import {
 } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { useAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
+import { usePageBack } from '@/composables/usePageBack'
+import PageBackButton from '@/components/base/PageBackButton.vue'
 
 const route = useRoute()
 const router = useRouter()
 
 const userId = computed(() => Number(route.params.id) || 0)
+const detailRoute = () => ({ name: 'admin.user-detail', params: { id: userId.value } })
+const { goBack, goAfterSave } = usePageBack(detailRoute)
 const user = ref<AdminUser | null>(null)
 const plans = ref<Plan[]>([])
 const groups = ref<PermissionGroup[]>([])
@@ -139,7 +143,7 @@ async function loadAll() {
 watch(userId, () => void loadAll(), { immediate: true })
 
 function cancel() {
-  void router.push({ name: 'admin.user-detail', params: { id: userId.value } })
+  goBack()
 }
 
 async function save() {
@@ -173,7 +177,7 @@ async function save() {
     })
     if (data.code === 0) {
       toast.success('用户配置已更新')
-      void router.push({ name: 'admin.user-detail', params: { id: user.value.id } })
+      goAfterSave(detailRoute())
       return
     }
     errors.form = data.message || '保存失败'
@@ -199,6 +203,7 @@ async function save() {
 
     <CsForm v-else variant="full-page" :error-text="errors.form || undefined" @submit="save">
       <template #header>
+        <PageBackButton :fallback="detailRoute" fallback-label="返回用户详情" />
         <CsHeader variant="h1" description="编辑用户的登录账号、角色权限、套餐绑定及续费策略。">
           编辑用户：{{ user.email }}
         </CsHeader>

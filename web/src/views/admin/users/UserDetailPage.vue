@@ -43,6 +43,7 @@ import {
 import { adjustUserBalance } from '@/api/gift_card'
 import { errMsg } from '@/api/http'
 import { useAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
+import PageBackButton from '@/components/base/PageBackButton.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
 import { formatBytes, formatMoney } from '@/utils/format'
@@ -391,16 +392,19 @@ function handleAction(detail: ButtonDropdownItemClickDetail) {
     </CsContainer>
 
     <CsSpaceBetween v-else size="l">
-      <CsHeader variant="h1" :description="headerDescription">
-        {{ user.email }}
-        <template #actions>
-          <CsSpaceBetween direction="horizontal" size="xs">
-            <CsButton icon-name="refresh" :loading="refreshing" @click="refreshAll">刷新</CsButton>
-            <CsButtonDropdown :items="actionItems" @item-click="handleAction">操作</CsButtonDropdown>
-            <CsButton variant="primary" @click="goEdit">编辑</CsButton>
-          </CsSpaceBetween>
-        </template>
-      </CsHeader>
+      <div>
+        <PageBackButton fallback="/admin/users" fallback-label="返回用户管理" />
+        <CsHeader variant="h1" :description="headerDescription">
+          {{ user.email }}
+          <template #actions>
+            <CsSpaceBetween direction="horizontal" size="xs">
+              <CsButton icon-name="refresh" :loading="refreshing" @click="refreshAll">刷新</CsButton>
+              <CsButtonDropdown :items="actionItems" @item-click="handleAction">操作</CsButtonDropdown>
+              <CsButton variant="primary" @click="goEdit">编辑</CsButton>
+            </CsSpaceBetween>
+          </template>
+        </CsHeader>
+      </div>
 
       <CsContainer header="账户概览">
         <CsSpaceBetween size="m">

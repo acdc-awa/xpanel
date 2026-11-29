@@ -22,8 +22,11 @@ import TipIcon from '@/components/base/TipIcon.vue'
 import { createServer } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { useAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
+import { usePageBack } from '@/composables/usePageBack'
+import PageBackButton from '@/components/base/PageBackButton.vue'
 
 const router = useRouter()
+const { goBack } = usePageBack('/admin/servers')
 
 useAdminBreadcrumbs([{ text: '新建服务器' }])
 
@@ -134,9 +137,12 @@ async function copyText(text: string, label: string) {
   <CsPage>
     <!-- 创建成功后的凭据交付页 -->
     <CsSpaceBetween v-if="createdResult" size="l">
-      <CsHeader variant="h1" description="请在目标服务器上以 root 身份执行安装命令完成 Agent 注册。">
-        服务器已创建：{{ createdResult.name }}
-      </CsHeader>
+      <div>
+        <PageBackButton fallback="/admin/servers" fallback-label="返回服务器管理" />
+        <CsHeader variant="h1" description="请在目标服务器上以 root 身份执行安装命令完成 Agent 注册。">
+          服务器已创建：{{ createdResult.name }}
+        </CsHeader>
+      </div>
 
       <CsAlert type="success" header="安装凭据仅展示这一次">
         请先复制保存下方一键安装命令或 Secret；安装完成后可在服务器详情页查看在线状态并下发配置。进入「路由管理 → 画布」时会自动定位到这台新服务器。
@@ -184,6 +190,7 @@ async function copyText(text: string, label: string) {
     <!-- 标准 AWS Single-page create 表单 -->
     <CsForm v-else variant="full-page" :error-text="errors.form || undefined" @submit="submitCreate">
       <template #header>
+        <PageBackButton fallback="/admin/servers" fallback-label="返回服务器管理" />
         <CsHeader variant="h1" description="登记一台新的 Xray 节点服务器，创建后将生成对应的 Agent 一键安装命令。">
           新建服务器
         </CsHeader>
@@ -248,7 +255,7 @@ async function copyText(text: string, label: string) {
 
       <template #actions>
         <CsSpaceBetween direction="horizontal" size="xs">
-          <CsButton variant="link" @click="router.push('/admin/servers')">取消</CsButton>
+          <CsButton variant="link" @click="goBack">取消</CsButton>
           <CsButton variant="primary" :loading="creating" @click="submitCreate">创建服务器</CsButton>
         </CsSpaceBetween>
       </template>

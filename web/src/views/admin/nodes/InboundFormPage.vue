@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import {
   CsButton,
   CsContainer,
@@ -29,10 +29,11 @@ import {
 } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { useAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
+import { usePageBack } from '@/composables/usePageBack'
+import PageBackButton from '@/components/base/PageBackButton.vue'
 import { buildInboundPayload, serializeInboundForEditor } from './inboundSerializer'
 
 const route = useRoute()
-const router = useRouter()
 
 const inboundId = computed(() => Number(route.params.id) || 0)
 const isEdit = computed(() => inboundId.value > 0)
@@ -68,12 +69,18 @@ useAdminBreadcrumbs(
   }),
 )
 
-function goBackToList() {
+const listRoute = () => {
   const qSid = Number(route.query.server_id) || 0
-  void router.push({
+  return {
     path: '/admin/nodes',
     query: qSid > 0 ? { server_id: String(qSid) } : {},
-  })
+  }
+}
+
+const { goBack, goAfterSave } = usePageBack(listRoute)
+
+function goBackToList() {
+  goAfterSave()
 }
 
 async function loadData() {
@@ -218,6 +225,7 @@ async function handleDelete() {
 
     <CsForm v-else variant="full-page" @submit="handleSave">
       <template #header>
+        <PageBackButton :fallback="listRoute" fallback-label="返回入站列表" />
         <CsHeader
           variant="h1"
           :description="
@@ -276,7 +284,7 @@ async function handleDelete() {
           >
             删除入站
           </CsButton>
-          <CsButton variant="link" :disabled="saving || deleting" @click="goBackToList">
+          <CsButton variant="link" :disabled="saving || deleting" @click="goBack">
             取消
           </CsButton>
           <CsButton

@@ -36,6 +36,7 @@ import {
 } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { useAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
+import PageBackButton from '@/components/base/PageBackButton.vue'
 import { formatDateTime } from '@/utils/timezone'
 import { formatExpireDate, getExpiryStatus } from '@/utils/vps'
 import { indicatorTypeOf, onlineChip, pushStateChip, pushStateSummary, xrayChip } from '@/utils/server-status'
@@ -338,16 +339,19 @@ async function handleAction(detail: ButtonDropdownItemClickDetail) {
 
     <CsSpaceBetween v-else size="l">
       <!-- 页头：遵循 AWS Details page with tabs 规范 -->
-      <CsHeader variant="h1" :description="headerDescription || undefined">
-        {{ server.name }}
-        <template #actions>
-          <CsSpaceBetween direction="horizontal" size="xs">
-            <CsButton icon-name="refresh" :loading="refreshing" @click="refreshAll">刷新</CsButton>
-            <CsButtonDropdown :items="actionItems" @item-click="handleAction">操作</CsButtonDropdown>
-            <CsButton variant="primary" @click="goEdit">编辑</CsButton>
-          </CsSpaceBetween>
-        </template>
-      </CsHeader>
+      <div>
+        <PageBackButton fallback="/admin/servers" fallback-label="返回服务器管理" />
+        <CsHeader variant="h1" :description="headerDescription || undefined">
+          {{ server.name }}
+          <template #actions>
+            <CsSpaceBetween direction="horizontal" size="xs">
+              <CsButton icon-name="refresh" :loading="refreshing" @click="refreshAll">刷新</CsButton>
+              <CsButtonDropdown :items="actionItems" @item-click="handleAction">操作</CsButtonDropdown>
+              <CsButton variant="primary" @click="goEdit">编辑</CsButton>
+            </CsSpaceBetween>
+          </template>
+        </CsHeader>
+      </div>
 
       <!-- 持久化顶部摘要 Container：切换任何 Tab 都保持可见 -->
       <CsContainer header="运行状态">

@@ -38,7 +38,7 @@ import {
 import type { InboundItem, ServerOutbound, PermissionGroup, UserAccessPoint, AccessLayer } from '@/api/types'
 import { errMsg } from '@/api/http'
 import { useThemeStore } from '@/stores/theme'
-import OutboundDrawer from './dialogs/OutboundDrawer.vue'
+import OutboundDrawer from '@/views/admin/outbounds/OutboundDrawer.vue'
 import AccessPointDialog from '@/views/admin/servers/AccessPointDialog.vue'
 import ServerBoxNode from './nodes/ServerBoxNode.vue'
 import APBoxNode from './nodes/APBoxNode.vue'
@@ -86,7 +86,6 @@ const emit = defineEmits<{
   (e: 'changed'): void
   (e: 'open-server', serverId: number): void
   (e: 'open-create-inbound', serverId: number): void
-  (e: 'open-create-outbound', serverId: number): void
 }>()
 
 // ---- 节点/边构建 ----
@@ -2075,13 +2074,14 @@ function handleMobileAction(id: string | number) {
       @deleted="handleOutboundSaved"
     />
 
-    <!-- 用户接入点新建/编辑弹窗 (Consumer Pipeline Model) -->
+    <!-- 用户接入点新建/编辑右侧抽屉 (Consumer Pipeline Model) -->
     <AccessPointDialog
       v-model="apDialogOpen"
       :access-point="apEditingItem"
       :servers="availableXrayServers"
       :inbounds="props.topology?.inbounds"
       :permission-groups="permissionGroups"
+      :fullscreen="isFullscreen"
       @saved="emit('changed')"
       @deleted="emit('changed')"
     />

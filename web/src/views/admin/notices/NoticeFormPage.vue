@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import {
   CsButton,
   CsContainer,
@@ -27,10 +27,11 @@ import {
 import type { NoticeItem, NoticePayload } from '@/api/types'
 import { errMsg } from '@/api/http'
 import { useAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
+import { usePageBack } from '@/composables/usePageBack'
+import PageBackButton from '@/components/base/PageBackButton.vue'
 import { renderMarkdown } from '@/utils/markdown'
 
 const route = useRoute()
-const router = useRouter()
 
 const routeNoticeId = computed(() => Number(route.params.id) || 0)
 const isEdit = computed(() => routeNoticeId.value > 0)
@@ -63,8 +64,10 @@ useAdminBreadcrumbs(
   }),
 )
 
+const { goBack, goAfterSave } = usePageBack('/admin/notices')
+
 function goBackToList() {
-  void router.push('/admin/notices')
+  goAfterSave()
 }
 
 async function loadData() {
@@ -230,6 +233,7 @@ async function handleDelete() {
 
     <CsForm v-else variant="full-page" @submit="handleSubmit">
       <template #header>
+        <PageBackButton fallback="/admin/notices" fallback-label="返回公告管理" />
         <CsHeader
           variant="h1"
           :description="
@@ -361,7 +365,7 @@ async function handleDelete() {
             </CsButton>
           </div>
           <CsSpaceBetween direction="horizontal" size="xs">
-            <CsButton :disabled="saving || deleting" @click="goBackToList">取消</CsButton>
+            <CsButton :disabled="saving || deleting" @click="goBack">取消</CsButton>
             <CsButton variant="primary" :loading="saving" :disabled="deleting" @click="handleSubmit">
               {{ isEdit ? '保存修改' : '创建公告' }}
             </CsButton>

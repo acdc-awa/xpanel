@@ -5,11 +5,11 @@ import {
   CsButton,
   CsColumnLayout,
   CsContainer,
+  CsDrawer,
   CsForm,
   CsFormItem,
   CsInput,
   CsInputNumber,
-  CsModal,
   CsSegmentedControl,
   CsSelect,
   CsSpaceBetween,
@@ -40,12 +40,14 @@ const props = withDefaults(
     servers?: ServerItem[]
     inbounds?: InboundItem[]
     permissionGroups?: PermissionGroup[]
+    fullscreen?: boolean
   }>(),
   {
     accessPoint: null,
     servers: () => [],
     inbounds: () => [],
     permissionGroups: () => [],
+    fullscreen: false,
   },
 )
 
@@ -296,12 +298,11 @@ async function handleDelete() {
 </script>
 
 <template>
-  <CsModal
+  <CsDrawer
     v-model:visible="visible"
     :header="isEditing ? `编辑接入点：${accessPoint?.name || form.name}` : '新建接入点'"
-    size="medium"
-    scrollable
-    :close-on-click-overlay="false"
+    :size="560"
+    :mode="fullscreen ? 'overlay' : 'docked'"
   >
     <CsForm label-position="top">
       <CsSpaceBetween size="m">
@@ -403,15 +404,25 @@ async function handleDelete() {
     <template #footer>
       <div class="dialog-foot">
         <div>
-          <CsButton v-if="isEditing" variant="danger-outline" @click="handleDelete">删除接入点</CsButton>
+          <CsButton
+            v-if="isEditing"
+            variant="danger-outline"
+            icon-name="remove"
+            :disabled="saving"
+            @click="handleDelete"
+          >
+            删除接入点
+          </CsButton>
         </div>
-        <CsSpaceBetween direction="horizontal" size="xs">
-          <CsButton @click="visible = false">取消</CsButton>
-          <CsButton variant="primary" :loading="saving" @click="handleSave">保存接入点</CsButton>
+        <CsSpaceBetween direction="horizontal" size="xs" align-items="center">
+          <CsButton :disabled="saving" @click="visible = false">取消</CsButton>
+          <CsButton variant="primary" :loading="saving" @click="handleSave">
+            {{ isEditing ? '保存接入点' : '创建接入点' }}
+          </CsButton>
         </CsSpaceBetween>
       </div>
     </template>
-  </CsModal>
+  </CsDrawer>
 </template>
 
 <style scoped lang="scss">
@@ -419,6 +430,7 @@ async function handleDelete() {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
+  width: 100%;
 }
 </style>

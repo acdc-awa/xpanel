@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { CsButton, CsDrawer, CsSpaceBetween } from '@acdc-awa/cloudscape-vue'
-import OutboundFormBody from '@/views/admin/outbounds/OutboundFormBody.vue'
+import OutboundFormBody from './OutboundFormBody.vue'
 import type { ServerOutbound } from '@/api/admin'
 
 const props = defineProps<{
@@ -18,7 +17,6 @@ const emit = defineEmits<{
   (e: 'deleted'): void
 }>()
 
-const router = useRouter()
 const formBodyRef = ref<InstanceType<typeof OutboundFormBody> | null>(null)
 const bodyState = ref({ saving: false, deleting: false, canDelete: false })
 
@@ -30,15 +28,6 @@ const visibleModel = computed({
 const drawerHeader = computed(() =>
   props.outbound ? `编辑出站：${props.outbound.tag}` : '新建出站',
 )
-
-function openFullPage() {
-  if (!props.outbound?.id || !props.serverId) return
-  visibleModel.value = false
-  void router.push({
-    name: 'admin.outbound-edit',
-    params: { serverId: props.serverId, id: props.outbound.id },
-  })
-}
 
 async function handleSave() {
   await formBodyRef.value?.save()
@@ -66,18 +55,8 @@ function handleDeleted() {
     :size="560"
     :mode="fullscreen ? 'overlay' : 'docked'"
   >
-    <template v-if="outbound && !outbound.owner_inbound_id" #actions>
-      <CsButton
-        variant="icon"
-        icon-name="external"
-        aria-label="在完整页面中编辑"
-        title="在完整页面中编辑"
-        @click="openFullPage"
-      />
-    </template>
-
     <OutboundFormBody
-      v-if="visibleModel"
+      v-if="visibleModel && serverId > 0"
       ref="formBodyRef"
       :key="outbound ? `drawer-edit-${serverId}-${outbound.id}` : `drawer-create-${serverId}`"
       :server-id="serverId"

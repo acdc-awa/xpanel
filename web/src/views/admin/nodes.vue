@@ -770,7 +770,7 @@ function inboundTrafficTitle(row: InboundItem): string {
           </template>
         </CsContainer>
 
-        <!-- 新建/编辑用户接入点（轻量弹窗） -->
+        <!-- 新建/编辑用户接入点（右侧停靠抽屉） -->
         <AccessPointDialog
           v-model="apDialogOpen"
           :access-point="apEditingItem"

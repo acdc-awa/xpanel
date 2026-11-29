@@ -389,11 +389,6 @@ function openInboundCreateForServer(serverId: number) {
   openServer(serverId)
 }
 
-// 画布里的「新建出站」跳独立新建页并带上服务器上下文。
-function openOutboundCreateForServer(serverId: number) {
-  void router.push({ name: 'admin.outbound-create', query: { server_id: String(serverId) } })
-}
-
 onMounted(async () => {
   // 旧深链兼容：出站 Tab 已拆成独立页面。
   if (route.query.tab === 'outbounds') {
@@ -674,7 +669,6 @@ onMounted(async () => {
         @changed="loadTopology"
         @open-server="openServer"
         @open-create-inbound="openInboundCreateForServer"
-        @open-create-outbound="openOutboundCreateForServer"
       />
     </template>
   </CsPage>
