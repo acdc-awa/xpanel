@@ -57,9 +57,6 @@ const dragOver = ref(false)
 const pendingFile = ref<File | null>(null)
 const processModalOpen = ref(false)
 
-// 最近一次上传结果
-const lastUploaded = ref<{ item: MediaItem; deduplicated: boolean } | null>(null)
-
 // 重命名弹窗
 const renameTarget = ref<MediaItem | null>(null)
 const renameDraft = ref('')
@@ -193,7 +190,6 @@ async function handleProcessConfirm(payload: { blob: Blob; filename: string; nam
   try {
     const res = await uploadMedia(payload.blob, payload.filename, payload.name)
     const data = res.data.data
-    lastUploaded.value = data
     processModalOpen.value = false
     pendingFile.value = null
     toast.success(data.deduplicated ? '图片已存在，已复用链接' : '上传成功')
@@ -215,12 +211,8 @@ async function confirmRename() {
   const target = renameTarget.value
   renaming.value = true
   try {
-    const res = await renameMedia(target.filename, renameDraft.value)
-    const updated = res.data.data
+    await renameMedia(target.filename, renameDraft.value)
     toast.success('已保存')
-    if (lastUploaded.value?.item.filename === target.filename) {
-      lastUploaded.value = { ...lastUploaded.value, item: updated }
-    }
     renameTarget.value = null
     await fetchMedia()
   } catch (err: any) {
@@ -237,9 +229,6 @@ async function confirmDelete() {
   try {
     await deleteMedia(target.filename)
     toast.success('已删除')
-    if (lastUploaded.value?.item.filename === target.filename) {
-      lastUploaded.value = null
-    }
     deleteTarget.value = null
     await fetchMedia()
   } catch (err: any) {
@@ -297,59 +286,22 @@ onBeforeUnmount(() => {
         </CsHeader>
       </template>
 
-      <CsSpaceBetween direction="vertical" size="m">
-        <div
-          class="upload-dropzone"
-          :class="{ 'is-dragover': dragOver }"
-          role="button"
-          tabindex="0"
-          @click="triggerFilePick"
-          @keydown.enter.prevent="triggerFilePick"
-          @dragover.prevent="dragOver = true"
-          @dragleave.prevent="dragOver = false"
-          @drop.prevent="onDrop"
-        >
-          <div class="dropzone-title">点击、拖拽或 Ctrl+V 粘贴图片</div>
-          <div class="dropzone-sub">
-            支持 PNG / JPEG / WebP / GIF，单图上限 {{ formatBytes(maxFileBytes) }}
-          </div>
+      <div
+        class="upload-dropzone"
+        :class="{ 'is-dragover': dragOver }"
+        role="button"
+        tabindex="0"
+        @click="triggerFilePick"
+        @keydown.enter.prevent="triggerFilePick"
+        @dragover.prevent="dragOver = true"
+        @dragleave.prevent="dragOver = false"
+        @drop.prevent="onDrop"
+      >
+        <div class="dropzone-title">点击、拖拽或 Ctrl+V 粘贴图片</div>
+        <div class="dropzone-sub">
+          支持 PNG / JPEG / WebP / GIF，单图上限 {{ formatBytes(maxFileBytes) }}
         </div>
-
-        <!-- 最近上传结果 -->
-        <div v-if="lastUploaded" class="result-banner">
-          <img
-            :src="lastUploaded.item.url"
-            :alt="lastUploaded.item.filename"
-            class="result-thumb"
-            @click="previewItem = lastUploaded.item"
-          />
-          <div class="result-body">
-            <div class="result-head">
-              <strong>{{ lastUploaded.item.name || '上传完成' }}</strong>
-              <CsBadge v-if="lastUploaded.deduplicated" color="blue">已复用</CsBadge>
-              <CsBadge color="green">{{ lastUploaded.item.ext.toUpperCase() }}</CsBadge>
-              <span class="result-meta">
-                {{ lastUploaded.item.width }} × {{ lastUploaded.item.height }}（{{ formatBytes(lastUploaded.item.size) }}）
-              </span>
-            </div>
-            <div class="result-url">{{ lastUploaded.item.url }}</div>
-            <CsSpaceBetween direction="horizontal" size="xs">
-              <CsButton
-                variant="primary"
-                @click="copyText(markdownSnippet(lastUploaded.item), ' Markdown')"
-              >
-                复制 Markdown
-              </CsButton>
-              <CsButton @click="copyText(lastUploaded.item.url, '路径')">
-                复制路径
-              </CsButton>
-              <CsButton @click="copyText(fullUrl(lastUploaded.item), '外链')">
-                复制外链
-              </CsButton>
-            </CsSpaceBetween>
-          </div>
-        </div>
-      </CsSpaceBetween>
+      </div>
     </CsContainer>
 
     <!-- 已上传图片列表 -->
@@ -601,55 +553,6 @@ onBeforeUnmount(() => {
   color: var(--color-text-body-secondary-66ygbb);
 }
 
-.result-banner {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 14px;
-  border: 1px solid var(--color-border-status-success-zsy8d6);
-  border-radius: 8px;
-  background: var(--color-background-container-content-mjfil9);
-}
-
-.result-thumb {
-  width: 68px;
-  height: 68px;
-  object-fit: contain;
-  border-radius: 4px;
-  border: 1px solid var(--color-border-divider-default-diwd4w);
-  background: var(--color-background-cell-shaded-twxsbz);
-  cursor: zoom-in;
-  flex-shrink: 0;
-}
-
-.result-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.result-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 14px;
-}
-
-.result-meta {
-  font-size: 12px;
-  color: var(--color-text-body-secondary-66ygbb);
-}
-
-.result-url {
-  font-family: var(--x-font-mono);
-  font-size: 13px;
-  color: var(--color-text-link-default-qabnuk);
-  word-break: break-all;
-}
-
 .filter-bar {
   display: flex;
   align-items: center;
@@ -859,11 +762,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: $bp-tablet-max) {
-  .result-banner {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
   .filter-bar {
     width: 100%;
     flex-wrap: wrap;
