@@ -38,6 +38,12 @@ import {
 import type { InboundItem, ServerOutbound, PermissionGroup, UserAccessPoint, AccessLayer } from '@/api/types'
 import { errMsg } from '@/api/http'
 import { useThemeStore } from '@/stores/theme'
+import {
+  inboundNetworks,
+  inboundSupportsAcceptPP,
+  networksOverlap,
+  parseTunnelNetwork,
+} from '@/utils/protocol'
 import OutboundDrawer from '@/views/admin/outbounds/OutboundDrawer.vue'
 import AccessPointDialog from '@/views/admin/servers/AccessPointDialog.vue'
 import ServerBoxNode from './nodes/ServerBoxNode.vue'
@@ -1137,33 +1143,66 @@ async function connectTunnel(tunnelInboundId: number, targetInboundId: number) {
   const srcSrv = data.servers.find((s) => s.id === srcInb.server_id)?.name ?? `#${srcInb.server_id}`
   const tgtSrv = data.servers.find((s) => s.id === tgtInb.server_id)?.name ?? `#${tgtInb.server_id}`
 
+  const srcNetName = parseTunnelNetwork(srcInb.settings_json, srcInb.stream_settings)
+  const srcNets = inboundNetworks(srcInb)
+  const tgtNets = inboundNetworks(tgtInb)
+  if (!networksOverlap(srcNets, tgtNets)) {
+    toast.error(`Tunnel「${srcInb.tag}」的转发网络（${srcNetName}）与目标入站「${tgtInb.tag}」支持的网络类型不兼容，无法建立连线`)
+    return
+  }
+
+  const canUsePP = srcNetName !== 'udp' && inboundSupportsAcceptPP(tgtInb)
+
   let targetAcceptsPP = false
   try {
     const ss = JSON.parse(tgtInb.stream_settings || '{}')
-    targetAcceptsPP = !!(ss.acceptProxyProtocol || ss.tcpSettings?.acceptProxyProtocol || ss.xhttpSettings?.acceptProxyProtocol)
+    targetAcceptsPP = !!(ss.acceptProxyProtocol || ss.tcpSettings?.acceptProxyProtocol)
   } catch {}
 
-  let confirmMsg = `将 Tunnel 入站「${srcInb.tag}」（${srcSrv}）转发至目标入站「${tgtInb.tag}」（${tgtSrv}）？\n\n开启 PROXY Protocol v2 可将客户端真实 IP 传递给落地节点；若目标入站未开启接收或不需要真实 IP，请选择「直接连接（不开启 PPv2）」。`
-  if (targetAcceptsPP) {
-    confirmMsg += `\n\n【提示】落地入站「${tgtInb.tag}」当前已开启「接收 Proxy Protocol」。`
-  }
-
-  let enablePP = true
-  try {
-    await messageBox.confirm(confirmMsg, '建立 Tunnel 转发连线', {
-      type: 'info',
-      distinguishCancelAndClose: true,
-      confirmButtonText: '开启 PPv2 并连接',
-      cancelButtonText: '直接连接（不开启 PPv2）',
-      showClose: true,
-    })
-    enablePP = true
-  } catch (action) {
-    if (action === 'cancel') {
+  let enablePP = false
+  if (!canUsePP) {
+    const reason =
+      srcNetName === 'udp'
+        ? '当前 Tunnel 为纯 UDP 通道'
+        : `目标入站「${tgtInb.tag}」不支持接收 PROXY Protocol`
+    try {
+      await messageBox.confirm(
+        `将 Tunnel 入站「${srcInb.tag}」（${srcSrv}）转发至目标入站「${tgtInb.tag}」（${tgtSrv}）？\n\n${reason}，将自动关闭 PROXY Protocol v2 直接连接。`,
+        '建立 Tunnel 转发连线',
+        {
+          type: 'info',
+          confirmButtonText: '直接连接（不开启 PPv2）',
+          cancelButtonText: '取消',
+          showClose: true,
+        },
+      )
       enablePP = false
-    } else {
-      // 点击右上角叉号或遮罩关闭，取消本次连接
+    } catch {
       return
+    }
+  } else {
+    let confirmMsg = `将 Tunnel 入站「${srcInb.tag}」（${srcSrv}）转发至目标入站「${tgtInb.tag}」（${tgtSrv}）？\n\n开启 PROXY Protocol v2 可将客户端真实 IP 传递给落地节点；若目标入站未开启接收或不需要真实 IP，请选择「直接连接（不开启 PPv2）」。`
+    if (targetAcceptsPP) {
+      confirmMsg += `\n\n【提示】落地入站「${tgtInb.tag}」当前已开启「接收 Proxy Protocol」。`
+    }
+
+    enablePP = true
+    try {
+      await messageBox.confirm(confirmMsg, '建立 Tunnel 转发连线', {
+        type: 'info',
+        distinguishCancelAndClose: true,
+        confirmButtonText: '开启 PPv2 并连接',
+        cancelButtonText: '直接连接（不开启 PPv2）',
+        showClose: true,
+      })
+      enablePP = true
+    } catch (action) {
+      if (action === 'cancel') {
+        enablePP = false
+      } else {
+        // 点击右上角叉号或遮罩关闭，取消本次连接
+        return
+      }
     }
   }
 

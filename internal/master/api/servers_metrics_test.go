@@ -20,6 +20,7 @@ type metricsResp struct {
 	Code int `json:"code"`
 	Data struct {
 		Range         string    `json:"range"`
+		TimestampsISO []string  `json:"timestamps_iso"`
 		CPU           []float64 `json:"cpu"`
 		CPUMax        []float64 `json:"cpu_max"`
 		MemPercent    []float64 `json:"mem_percent"`
@@ -80,29 +81,36 @@ func TestAdminServerMetricsBucketAvgAndPeak(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 三个采样点取同一时刻，保证落在同一个桶里（桶边界 = startTime + k*60s，而 startTime 是
-	// handler 自己的 now - 1h，秒数由请求时刻决定，测试侧不可预知）。原实现取 +5/+15/+25 秒，
-	// 边界秒数落在 5~25 区间内时第三个点会被分到下一个桶，用例按钟表秒数时红时绿
-	// （2026-09-21 实测：连续 8 次跑出 2 次失败）。聚合语义（均值/峰值/计数）不受影响。
-	base := time.Now().Add(-10 * time.Minute).Truncate(time.Minute)
+	// 窗口已对齐到分钟整格，同一整分钟内的 +5s/+15s/+25s 三个采样点必然落入同一个桶，
+	// 不再因请求秒数不同而被劈成两桶。同时在当前未封口分钟桶内塞入一个高 CPU 样本，
+	// 断言其不会被纳入返回（只画已封口整桶）。
+	base := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Minute)
+	openBucket := time.Now().UTC().Truncate(time.Minute).Add(5 * time.Second)
 	rows := []models.NodeReport{
 		{
-			ServerID: srv.ID, ReportedAt: base,
+			ServerID: srv.ID, ReportedAt: base.Add(5 * time.Second),
 			CPU: 10, Mem: 200_000_000, MemTotal: 1_000_000_000,
 			Disk: 500_000_000, DiskTotal: 2_000_000_000,
 			RxRate: 125_000, TxRate: 250_000, OnlineUsers: 3,
 		},
 		{
-			ServerID: srv.ID, ReportedAt: base,
+			ServerID: srv.ID, ReportedAt: base.Add(15 * time.Second),
 			CPU: 90, Mem: 400_000_000, MemTotal: 1_000_000_000,
 			Disk: 600_000_000, DiskTotal: 2_000_000_000,
 			RxRate: 500_000, TxRate: 250_000, OnlineUsers: 7,
 		},
 		{
-			ServerID: srv.ID, ReportedAt: base,
+			ServerID: srv.ID, ReportedAt: base.Add(25 * time.Second),
 			CPU: 20, Mem: 300_000_000, MemTotal: 1_000_000_000,
 			Disk: 550_000_000, DiskTotal: 2_000_000_000,
 			RxRate: 250_000, TxRate: 250_000, OnlineUsers: 5,
+		},
+		{
+			// 落在当前未封口桶内，不应被计入结果
+			ServerID: srv.ID, ReportedAt: openBucket,
+			CPU: 99, Mem: 900_000_000, MemTotal: 1_000_000_000,
+			Disk: 900_000_000, DiskTotal: 2_000_000_000,
+			RxRate: 9_000_000, TxRate: 9_000_000, OnlineUsers: 99,
 		},
 	}
 	if err := db.Create(&rows).Error; err != nil {
@@ -167,8 +175,11 @@ func TestAdminServerMetricsBucketAvgAndPeak(t *testing.T) {
 		t.Errorf("mem_total/disk_total = %d/%d, want 1e9/2e9", d.MemTotal, d.DiskTotal)
 	}
 
-	// 全局不变量：任一下标峰值 ≥ 均值（空桶前向填充后仍应成立）。
+	// 全局不变量：任一下标峰值 ≥ 均值（空桶前向填充后仍应成立），且未封口桶的 99% CPU 不得泄露进来。
 	for i := range d.CPU {
+		if d.CPU[i] == 99 || d.CPUMax[i] == 99 {
+			t.Fatalf("未封口当前桶的数据泄露进了结果：idx=%d cpu=%v cpu_max=%v", i, d.CPU[i], d.CPUMax[i])
+		}
 		if d.CPUMax[i] < d.CPU[i] {
 			t.Fatalf("cpu_max[%d]=%v < cpu[%d]=%v", i, d.CPUMax[i], i, d.CPU[i])
 		}
@@ -292,10 +303,19 @@ func TestAdminServerMetricsRanges(t *testing.T) {
 		if resp.Data.Range != tc.wantRange {
 			t.Errorf("range=%s 回显 = %q, want %q", tc.rng, resp.Data.Range, tc.wantRange)
 		}
-		// 桶数按 (now - startTime) / bucketDuration 取整，允许 ±1 的边界抖动。
+		// 窗口已按 bucketDuration 对齐整格，桶数恒等于 span / bucketDuration，且每个桶时间戳严格对齐。
 		want := int(spanOf(tc.wantRange) / tc.wantBucket)
-		if got := len(resp.Data.CPU); got < want-1 || got > want+1 {
-			t.Errorf("range=%s 桶数 = %d, want ≈%d（读桶 %s）", tc.rng, got, want, tc.wantBucket)
+		if got := len(resp.Data.CPU); got != want {
+			t.Errorf("range=%s 桶数 = %d, want %d（读桶 %s）", tc.rng, got, want, tc.wantBucket)
+		}
+		for i, ts := range resp.Data.TimestampsISO {
+			parsed, err := time.Parse(time.RFC3339, ts)
+			if err != nil {
+				t.Fatalf("range=%s timestamps_iso[%d]=%q 解析失败: %v", tc.rng, i, ts, err)
+			}
+			if !parsed.Equal(parsed.Truncate(tc.wantBucket)) {
+				t.Errorf("range=%s timestamps_iso[%d]=%s 未对齐 %s 整格", tc.rng, i, ts, tc.wantBucket)
+			}
 		}
 	}
 }

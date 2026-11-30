@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import {
   CsAlert,
   CsContainer,
@@ -12,7 +12,13 @@ import {
 } from '@acdc-awa/cloudscape-vue'
 import { getInbounds, getServers, type InboundItem } from '@/api/admin'
 import TipIcon from '@/components/base/TipIcon.vue'
-import { protocolDisplayName } from '@/utils/protocol'
+import {
+  inboundNetworks,
+  inboundSupportsAcceptPP,
+  networksOverlap,
+  normalizeTunnelNetwork,
+  protocolDisplayName,
+} from '@/utils/protocol'
 import type { TunnelConfig } from '../types'
 
 const props = defineProps<{
@@ -109,10 +115,52 @@ function onNetworkChange(detail: { selectedId: string | number }) {
   updateField('network', String(detail?.selectedId || 'tcp,udp'))
 }
 
+const selectedTarget = computed(() => {
+  if (props.modelValue.target_mode !== 'inbound' || !props.modelValue.target_inbound_id) return null
+  return candidateInbounds.value.find((i) => i.id === props.modelValue.target_inbound_id) || null
+})
+
+const currentNetwork = computed(() => normalizeTunnelNetwork(props.modelValue.network))
+
+const networkMismatchError = computed(() => {
+  const target = selectedTarget.value
+  if (!target) return ''
+  const srcNets = {
+    tcp: currentNetwork.value.includes('tcp'),
+    udp: currentNetwork.value.includes('udp'),
+  }
+  const dstNets = inboundNetworks(target)
+  if (!networksOverlap(srcNets, dstNets)) {
+    return `当前转发网络（${currentNetwork.value}）与目标入站「${target.tag}」支持的网络类型不兼容，请调整转发网络或更换目标。`
+  }
+  return ''
+})
+
+const ppDisableReason = computed(() => {
+  if (currentNetwork.value === 'udp') {
+    return '纯 UDP 通道不支持 PROXY Protocol（写入 PPv2 头会破坏 UDP 首包），已自动关闭。'
+  }
+  const target = selectedTarget.value
+  if (target && !inboundSupportsAcceptPP(target)) {
+    return `目标入站「${target.tag}」不支持接收 PROXY Protocol（仅 VLESS TCP 与含 TCP 的 Tunnel 支持），已自动关闭。`
+  }
+  return ''
+})
+
+watch(
+  ppDisableReason,
+  (reason) => {
+    if (reason && props.modelValue.proxy_protocol !== false) {
+      updateField('proxy_protocol', false)
+    }
+  },
+  { immediate: true },
+)
+
 const targetNeedsPPWarning = computed(() => {
-  if (props.modelValue.target_mode !== 'inbound' || !props.modelValue.target_inbound_id) return false
+  if (ppDisableReason.value) return false
   if (props.modelValue.proxy_protocol === false) return false
-  const target = candidateInbounds.value.find((i) => i.id === props.modelValue.target_inbound_id)
+  const target = selectedTarget.value
   if (!target) return false
   try {
     const ss = JSON.parse(target.stream_settings || '{}')
@@ -164,6 +212,10 @@ const referenceHint = computed(() => {
           />
         </CsFormItem>
 
+        <div v-if="networkMismatchError" style="grid-column: 1 / -1">
+          <CsAlert type="error" :header="networkMismatchError" />
+        </div>
+
         <div v-if="targetNeedsPPWarning" style="grid-column: 1 / -1">
           <CsAlert type="warning" header="所选目标入站未启用 Proxy Protocol，无法透传真实客户端 IP。" />
         </div>
@@ -205,12 +257,17 @@ const referenceHint = computed(() => {
           />
         </CsFormItem>
 
-        <CsFormItem label="透传真实客户端 IP" style="grid-column: 1 / -1">
+        <CsFormItem
+          label="透传真实客户端 IP"
+          style="grid-column: 1 / -1"
+          :constraint-text="ppDisableReason"
+        >
           <template #info>
             <TipIcon content="开启后由派生的 freedom 出站向目标发送 PROXY Protocol v2 报文。目标为面板内入站时，其接收侧会随本开关自动同步；目标为外部地址时需在目标侧自行开启接收。该值是面板私有键 streamSettings.proxy_protocol，不会写进节点配置的 xray 字段。" />
           </template>
           <CsToggle
-            :model-value="modelValue.proxy_protocol !== false"
+            :model-value="!ppDisableReason && modelValue.proxy_protocol !== false"
+            :disabled="!!ppDisableReason"
             label="向目标发送 PROXY Protocol v2 报文"
             @update:model-value="(v: boolean) => updateField('proxy_protocol', v)"
           />

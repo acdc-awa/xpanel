@@ -1061,46 +1061,51 @@ func (d *Deps) AdminServerMetrics(c *gin.Context) {
 	}
 
 	timeRange := c.DefaultQuery("range", "1h")
-	now := time.Now()
-	var startTime time.Time
+	now := time.Now().UTC()
+	var span time.Duration
 	var bucketDuration time.Duration
 	var timeFmt string
 
 	switch timeRange {
 	case "6h":
-		startTime = now.Add(-6 * time.Hour)
+		span = 6 * time.Hour
 		bucketDuration = 3 * time.Minute
 		timeFmt = "15:04"
 	case "24h":
-		startTime = now.Add(-24 * time.Hour)
+		span = 24 * time.Hour
 		bucketDuration = 10 * time.Minute
 		timeFmt = "15:04"
 	case "7d":
 		// 30m 桶（而非 1h）：降采样档位放宽到 10m 后，桶内仍有 3 个真实采样点，
 		// 均值不再是「某一个瞬间的读数」，点数 336 也仍在图表可读范围内。
-		startTime = now.AddDate(0, 0, -7)
+		span = 7 * 24 * time.Hour
 		bucketDuration = 30 * time.Minute
 		timeFmt = "01-02 15:00"
 	case "30d":
-		// 覆盖 node_reports 的完整保留期（默认 30 天）；1h 桶 ≈ 720 点。
-		startTime = now.AddDate(0, 0, -30)
+		// 覆盖 node_reports 的完整保留期（默认 30 天）；1h 桶 = 720 点。
+		span = 30 * 24 * time.Hour
 		bucketDuration = 1 * time.Hour
 		timeFmt = "01-02 15:00"
 	case "1h":
 		fallthrough
 	default:
 		timeRange = "1h"
-		startTime = now.Add(-1 * time.Hour)
+		span = 1 * time.Hour
 		bucketDuration = 1 * time.Minute
 		timeFmt = "15:04"
 	}
 
+	// 只画已封口的整桶：窗口右界对齐到 bucketDuration 整格（不含当前未结束的半截桶），
+	// 避免刷新时桶边界随秒数漂移或最后一桶因样本不全出现断崖。
+	endTime := now.Truncate(bucketDuration)
+	startTime := endTime.Add(-span)
+
 	var reports []models.NodeReport
-	d.DB.Where("server_id = ? AND reported_at >= ?", id, startTime).
+	d.DB.Where("server_id = ? AND reported_at >= ? AND reported_at < ?", id, startTime, endTime).
 		Order("reported_at ASC").
 		Find(&reports)
 
-	numBuckets := int(now.Sub(startTime) / bucketDuration)
+	numBuckets := int(endTime.Sub(startTime) / bucketDuration)
 	if numBuckets < 1 {
 		numBuckets = 1
 	}

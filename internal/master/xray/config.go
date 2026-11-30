@@ -1086,11 +1086,122 @@ func TunnelTarget(inb *models.Inbound, ctx *GenerateContext) (host string, port 
 	return "", 0, false
 }
 
+// TunnelNetwork 返回四层直通入站的转发网络（归一化小写：tcp / udp / tcp,udp，缺省 tcp,udp）。
+// 优先读 settings.network（xray 正式位置），缺省时回退兼容旧版 streamSettings.network。
+func TunnelNetwork(inb *models.Inbound) string {
+	if inb == nil {
+		return "tcp,udp"
+	}
+	if inb.SettingsJSON != "" {
+		var s map[string]any
+		if json.Unmarshal([]byte(inb.SettingsJSON), &s) == nil {
+			if n, _ := s["network"].(string); strings.TrimSpace(n) != "" {
+				return normalizeTunnelNetwork(n)
+			}
+		}
+	}
+	if inb.StreamSettings != "" {
+		var ss map[string]any
+		if json.Unmarshal([]byte(inb.StreamSettings), &ss) == nil {
+			if n, _ := ss["network"].(string); strings.TrimSpace(n) != "" {
+				return normalizeTunnelNetwork(n)
+			}
+		}
+	}
+	return "tcp,udp"
+}
+
+func normalizeTunnelNetwork(raw string) string {
+	hasTCP, hasUDP := false, false
+	for _, p := range strings.Split(strings.ToLower(raw), ",") {
+		switch strings.TrimSpace(p) {
+		case "tcp":
+			hasTCP = true
+		case "udp":
+			hasUDP = true
+		}
+	}
+	switch {
+	case hasTCP && hasUDP:
+		return "tcp,udp"
+	case hasTCP:
+		return "tcp"
+	case hasUDP:
+		return "udp"
+	default:
+		return "tcp,udp"
+	}
+}
+
+// InboundNetworks 返回入站实际监听/承载的四层网络类型（TCP / UDP）。
+func InboundNetworks(inb *models.Inbound) (hasTCP, hasUDP bool) {
+	if inb == nil {
+		return true, false
+	}
+	proto := strings.ToLower(strings.TrimSpace(inb.Protocol))
+	if inb.Type == models.InboundTypeTunnel || proto == models.ProtocolTunnel || proto == "dokodemo-door" {
+		net := TunnelNetwork(inb)
+		return strings.Contains(net, "tcp"), strings.Contains(net, "udp")
+	}
+	if proto == models.ProtocolHysteria || proto == "hysteria2" {
+		return false, true
+	}
+	// VLESS（tcp / xhttp）均走 TCP
+	return true, false
+}
+
+// InboundSupportsAcceptPP 判断目标入站是否支持接收 PROXY Protocol v2（tcpSettings.acceptProxyProtocol）。
+// 仅 VLESS(tcp/raw) 与包含 TCP 的 tunnel 支持；Hysteria 2（QUIC/UDP）、VLESS(xhttp) 与纯 UDP tunnel 不支持。
+func InboundSupportsAcceptPP(inb *models.Inbound) bool {
+	if inb == nil {
+		return false
+	}
+	proto := strings.ToLower(strings.TrimSpace(inb.Protocol))
+	if inb.Type == models.InboundTypeTunnel || proto == models.ProtocolTunnel || proto == "dokodemo-door" {
+		hasTCP, _ := InboundNetworks(inb)
+		return hasTCP
+	}
+	if proto != models.ProtocolVless {
+		return false
+	}
+	if inb.StreamSettings != "" {
+		var ss map[string]any
+		if json.Unmarshal([]byte(inb.StreamSettings), &ss) == nil {
+			if n, _ := ss["network"].(string); n != "" && n != "tcp" && n != "raw" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// TunnelExplicitProxyProtocol 判断直通的 streamSettings 是否显式写了 proxy_protocol / proxyProtocol=true。
+func TunnelExplicitProxyProtocol(inb *models.Inbound) bool {
+	if inb == nil || inb.StreamSettings == "" {
+		return false
+	}
+	var ss map[string]any
+	if err := json.Unmarshal([]byte(inb.StreamSettings), &ss); err != nil {
+		return false
+	}
+	for _, key := range []string{"proxy_protocol", "proxyProtocol"} {
+		if v, present := ss[key].(bool); present && v {
+			return true
+		}
+	}
+	return false
+}
+
 // TunnelSendProxyProtocol 直通出站是否向目标发送 PROXY Protocol v2（发送侧语义）：
-// 沿用领域内的既有约定——**只有显式写 false 才关闭**，其余（缺省 / true）都开启。
+// 1. 纯 UDP 通道（network=udp）恒返回 false——Xray freedom 的 proxyProtocol 不区分 TCP/UDP，
+//    往 UDP 报文头写 PPv2 会直接破坏对端首包；
+// 2. 其余（tcp / tcp,udp）沿用既有约定——只有显式写 false 才关闭，缺省 / true 开启。
 // 私有键两种写法都认（proxy_protocol 为面板通道表单写的键，proxyProtocol 为手写配置）。
 func TunnelSendProxyProtocol(inb *models.Inbound) bool {
-	if inb.StreamSettings == "" {
+	if TunnelNetwork(inb) == "udp" {
+		return false
+	}
+	if inb == nil || inb.StreamSettings == "" {
 		return true
 	}
 	var ss map[string]any

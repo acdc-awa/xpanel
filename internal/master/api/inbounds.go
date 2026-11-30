@@ -297,6 +297,10 @@ func (d *Deps) AdminCreateInbound(c *gin.Context) {
 		util.BadRequestIssues(c, "入站字段校验未通过", issues)
 		return
 	}
+	if msg := validateTunnelPPAndTarget(&inb, ensureTarget); msg != "" {
+		util.BadRequest(c, msg)
+		return
+	}
 	if err := d.DB.Create(&inb).Error; err != nil {
 		util.ServerError(c, "创建失败")
 		return
@@ -704,6 +708,17 @@ func (d *Deps) AdminUpdateInbound(c *gin.Context) {
 		util.BadRequestIssues(c, "入站字段校验未通过", issues)
 		return
 	}
+	targetForCheck := ensureTarget
+	if targetForCheck == nil && candidate.TargetInboundID != nil && *candidate.TargetInboundID > 0 {
+		var existingTarget models.Inbound
+		if err := d.DB.First(&existingTarget, *candidate.TargetInboundID).Error; err == nil {
+			targetForCheck = &existingTarget
+		}
+	}
+	if msg := validateTunnelPPAndTarget(&candidate, targetForCheck); msg != "" {
+		util.BadRequest(c, msg)
+		return
+	}
 	if len(updates) > 0 {
 		if err := d.DB.Model(&inb).Updates(updates).Error; err != nil {
 			util.ServerError(c, "更新失败")
@@ -983,6 +998,31 @@ func (d *Deps) checkProxyProtocolAgreement(targetInboundID uint64, selfSend bool
 	return ""
 }
 
+// validateTunnelPPAndTarget 校验四层直通（tunnel）的 TCP/UDP 网络相容性与 PROXY Protocol 边界：
+// 1. 纯 UDP 直通不允许显式开启 PROXY Protocol（Xray freedom 不区分 TCP/UDP，写入 PPv2 会破坏 UDP 首包）；
+// 2. 指定目标入站时，双方支持的四层网络（TCP / UDP）必须有交集；
+// 3. 开启 PROXY Protocol 时，目标入站必须支持接收（VLESS TCP 或含 TCP 的 Tunnel）。
+func validateTunnelPPAndTarget(inb *models.Inbound, target *models.Inbound) string {
+	if inb == nil || !services.IsTunnelInbound(inb) {
+		return ""
+	}
+	if xray.TunnelNetwork(inb) == "udp" && xray.TunnelExplicitProxyProtocol(inb) {
+		return "纯 UDP 直通不支持开启 PROXY Protocol（会破坏 UDP 首包），请关闭 PROXY Protocol 透传"
+	}
+	if target == nil {
+		return ""
+	}
+	srcTCP, srcUDP := xray.InboundNetworks(inb)
+	dstTCP, dstUDP := xray.InboundNetworks(target)
+	if !(srcTCP && dstTCP) && !(srcUDP && dstUDP) {
+		return "直通转发网络（" + xray.TunnelNetwork(inb) + "）与目标入站「" + target.Tag + "」支持的网络类型不兼容"
+	}
+	if xray.TunnelSendProxyProtocol(inb) && !xray.InboundSupportsAcceptPP(target) {
+		return "目标入站「" + target.Tag + "」不支持接收 PROXY Protocol（仅 VLESS TCP 与含 TCP 的 Tunnel 支持），请先关闭直通的 PROXY Protocol 透传"
+	}
+	return ""
+}
+
 // syncTargetProxyProtocol 把落地入站的「接收侧 PROXY Protocol」与指向它的发送侧对齐（P2-8）。
 // 发送侧 = 已启用且会发送 PPv2 的直通管道（streamSettings.proxy_protocol，缺省=开）
 // 与已启用且开启开关的引用型出站（server_outbounds.send_proxy_protocol），取「或」。
@@ -992,6 +1032,11 @@ func (d *Deps) checkProxyProtocolAgreement(targetInboundID uint64, selfSend bool
 // 只改 tcpSettings.acceptProxyProtocol（xray 的正式位置）；失败只记日志不回滚主操作。
 func (d *Deps) syncTargetProxyProtocol(targetInb *models.Inbound) {
 	if targetInb == nil || targetInb.ID == 0 {
+		return
+	}
+	// 非 TCP / 不支持 acceptProxyProtocol 的落地（如 Hysteria 2、VLESS XHTTP、纯 UDP tunnel）
+	// 绝不写入 tcpSettings.acceptProxyProtocol，避免污染配置。
+	if !xray.InboundSupportsAcceptPP(targetInb) {
 		return
 	}
 	senders, err := d.landingPPSenders(targetInb.ID, 0)
