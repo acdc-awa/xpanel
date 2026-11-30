@@ -159,7 +159,7 @@ onUnmounted(() => {
     </CsTopNavigation>
 
     <CsAppLayout
-      :navigation-open="true"
+      :navigation-open="!isMobile"
       :navigation-width="236"
       :header-height="topbarHeight"
       :navigation-hide="isMobile"

@@ -225,8 +225,14 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	mediaDir := resolveMediaDir(cfg.DB.DSN)
+	mediaSvc, err := services.NewMediaService(mediaDir)
+	if err != nil {
+		log.Fatalf("初始化图床服务失败: %v", err)
+	}
+
 	otpSvc := services.NewOTPService(database, cfg, jwtSecret)
-	deps := &api.Deps{DB: database, Cfg: cfg, JWT: jwtMgr, Auth: authSvc, OTP: otpSvc, Hub: hub, Traffic: trafficSvc, Order: orderSvc, Audit: auditSvc, Config: configSvc, Site: siteSvc, GiftCard: giftCardSvc, Payments: orderSvc.Payments, Backup: backupSvc}
+	deps := &api.Deps{DB: database, Cfg: cfg, JWT: jwtMgr, Auth: authSvc, OTP: otpSvc, Hub: hub, Traffic: trafficSvc, Order: orderSvc, Audit: auditSvc, Config: configSvc, Site: siteSvc, GiftCard: giftCardSvc, Payments: orderSvc.Payments, Backup: backupSvc, Media: mediaSvc}
 	api.PanelVersion = Version
 	// 版本探测（面板/Agent 最新 release）：后台每 10 分钟一轮，请求路径只读缓存。
 	// 探测会把「资产是否齐备」一并校验，避免在 release 资产上传完成前提示一个升不上去的版本。
@@ -523,4 +529,17 @@ func ensureServerDefaultOutbounds(database *gorm.DB) {
 	for _, s := range servers {
 		api.EnsureDefaultServerOutbounds(database, s.ID)
 	}
+}
+
+// resolveMediaDir 基于数据库路径推导图床落盘目录（默认 data/media，复用 docker-compose ./data 挂载）。
+func resolveMediaDir(dsn string) string {
+	cleaned := strings.TrimSpace(dsn)
+	if cleaned == "" || strings.HasPrefix(cleaned, ":") || strings.HasPrefix(cleaned, "file:") {
+		return filepath.Join("data", "media")
+	}
+	dir := filepath.Dir(cleaned)
+	if dir == "" || dir == "." {
+		return filepath.Join("data", "media")
+	}
+	return filepath.Join(dir, "media")
 }

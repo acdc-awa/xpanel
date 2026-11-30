@@ -1,11 +1,40 @@
-import { marked } from 'marked'
+import { Marked, Renderer } from 'marked'
+import type { Tokens } from 'marked'
 import DOMPurify from 'dompurify'
 
-// 配置 marked 解析选项（遵循标准 GFM 规范，段落自然分段）
-marked.setOptions({
+// 独立 marked 实例（遵循标准 GFM 规范，宽表格统一包一层横向滚动容器防溢出）
+const defaultTableRenderer = Renderer.prototype.table
+const markdownParser = new Marked({
   gfm: true,
   breaks: false,
+  renderer: {
+    table(this: Renderer, token: Tokens.Table): string {
+      return `<div class="md-table-wrap">${defaultTableRenderer.call(this, token)}</div>`
+    },
+  },
 })
+
+let sanitizeHookRegistered = false
+
+function ensureSanitizeHook(): void {
+  if (sanitizeHookRegistered) return
+  sanitizeHookRegistered = true
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (!(node instanceof Element)) return
+    const tag = node.tagName.toUpperCase()
+    if (tag === 'IMG') {
+      node.setAttribute('loading', 'lazy')
+      node.setAttribute('decoding', 'async')
+      node.setAttribute('referrerpolicy', 'no-referrer')
+    } else if (tag === 'A') {
+      const href = (node.getAttribute('href') || '').trim()
+      if (/^https?:\/\//i.test(href)) {
+        node.setAttribute('target', '_blank')
+        node.setAttribute('rel', 'noopener noreferrer')
+      }
+    }
+  })
+}
 
 /**
  * 将 Markdown 文本渲染为可直接交给 v-html 的 HTML。
@@ -16,8 +45,9 @@ marked.setOptions({
  */
 export function renderMarkdown(content?: string | null): string {
   if (!content) return ''
+  ensureSanitizeHook()
   try {
-    return DOMPurify.sanitize(marked.parse(content) as string)
+    return DOMPurify.sanitize(markdownParser.parse(content) as string)
   } catch {
     return DOMPurify.sanitize(content)
   }

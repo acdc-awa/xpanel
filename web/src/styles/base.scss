@@ -58,6 +58,8 @@ a { color: inherit; text-decoration: none; }
   line-height: 1.6;
   color: var(--color-text-body-default-b2us04);
   word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
 
   h1, h2, h3, h4, h5, h6 {
     color: var(--color-text-body-default-b2us04);
@@ -139,6 +141,17 @@ a { color: inherit; text-decoration: none; }
     margin: 12px 0;
   }
 
+  .md-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    margin: 8px 0;
+
+    table {
+      margin: 0;
+    }
+  }
+
   table {
     width: 100%;
     border-collapse: collapse;
@@ -152,6 +165,22 @@ a { color: inherit; text-decoration: none; }
     th {
       background: var(--color-background-cell-shaded-twxsbz);
       font-weight: 600;
+    }
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+    vertical-align: middle;
+    border-radius: 4px;
+  }
+
+  &.is-zoomable img {
+    cursor: zoom-in;
+    transition: opacity 0.15s ease;
+
+    &:hover {
+      opacity: 0.9;
     }
   }
 }

@@ -60,6 +60,7 @@ export const adminMenuGroups: MenuGroup[] = [
     children: [
       { title: '系统配置', path: '/admin/settings', iconName: 'settings' },
       { title: '数据管理', path: '/admin/data-management', iconName: 'upload-download' },
+      { title: '图床管理', path: '/admin/media', iconName: 'folder' },
     ],
   },
 ]

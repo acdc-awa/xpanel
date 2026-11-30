@@ -265,8 +265,20 @@ func registerAPI(r *gin.Engine, d *Deps) {
 			admin.PUT("/notices/:id", d.AdminUpdateNotice)
 			admin.DELETE("/notices/:id", d.AdminDeleteNotice)
 			admin.POST("/notices/:id/toggle", d.AdminToggleNotice)
+
+			// 管理员图床（列表、重命名与删除走常规 admin 链；上传单独走带 BodyLimit 的分组）
+			admin.GET("/media", d.AdminListMedia)
+			admin.PATCH("/media/:filename", d.AdminRenameMedia)
+			admin.DELETE("/media/:filename", d.AdminDeleteMedia)
 		}
 	}
+
+	// 图床上传：单图 5 MB + multipart 头部余量 1 MB，在 Audit 前限制请求体上限。
+	mediaUpload := r.Group("/api/v1/admin/media", adminMiddleware(d, services.MediaMaxFileBytes+(1<<20))...)
+	mediaUpload.POST("/upload", d.AdminUploadMedia)
+
+	// 公开只读图床访问（严格白名单哈希文件名 + nosniff + sandbox CSP + 不可变长缓存）
+	r.GET("/media/:filename", d.ServeMedia)
 
 	// 备份上传：体积上限远高于 v1 的 10MB（备份可达数十 MB），故不挂在 v1 分组下，
 	// 单独用同一套 admin 鉴权链 + 放大的 BodyLimit 注册（路径 /api/v1/admin/backup/upload）。
@@ -310,8 +322,9 @@ func registerSPA(r *gin.Engine, d *Deps) {
 	indexHTML, _ := os.ReadFile(filepath.Join(dist, "index.html"))
 	r.NoRoute(func(c *gin.Context) {
 		p := c.Request.URL.Path
-		// 前缀守卫：未匹配的 API/WS/探针路径绝不返回 index.html（防反代误分流落到 SPA fallback）
+		// 前缀守卫：未匹配的 API/WS/媒体/探针路径绝不返回 index.html（防反代误分流落到 SPA fallback）
 		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/node/") ||
+			strings.HasPrefix(p, "/media/") ||
 			p == "/healthz" || p == "/readyz" {
 			util.Fail(c, http.StatusNotFound, "接口不存在")
 			return

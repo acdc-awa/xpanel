@@ -20,6 +20,7 @@ import { useSiteStore } from '@/stores/site'
 import { getUserNotices, resetSubscribeToken } from '@/api/user'
 import type { NoticeItem } from '@/api/types'
 import { renderMarkdown } from '@/utils/markdown'
+import MarkdownContent from '@/components/MarkdownContent.vue'
 import { buildSubscribeUrl } from '@/config/site'
 import { errMsg } from '@/api/http'
 
@@ -258,9 +259,10 @@ async function onResetSubscribe() {
           <CsBadge v-if="currentGuide.is_pinned" color="red">置顶</CsBadge>
           <span class="guide-single-title">{{ currentGuide.title }}</span>
         </div>
-        <div
-          class="guide-body markdown-content"
-          v-html="renderMarkdown(currentGuide.content)"
+        <MarkdownContent
+          class="guide-body"
+          :html="renderMarkdown(currentGuide.content)"
+          zoomable
         />
       </CsSpaceBetween>
     </CsContainer>

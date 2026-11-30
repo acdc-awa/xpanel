@@ -158,7 +158,7 @@ async function handleRecharged() {
               </CsHeader>
             </template>
 
-            <div class="plan-markdown" v-html="renderPlanBody(currentPlan)" />
+            <div class="plan-markdown markdown-content" v-html="renderPlanBody(currentPlan)" />
 
             <template #footer>
               <CsButton
@@ -198,7 +198,7 @@ async function handleRecharged() {
               </CsHeader>
             </template>
 
-            <div class="plan-markdown" v-html="renderPlanBody(p)" />
+            <div class="plan-markdown markdown-content" v-html="renderPlanBody(p)" />
 
             <template #footer>
               <CsButton
@@ -292,6 +292,17 @@ async function handleRecharged() {
   :deep(del),
   :deep(s) {
     color: var(--color-text-body-secondary-66ygbb);
+  }
+
+  // 套餐卡片属于 3 列紧凑网格：除继承 .markdown-content 宽度自适应外，额外限制图片高度防长图撑变形
+  :deep(img) {
+    display: block;
+    max-width: 100%;
+    max-height: 240px;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    margin: 8px 0;
   }
 
   :deep(> :last-child) {

@@ -9,6 +9,7 @@ import (
 	"github.com/acdc-awa/xpanel/internal/config"
 	"github.com/acdc-awa/xpanel/internal/contracts"
 	"github.com/acdc-awa/xpanel/internal/master/nodegate"
+	"github.com/acdc-awa/xpanel/internal/master/services"
 )
 
 // Deps 集中注入 handler 依赖。
@@ -27,6 +28,7 @@ type Deps struct {
 	GiftCard  contracts.GiftCardService
 	Payments  *contracts.PaymentRegistry
 	Backup    contracts.BackupService
+	Media     *services.MediaService
 	SubServer *SubscribeServer
 
 	orderPayLocks [64]sync.Mutex

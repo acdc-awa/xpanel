@@ -162,6 +162,14 @@ defineExpose({
           >
             链接
           </button>
+          <button
+            type="button"
+            class="md-tool-btn"
+            title="插入图片语法"
+            @click="wrap('![', '](/media/)', '图片描述')"
+          >
+            图片
+          </button>
         </div>
 
         <span class="md-tool-sep" aria-hidden="true" />

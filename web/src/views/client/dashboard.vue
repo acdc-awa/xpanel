@@ -22,6 +22,7 @@ import { buildSubscribeUrl } from '@/config/site'
 import { errMsg } from '@/api/http'
 import { formatBytes, formatDate } from '@/utils/format'
 import { renderMarkdown } from '@/utils/markdown'
+import MarkdownContent from '@/components/MarkdownContent.vue'
 import { getMyServers, getUserNotices, type MyServerItem } from '@/api/user'
 import type { NoticeItem } from '@/api/types'
 
@@ -399,7 +400,11 @@ function viewNotice(n: NoticeItem) {
           <CsBadge v-if="selectedNotice.is_pinned" color="red">置顶</CsBadge>
           <span class="notice-time">发布于 {{ formatDate(selectedNotice.created_at) }}</span>
         </div>
-        <div class="notice-body markdown-content" v-html="renderMarkdown(selectedNotice.content)" />
+        <MarkdownContent
+          class="notice-body"
+          :html="renderMarkdown(selectedNotice.content)"
+          zoomable
+        />
       </div>
       <template #footer>
         <CsSpaceBetween direction="horizontal" size="xs">
@@ -422,7 +427,11 @@ function viewNotice(n: NoticeItem) {
           <CsBadge color="blue">重要通知</CsBadge>
           <span class="notice-time">{{ formatDate(popupNotice.updated_at) }}</span>
         </div>
-        <div class="notice-body markdown-content" v-html="renderMarkdown(popupNotice.content)" />
+        <MarkdownContent
+          class="notice-body"
+          :html="renderMarkdown(popupNotice.content)"
+          zoomable
+        />
       </div>
       <template #footer>
         <CsSpaceBetween direction="horizontal" size="xs">
