@@ -4,10 +4,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { MQ } from '@/utils/media'
 import { adminMenuGroups, type MenuGroup } from '@/config/menu'
 import { useSiteStore } from '@/stores/site'
-import { useThemeStore } from '@/stores/theme'
 import { getSystemStatus } from '@/api/admin'
 import { provideAdminDrawers } from '@/composables/useAdminDrawers'
 import { provideAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
+import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import UserAvatarDropdown from '@/components/UserAvatarDropdown.vue'
 import NotificationBell from '@/components/NotificationBell.vue'
 import {
@@ -28,7 +28,6 @@ import {
 } from '@acdc-awa/cloudscape-vue'
 
 const site = useSiteStore()
-const theme = useThemeStore()
 const router = useRouter()
 const route = useRoute()
 
@@ -200,6 +199,11 @@ function handleSearchKeydown(e: KeyboardEvent) {
 
 // 全局快捷键：Ctrl/Cmd+B 开合导航；Ctrl/Cmd+K 聚焦菜单搜索
 function handleGlobalKeydown(e: KeyboardEvent) {
+  // 事件已被子组件消费，或当前焦点位于代码/Markdown 编辑器内时，屏蔽全局快捷键（失焦后自动恢复）
+  if (e.defaultPrevented) return
+  const target = e.target instanceof Element ? e.target : document.activeElement
+  if (target?.closest('.cm-editor')) return
+
   const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0
   const isCtrlOrCmd = isMac ? e.metaKey : e.ctrlKey
 
@@ -265,11 +269,8 @@ const topbarGroups = computed<ButtonGroupItem[]>(() => [
     text: '全局工具',
     items: [
       {
-        type: 'icon-button',
+        type: 'custom',
         id: 'theme',
-        // 官方图标集没有太阳/月亮，只有恒定的 light-dark 半边圆；这里用面板自用图标随模式切换。
-        iconName: theme.isDark ? 'moon' : 'sun',
-        text: theme.modeTooltip,
       },
       {
         type: 'icon-button',
@@ -296,8 +297,7 @@ const topbarGroups = computed<ButtonGroupItem[]>(() => [
 ])
 
 function onTopbarAction(detail: ButtonGroupItemClickDetail) {
-  if (detail.id === 'theme') theme.toggle()
-  else if (detail.id === 'portal') void router.push('/dashboard')
+  if (detail.id === 'portal') void router.push('/dashboard')
 }
 
 function goDashboard() {
@@ -429,6 +429,9 @@ onUnmounted(() => {
           :items="topbarGroups"
           @item-click="onTopbarAction"
         >
+          <template #item-theme>
+            <ThemeSwitcher />
+          </template>
           <template #item-notification>
             <NotificationBell />
           </template>

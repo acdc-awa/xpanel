@@ -11,7 +11,7 @@ import { json } from '@codemirror/lang-json'
 import { markdown } from '@codemirror/lang-markdown'
 import { yaml } from '@codemirror/lang-yaml'
 import { syntaxTree } from '@codemirror/language'
-import type { Extension } from '@codemirror/state'
+import { EditorState, type Extension } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { parseDocument } from 'yaml'
 
@@ -256,11 +256,44 @@ const scalarTypeHighlighter = ViewPlugin.fromClass(
   { decorations: (plugin) => plugin.decorations }
 )
 
+// CodeMirror 内置 UI 词条中文映射（搜索/替换面板、行跳转、折叠等）。
+// TODO: 后续全站接入多语言（i18n）时，按当前 locale 动态切换词典。
+const CM_ZH_CN_PHRASES: Record<string, string> = {
+  // @codemirror/search
+  Find: '查找',
+  Replace: '替换',
+  next: '下一个',
+  previous: '上一个',
+  all: '全部选中',
+  'match case': '区分大小写',
+  'by word': '全字匹配',
+  regexp: '正则表达式',
+  replace: '替换',
+  'replace all': '全部替换',
+  close: '关闭',
+  'Go to line': '跳转到行',
+  go: '跳转',
+  'current match': '当前匹配',
+  'on line': '位于第',
+  'replaced match on line $': '已替换第 $ 行的匹配项',
+  'replaced $ matches': '已替换 $ 处匹配',
+  // @codemirror/view & @codemirror/language
+  'Control character': '控制字符',
+  'Selection deleted': '已删除选中内容',
+  'Folded lines': '已折叠行',
+  'Unfolded lines': '已展开行',
+  'Fold line': '折叠行',
+  'Unfold line': '展开行',
+}
+
+const cmZhPhrasesExtension = EditorState.phrases.of(CM_ZH_CN_PHRASES)
+
 const extraExtensions = computed<Extension[]>(() => {
-  const base: Extension[] =
-    props.language.toLowerCase() === 'yaml' || props.language.toLowerCase() === 'yml'
-      ? [scalarTypeHighlighter]
-      : []
+  const base: Extension[] = [cmZhPhrasesExtension]
+  const lang = props.language.toLowerCase()
+  if (lang === 'yaml' || lang === 'yml') {
+    base.push(scalarTypeHighlighter)
+  }
   return props.extensions.length ? [...base, ...props.extensions] : base
 })
 

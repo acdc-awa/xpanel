@@ -87,9 +87,4 @@ const formatAxisValue = (value: number) => (value >= 1000 ? `${(value / 1000).to
   box-sizing: border-box;
   padding: 0 12px 12px;
 }
-
-:global(.cs-board-single-col) .chart-container {
-  height: 240px;
-  flex: none;
-}
 </style>

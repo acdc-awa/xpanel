@@ -343,4 +343,9 @@ onUnmounted(() => {
   flex: 1 1 auto !important;
   block-size: 100% !important;
 }
+
+.cs-board-single-col .dashboard-board-item.is-fit-content .chart-container {
+  height: 240px;
+  flex: none;
+}
 </style>

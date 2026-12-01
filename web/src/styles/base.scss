@@ -1,5 +1,7 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
-html, body, #app { height: 100%; }
+/* 用 min-height 而非 height: 100%，避免根容器被锁死在首屏 100vh 导致 sticky 顶栏/工具栏滚到中途被拉走，
+   以及移动端抽屉锁滚（overflow: hidden）时页面被裁剪错位。 */
+html, body, #app { min-height: 100%; }
 body {
   font-family: var(--font-family-base-c9u5cr);
   background: var(--color-background-layout-main-y4565g);

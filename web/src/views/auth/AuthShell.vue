@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { CsButton, CsContainer, CsHeader } from '@acdc-awa/cloudscape-vue'
+import { CsContainer, CsHeader } from '@acdc-awa/cloudscape-vue'
+import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useSiteStore } from '@/stores/site'
 import { useThemeStore } from '@/stores/theme'
 
@@ -15,13 +16,7 @@ const theme = useThemeStore()
 <template>
   <div class="auth-stage" :class="{ 'is-dark': theme.isDark }">
     <div class="auth-topbar">
-      <CsButton
-        variant="icon"
-        icon-size="medium"
-        :icon-name="theme.isDark ? 'moon' : 'sun'"
-        :aria-label="theme.modeTooltip"
-        @click="theme.toggle()"
-      />
+      <ThemeSwitcher />
     </div>
 
     <main class="auth-main">

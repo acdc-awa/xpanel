@@ -238,7 +238,7 @@ defineExpose({
   inline-size: 1px;
   block-size: 16px;
   margin: 0 4px;
-  background: var(--cs-border-divider, #d5dbdb);
+  background: var(--color-border-divider-default-diwd4w, #d5dbdb);
 }
 
 .md-tool-btn {
@@ -251,15 +251,21 @@ defineExpose({
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
-  color: var(--cs-text-secondary, #5f6b7a);
+  color: var(--color-text-interactive-default-pauydh, #424650);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 
   &:hover {
-    background: var(--cs-bg-hover, rgba(0, 108, 224, 0.08));
-    color: var(--cs-text-primary, #0f141a);
+    background: var(--color-background-dropdown-item-hover-pvfsrg, #f0f1f4);
+    color: var(--color-text-interactive-hover-zj1911, #0f141a);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-border-item-focused-sewkzn, #006ce0);
+    outline-offset: -2px;
+    color: var(--color-text-interactive-hover-zj1911, #0f141a);
   }
 
   &.is-bold {
@@ -288,11 +294,11 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   font-size: 12px;
-  color: var(--cs-text-secondary);
+  color: var(--color-text-body-secondary-66ygbb, #5f6b7a);
 }
 
 .md-table-picker-size {
-  color: var(--cs-color-primary);
+  color: var(--color-text-link-default-qabnuk, #006ce0);
 }
 
 .md-table-grid {
@@ -309,15 +315,15 @@ defineExpose({
 .md-table-cell {
   width: 28px;
   height: 22px;
-  border: 1px solid var(--cs-border-default);
+  border: 1px solid var(--color-border-input-default-jtkw9d, #8c8c94);
   border-radius: 4px;
-  background: var(--cs-bg-surface);
+  background: var(--color-background-container-content-mjfil9, #ffffff);
   cursor: pointer;
   transition: background-color 0.1s ease, border-color 0.1s ease;
 
   &.is-active {
-    background: var(--cs-bg-primary-soft, rgba(9, 114, 211, 0.15));
-    border-color: var(--cs-color-primary);
+    background: var(--color-background-item-selected-dotkup, rgba(9, 114, 211, 0.15));
+    border-color: var(--color-border-item-selected-7104rh, #006ce0);
   }
 }
 
@@ -336,7 +342,7 @@ defineExpose({
 }
 
 .md-preview-empty {
-  color: var(--cs-text-muted);
+  color: var(--color-text-body-secondary-66ygbb, #5f6b7a);
   font-size: 13px;
   padding: 24px 0;
   text-align: center;

@@ -1,31 +1,53 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 
-/** 只有亮/暗两态；「跟随系统」已移除（三态没有对应的图标，也容易让人误以为没切换成功）。 */
-export type ThemeMode = 'light' | 'dark'
+export type ThemeMode = 'light' | 'dark' | 'system'
 
-/**
- * 首次进入（或历史值还是 `auto`）时按系统偏好定一次，之后就是显式两态，
- * 系统主题变化不再影响已保存的选择。
- */
-function resolveInitialMode(): ThemeMode {
-  const stored = localStorage.getItem('theme_mode')
-  if (stored === 'light' || stored === 'dark') return stored
-  const prefersDark =
-    typeof window !== 'undefined' && window.matchMedia
-      ? window.matchMedia('(prefers-color-scheme: dark)').matches
-      : false
-  return prefersDark ? 'dark' : 'light'
+const STORAGE_KEY = 'theme_mode'
+
+function readStoredMode(): ThemeMode {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY)
+    if (stored === 'light' || stored === 'dark' || stored === 'system') return stored
+    if (stored === 'auto') return 'system'
+  } catch {
+    // 隐私模式或禁用存储时回退跟随系统
+  }
+  return 'system'
+}
+
+function saveMode(mode: ThemeMode) {
+  try {
+    localStorage.setItem(STORAGE_KEY, mode)
+  } catch {
+    // 忽略存储异常
+  }
 }
 
 export const useThemeStore = defineStore('theme', () => {
-  const mode = ref<ThemeMode>(resolveInitialMode())
+  const mediaQuery =
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null
 
-  const isDark = computed(() => mode.value === 'dark')
+  const mode = ref<ThemeMode>(readStoredMode())
+  const systemPrefersDark = ref<boolean>(mediaQuery?.matches ?? false)
 
-  const modeTooltip = computed(() =>
-    isDark.value ? '当前：深色模式（点击切换为浅色）' : '当前：浅色模式（点击切换为深色）'
+  const isDark = computed(() =>
+    mode.value === 'system' ? systemPrefersDark.value : mode.value === 'dark'
   )
+
+  const modeIcon = computed<'sun' | 'moon' | 'light-dark'>(() => {
+    if (mode.value === 'light') return 'sun'
+    if (mode.value === 'dark') return 'moon'
+    return 'light-dark'
+  })
+
+  const modeTooltip = computed(() => {
+    if (mode.value === 'light') return '主题：浅色'
+    if (mode.value === 'dark') return '主题：深色'
+    return `主题：跟随系统（当前${systemPrefersDark.value ? '深色' : '浅色'}）`
+  })
 
   function applyTheme() {
     if (typeof document === 'undefined') return
@@ -44,22 +66,32 @@ export const useThemeStore = defineStore('theme', () => {
 
   function setMode(newMode: ThemeMode) {
     mode.value = newMode
-    localStorage.setItem('theme_mode', newMode)
+    saveMode(newMode)
     applyTheme()
   }
 
-  // 浅色 <-> 深色
   function toggle() {
-    setMode(isDark.value ? 'light' : 'dark')
+    const order: ThemeMode[] = ['light', 'dark', 'system']
+    const next = order[(order.indexOf(mode.value) + 1) % order.length]
+    setMode(next)
   }
 
-  // 初始化应用主题（同时把历史的 'auto' 落地成具体值）
+  // 监听系统深浅色变化：当处于「跟随系统」模式时实时切换
+  mediaQuery?.addEventListener('change', (e) => {
+    systemPrefersDark.value = e.matches
+    if (mode.value === 'system') {
+      applyTheme()
+    }
+  })
+
+  // 初始化应用主题并同步规范值到 localStorage
   applyTheme()
-  localStorage.setItem('theme_mode', mode.value)
+  saveMode(mode.value)
 
   return {
     mode,
     isDark,
+    modeIcon,
     modeTooltip,
     setMode,
     toggle,

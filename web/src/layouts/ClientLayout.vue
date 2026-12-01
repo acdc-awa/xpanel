@@ -5,7 +5,7 @@ import { MQ } from '@/utils/media'
 import { clientMenus } from '@/config/menu'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
-import { useThemeStore } from '@/stores/theme'
+import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import UserAvatarDropdown from '@/components/UserAvatarDropdown.vue'
 import UserNotificationBell from '@/components/UserNotificationBell.vue'
 import {
@@ -26,7 +26,6 @@ import {
 
 const auth = useAuthStore()
 const site = useSiteStore()
-const theme = useThemeStore()
 const router = useRouter()
 const route = useRoute()
 
@@ -64,15 +63,11 @@ const topbarIdentity = computed<TopNavigationIdentity>(() => ({
     : undefined,
 }))
 
-const themeUtilityIcon = computed(() => (theme.mode === 'light' ? 'sun' : 'moon'))
-
 const topbarGroups = computed<ButtonGroupItem[]>(() => {
   const toolItems: ButtonGroupLeafItem[] = [
     {
-      type: 'icon-button',
+      type: 'custom',
       id: 'theme',
-      iconName: themeUtilityIcon.value,
-      text: theme.modeTooltip,
     },
   ]
   if (auth.role === 'admin') {
@@ -102,8 +97,7 @@ const topbarGroups = computed<ButtonGroupItem[]>(() => {
 })
 
 function onTopbarAction(detail: ButtonGroupItemClickDetail) {
-  if (detail.id === 'theme') theme.toggle()
-  else if (detail.id === 'admin') void router.push('/admin/dashboard')
+  if (detail.id === 'admin') void router.push('/admin/dashboard')
 }
 
 function goDashboard(_detail: { href: string }, event?: MouseEvent) {
@@ -180,6 +174,9 @@ onUnmounted(() => {
           :items="topbarGroups"
           @item-click="onTopbarAction"
         >
+          <template #item-theme>
+            <ThemeSwitcher />
+          </template>
           <template #item-notification>
             <UserNotificationBell />
           </template>

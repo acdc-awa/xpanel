@@ -7,8 +7,8 @@
   <script>
     (function () {
       try {
-        var m = localStorage.getItem('theme_mode') || 'auto';
-        var d = m === 'dark' || (m === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var m = localStorage.getItem('theme_mode') || 'system';
+        var d = m === 'dark' || ((m === 'system' || m === 'auto') && window.matchMedia('(prefers-color-scheme: dark)').matches);
         if (d) document.documentElement.classList.add('dark');
       } catch (e) {}
     })();
