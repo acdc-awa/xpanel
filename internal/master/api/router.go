@@ -23,6 +23,14 @@ import (
 // reTitle 匹配 index.html 中的静态 <title>（含属性、跨行），供站点标题替换。
 var reTitle = regexp.MustCompile(`(?is)<title[^>]*>.*?</title>`)
 
+// reMetaDescription 匹配 index.html 中的静态 <meta name="description" ...>，供站点描述替换。
+var reMetaDescription = regexp.MustCompile(`(?is)<meta\s+[^>]*name\s*=\s*["']description["'][^>]*>`)
+
+const (
+	immutableCacheControl = "public, max-age=31536000, immutable"
+	defaultRobotsTxt      = "User-agent: *\nDisallow: /admin/\nDisallow: /api/\n"
+)
+
 // maskSensitivePath 对访问日志中的敏感路径脱敏（订阅 token、节点 secret 等）。
 func maskSensitivePath(p string) string {
 	if strings.HasPrefix(p, "/api/v1/sub/") {
@@ -318,7 +326,10 @@ func adminMiddleware(d *Deps, bodyLimit int64) []gin.HandlerFunc {
 // registerSPA 注册前端 SPA 静态托管与 history 路由 fallback。
 // 未构建前端（开发由 vite dev server 承担）：明确提示而非白屏。
 func registerSPA(r *gin.Engine, d *Deps) {
-	dist := "web/dist"
+	registerSPADir(r, d, "web/dist")
+}
+
+func registerSPADir(r *gin.Engine, d *Deps, dist string) {
 	if _, err := os.Stat(dist); err != nil {
 		r.NoRoute(func(c *gin.Context) {
 			util.Fail(c, http.StatusNotFound, "前端资源未构建，请先构建前端后重新部署")
@@ -326,13 +337,30 @@ func registerSPA(r *gin.Engine, d *Deps) {
 		return
 	}
 
-	r.Static("/assets", filepath.Join(dist, "assets"))
+	// 带内容哈希的构建产物与自托管字体分片：统一托管并设置长期不可变强缓存；
+	// 文件缺失时直接 404，绝不回落返回 index.html。
+	serveStaticDir(r, "/assets", filepath.Join(dist, "assets"), immutableCacheControl)
+	serveStaticDir(r, "/fonts", filepath.Join(dist, "fonts"), immutableCacheControl)
+
+	robotsPath := filepath.Join(dist, "robots.txt")
+	serveRobots := func(c *gin.Context) {
+		c.Header("Cache-Control", "public, max-age=86400")
+		if info, err := os.Stat(robotsPath); err == nil && !info.IsDir() {
+			c.File(robotsPath)
+			return
+		}
+		c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(defaultRobotsTxt))
+	}
+	r.GET("/robots.txt", serveRobots)
+	r.HEAD("/robots.txt", serveRobots)
+
 	indexHTML, _ := os.ReadFile(filepath.Join(dist, "index.html"))
 	r.NoRoute(func(c *gin.Context) {
 		p := c.Request.URL.Path
-		// 前缀守卫：未匹配的 API/WS/媒体/探针路径绝不返回 index.html（防反代误分流落到 SPA fallback）
+		// 前缀守卫：未匹配的 API/WS/媒体/静态资源/探针路径绝不返回 index.html（防反代误分流或静态文件缺失落到 SPA fallback）
 		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/node/") ||
 			strings.HasPrefix(p, "/media/") ||
+			strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/fonts/") ||
 			p == "/healthz" || p == "/readyz" {
 			util.Fail(c, http.StatusNotFound, "接口不存在")
 			return
@@ -344,7 +372,7 @@ func registerSPA(r *gin.Engine, d *Deps) {
 		// 站点设置注入（17 号 P0 ②）：app_name 替换静态 <title>（DB 优先，静态兜底）；
 		// favicon → <link rel="icon">；全量 site 分组 → window.__PANEL_SETTINGS__（前端读取标题/LOGO/注册开关等）。
 		site := map[string]string{}
-		if d.Site != nil {
+		if d != nil && d.Site != nil {
 			site = d.Site.SiteGroup()
 		}
 		html := injectSiteHead(string(indexHTML), site)
@@ -352,8 +380,37 @@ func registerSPA(r *gin.Engine, d *Deps) {
 	})
 }
 
+// serveStaticDir 托管静态目录（支持 GET/HEAD），仅在文件存在且非目录时附加 Cache-Control 并通过
+// http.ServeContent 输出（自动处理 ETag/Last-Modified/Range/Content-Type，且依托 http.Dir 防止路径穿越）。
+func serveStaticDir(r *gin.Engine, urlPrefix, fsDir, cacheControl string) {
+	fs := http.Dir(fsDir)
+	handler := func(c *gin.Context) {
+		rel := c.Param("filepath")
+		f, err := fs.Open(rel)
+		if err != nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		defer f.Close()
+
+		info, err := f.Stat()
+		if err != nil || info.IsDir() {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		if cacheControl != "" {
+			c.Header("Cache-Control", cacheControl)
+		}
+		http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), f)
+	}
+	pattern := strings.TrimRight(urlPrefix, "/") + "/*filepath"
+	r.GET(pattern, handler)
+	r.HEAD(pattern, handler)
+}
+
 // injectSiteHead 向 index.html 注入站点设置：DB 配置的 app_name 替换静态 <title>
 // （避免出现双 title——浏览器只取第一个，静态默认会永远盖过 DB 配置）；
+// app_description 替换或插入 <meta name="description">；
 // 公开白名单站点设置（不含订阅端点/UA 规则等内部信息）与 favicon 追加到 </head> 前。
 func injectSiteHead(indexHTML string, site map[string]string) string {
 	doc := indexHTML
@@ -363,6 +420,14 @@ func injectSiteHead(indexHTML string, site map[string]string) string {
 			doc = reTitle.ReplaceAllString(doc, newTitle)
 		} else {
 			doc = strings.Replace(doc, "</head>", newTitle+"</head>", 1)
+		}
+	}
+	if desc := strings.TrimSpace(site[services.SettingAppDesc]); desc != "" {
+		newMeta := `<meta name="description" content="` + html.EscapeString(desc) + `">`
+		if reMetaDescription.MatchString(doc) {
+			doc = reMetaDescription.ReplaceAllString(doc, newMeta)
+		} else {
+			doc = strings.Replace(doc, "</head>", newMeta+"</head>", 1)
 		}
 	}
 	head := ""

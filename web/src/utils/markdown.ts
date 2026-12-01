@@ -15,6 +15,7 @@ const markdownParser = new Marked({
 })
 
 let sanitizeHookRegistered = false
+let eagerNextFirstImage = false
 
 function ensureSanitizeHook(): void {
   if (sanitizeHookRegistered) return
@@ -23,7 +24,13 @@ function ensureSanitizeHook(): void {
     if (!(node instanceof Element)) return
     const tag = node.tagName.toUpperCase()
     if (tag === 'IMG') {
-      node.setAttribute('loading', 'lazy')
+      if (eagerNextFirstImage) {
+        eagerNextFirstImage = false
+        node.removeAttribute('loading')
+        node.setAttribute('fetchpriority', 'high')
+      } else {
+        node.setAttribute('loading', 'lazy')
+      }
       node.setAttribute('decoding', 'async')
       node.setAttribute('referrerpolicy', 'no-referrer')
     } else if (tag === 'A') {
@@ -36,6 +43,11 @@ function ensureSanitizeHook(): void {
   })
 }
 
+export interface RenderMarkdownOptions {
+  /** 首屏正文（如订阅中心使用指南）首张图片不加 loading="lazy" 并标记 fetchpriority="high"，优化 LCP */
+  eagerFirstImage?: boolean
+}
+
 /**
  * 将 Markdown 文本渲染为可直接交给 v-html 的 HTML。
  *
@@ -43,13 +55,19 @@ function ensureSanitizeHook(): void {
  * 未消毒的 HTML 会直接在所有已登录用户（含客户端）的浏览器里执行。
  * 因此出口统一过 DOMPurify，解析失败也不回退成原始 HTML。
  */
-export function renderMarkdown(content?: string | null): string {
+export function renderMarkdown(
+  content?: string | null,
+  options?: RenderMarkdownOptions,
+): string {
   if (!content) return ''
   ensureSanitizeHook()
+  eagerNextFirstImage = Boolean(options?.eagerFirstImage)
   try {
     return DOMPurify.sanitize(markdownParser.parse(content) as string)
   } catch {
     return DOMPurify.sanitize(content)
+  } finally {
+    eagerNextFirstImage = false
   }
 }
 

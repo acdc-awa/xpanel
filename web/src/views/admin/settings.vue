@@ -961,7 +961,7 @@ async function save() {
         ...form.site,
         stop_register: form.site.stop_register === '1',
       })
-      await siteStore.fetchConfig()
+      await siteStore.fetchConfig(true)
     } else {
       toast.error(data.message)
     }

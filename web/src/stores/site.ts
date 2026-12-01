@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { getPublicConfig, type PublicConfig } from '@/api/config'
 
+let inflightConfigPromise: Promise<void> | null = null
+
 export const useSiteStore = defineStore('site', {
   state: () => ({
     appName: window.__PANEL_SETTINGS__?.app_name || 'XrayPanel',
@@ -17,17 +19,30 @@ export const useSiteStore = defineStore('site', {
   }),
 
   actions: {
-    async fetchConfig() {
-      try {
-        const { data } = await getPublicConfig()
-        if (data.code === 0) {
-          this.applyConfig(data.data)
+    async fetchConfig(force = false) {
+      if (this.isLoaded && !force) return
+      if (inflightConfigPromise && !force) return inflightConfigPromise
+
+      const task: Promise<void> = (async () => {
+        try {
+          const { data } = await getPublicConfig()
+          if (data.code === 0) {
+            this.applyConfig(data.data)
+          }
+        } catch {
+          // ignore
+        } finally {
+          this.isLoaded = true
         }
-      } catch {
-        // ignore
-      } finally {
-        this.isLoaded = true
-      }
+      })()
+
+      inflightConfigPromise = task
+      void task.finally(() => {
+        if (inflightConfigPromise === task) {
+          inflightConfigPromise = null
+        }
+      })
+      return task
     },
 
     /** 登录态填充订阅端点信息（来源 /user/me；公开面不携带该信息）。 */

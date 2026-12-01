@@ -15,12 +15,25 @@ export function setupRouterGuards(router: Router) {
     const auth = useAuthStore()
     const site = useSiteStore()
 
+    const tasks: Promise<unknown>[] = []
     if (!site.isLoaded) {
-      await site.fetchConfig()
+      // 生产环境 index.html 已注入 window.__PANEL_SETTINGS__（含站点名/Logo/注册开关等），
+      // 仅认证页需要等待人机验证配置，其它页面后台异步同步即可，避免阻塞首屏渲染。
+      const hasInjectedSettings = Boolean(window.__PANEL_SETTINGS__)
+      const needCaptchaConfig = Boolean(to.meta.guestOnly)
+      if (needCaptchaConfig || !hasInjectedSettings) {
+        tasks.push(site.fetchConfig())
+      } else {
+        void site.fetchConfig()
+      }
     }
 
     if (!auth.isInitialized) {
-      await auth.fetchMe()
+      tasks.push(auth.fetchMe())
+    }
+
+    if (tasks.length > 0) {
+      await Promise.all(tasks)
     }
 
     if (to.meta.guestOnly && auth.isLoggedIn) {

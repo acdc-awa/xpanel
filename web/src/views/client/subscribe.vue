@@ -229,7 +229,7 @@ async function onResetSubscribe() {
           @click="openQrModal"
         >
           <div class="qr-wrap" title="点击放大查看">
-            <img v-if="qrDataUrl" :src="qrDataUrl" alt="订阅二维码" class="sub-qr" />
+            <img v-if="qrDataUrl" :src="qrDataUrl" alt="订阅二维码" width="120" height="120" class="sub-qr" />
             <div v-else class="sub-qr-empty">—</div>
           </div>
           <span class="qr-tip">点击放大扫码</span>
@@ -261,7 +261,7 @@ async function onResetSubscribe() {
         </div>
         <MarkdownContent
           class="guide-body"
-          :html="renderMarkdown(currentGuide.content)"
+          :html="renderMarkdown(currentGuide.content, { eagerFirstImage: true })"
           zoomable
         />
       </CsSpaceBetween>
@@ -274,7 +274,7 @@ async function onResetSubscribe() {
       size="small"
     >
       <div class="qr-modal-body">
-        <img v-if="qrDataUrl" :src="qrDataUrl" alt="订阅二维码" class="qr-modal-img" />
+        <img v-if="qrDataUrl" :src="qrDataUrl" alt="订阅二维码" width="226" height="226" class="qr-modal-img" />
         <p class="qr-modal-tip">使用支持 Clash / Mihomo 协议的客户端扫描上方二维码即可导入订阅。</p>
       </div>
       <template #footer>

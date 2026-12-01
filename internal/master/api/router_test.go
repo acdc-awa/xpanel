@@ -1,9 +1,15 @@
 package api
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 )
 
 // TestMaskSensitivePath 订阅 token 路径必须脱敏，其他路径原样保留。
@@ -76,6 +82,96 @@ func TestInjectSiteHeadAssets(t *testing.T) {
 	}
 	if !regexp.MustCompile(`</head>`).MatchString(out) {
 		t.Fatalf("</head> 被破坏; out=%s", out)
+	}
+}
+
+// TestInjectSiteHeadDescription 验证 app_description 替换已有 meta description 或在缺失时插入，并正确转义。
+func TestInjectSiteHeadDescription(t *testing.T) {
+	const withDesc = `<!DOCTYPE html><html><head><title>X</title><meta name="description" content="旧描述" /></head><body></body></html>`
+	out := injectSiteHead(withDesc, map[string]string{"app_description": `高速 "节点" & 订阅`})
+	if strings.Contains(out, "旧描述") {
+		t.Fatalf("旧 meta description 未替换; out=%s", out)
+	}
+	if !strings.Contains(out, `<meta name="description" content="高速 &#34;节点&#34; &amp; 订阅">`) {
+		t.Fatalf("新 meta description 未正确注入/转义; out=%s", out)
+	}
+
+	const withoutDesc = `<!DOCTYPE html><html><head><title>X</title></head><body></body></html>`
+	out2 := injectSiteHead(withoutDesc, map[string]string{"app_description": "新站点简介"})
+	if !strings.Contains(out2, `<meta name="description" content="新站点简介">`) {
+		t.Fatalf("缺失时未插入 meta description; out=%s", out2)
+	}
+}
+
+// TestRegisterSPADirStaticFontsAndRobots 回归：/fonts 与 /assets 必须走静态文件托管并带强缓存，
+// 缺失静态文件返回 404（绝不回落返回 index.html），/robots.txt 返回合规纯文本。
+func TestRegisterSPADirStaticFontsAndRobots(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	dist := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dist, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dist, "fonts", "harmonyos-sans-sc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<!DOCTYPE html><html><head><title>X</title></head><body>SPA</body></html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dist, "assets", "app.js"), []byte("console.log(1)"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dist, "fonts", "harmonyos-sans-sc", "test.woff2"), []byte("WOF2DATA"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	registerSPADir(r, nil, dist)
+
+	// 1. /fonts/*.woff2 返回真实字体字节 + 不可变强缓存，绝非 text/html
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/fonts/harmonyos-sans-sc/test.woff2", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("font status = %d, want 200", w.Code)
+	}
+	if got := w.Body.String(); got != "WOF2DATA" {
+		t.Fatalf("font body = %q, want WOF2DATA", got)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != immutableCacheControl {
+		t.Fatalf("font Cache-Control = %q, want %q", cc, immutableCacheControl)
+	}
+
+	// 2. /assets/*.js 返回真实资源 + 不可变强缓存
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	if w2.Code != http.StatusOK || w2.Header().Get("Cache-Control") != immutableCacheControl {
+		t.Fatalf("asset status=%d cc=%q", w2.Code, w2.Header().Get("Cache-Control"))
+	}
+
+	// 3. 缺失字体文件返回 404 且不设强缓存，不返回 HTML
+	w3 := httptest.NewRecorder()
+	r.ServeHTTP(w3, httptest.NewRequest(http.MethodGet, "/fonts/not-exist.woff2", nil))
+	if w3.Code != http.StatusNotFound {
+		t.Fatalf("missing font status = %d, want 404", w3.Code)
+	}
+	if cc := w3.Header().Get("Cache-Control"); cc != "" {
+		t.Fatalf("missing font should not set Cache-Control, got %q", cc)
+	}
+
+	// 4. /robots.txt 返回 text/plain 且包含 User-agent
+	w4 := httptest.NewRecorder()
+	r.ServeHTTP(w4, httptest.NewRequest(http.MethodGet, "/robots.txt", nil))
+	if w4.Code != http.StatusOK || !strings.HasPrefix(w4.Header().Get("Content-Type"), "text/plain") {
+		t.Fatalf("robots.txt status=%d ct=%q", w4.Code, w4.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(w4.Body.String(), "User-agent: *") {
+		t.Fatalf("robots.txt body = %q", w4.Body.String())
+	}
+
+	// 5. 普通前端路由仍走 SPA fallback 返回 index.html
+	w5 := httptest.NewRecorder()
+	r.ServeHTTP(w5, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
+	if w5.Code != http.StatusOK || !strings.Contains(w5.Body.String(), "window.__PANEL_SETTINGS__") {
+		t.Fatalf("SPA fallback failed: status=%d body=%q", w5.Code, w5.Body.String())
 	}
 }
 
