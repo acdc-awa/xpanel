@@ -101,7 +101,7 @@ onBeforeUnmount(() => {
 .md-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 3200;
+  z-index: var(--x-z-lightbox, 6000);
   display: flex;
   flex-direction: column;
   align-items: center;

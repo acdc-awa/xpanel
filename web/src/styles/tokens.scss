@@ -13,6 +13,8 @@
 
   /* ===== 层级常量 ===== */
   --x-z-fullscreen: 1500;
+  /* 图片放大灯箱：高于 Cloudscape CsDrawer(4500) 与 CsModal(5000)，低于 CsToast(7000) 与全局浮层(9000) */
+  --x-z-lightbox: 6000;
 
   /* ===== 代码编辑器配色（YAML / JSON 语法高亮与错误标记） ===== */
   --x-code-key: #006ce0;     /* 键名 */
