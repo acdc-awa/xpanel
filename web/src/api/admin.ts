@@ -205,15 +205,39 @@ export function getSystemStatus() {
   return http.get<ApiResp<SystemStatus>>('/admin/system/status')
 }
 
-// ===== 管理端提醒（顶栏铃铛）：派生 + 忽略 =====
+// ===== 管理端提醒（顶栏铃铛）：派生 + 已读指纹 =====
 
 export function getNotifications() {
   return http.get<ApiResp<AdminNotificationsResult>>('/admin/notifications')
 }
 
-/** 「已读 = 删掉」：记录忽略指纹，条件升级时该条会重新出现。 */
+/** 标记单条管理端提醒为已读（记录指纹；条件升级时自动恢复未读）。 */
+export function markAdminNotificationRead(key: string) {
+  return http.post<ApiResp<{ read: boolean; dismissed: boolean }>>(
+    `/admin/notifications/${encodeURIComponent(key)}/read`,
+  )
+}
+
+/** 批量将当前全部管理端提醒标记为已读。 */
+export function markAllAdminNotificationsRead() {
+  return http.post<ApiResp<{ marked: number }>>('/admin/notifications/read-all')
+}
+
+/** 删除单条已读管理端提醒（当前条件指纹下隐藏，条件升级后自动以未读重现）。 */
+export function deleteAdminNotification(key: string) {
+  return http.delete<ApiResp<{ deleted: boolean }>>(
+    `/admin/notifications/${encodeURIComponent(key)}`,
+  )
+}
+
+/** 清空当前管理端列表中所有已读提醒。 */
+export function clearReadAdminNotifications() {
+  return http.post<ApiResp<{ deleted: number }>>('/admin/notifications/clear-read')
+}
+
+/** 向后兼容别名：语义已统一为标记已读。 */
 export function dismissNotification(key: string) {
-  return http.delete<ApiResp<{ dismissed: boolean }>>(`/admin/notifications/${encodeURIComponent(key)}`)
+  return markAdminNotificationRead(key)
 }
 
 // ===== 面板内更新（容器形态自更新：下载校验替换后容器自重启） =====

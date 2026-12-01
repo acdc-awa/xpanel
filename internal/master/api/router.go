@@ -132,6 +132,11 @@ func registerAPI(r *gin.Engine, d *Deps) {
 			user.POST("/2fa/disable", d.UserOTPDisable)
 			user.POST("/subscribe/reset", d.UserResetSubscribe)
 			user.GET("/notices", d.UserListNotices)
+			user.GET("/notifications", d.UserListNotifications)
+			user.POST("/notifications/read-all", d.UserMarkAllNotificationsRead)
+			user.POST("/notifications/clear-read", d.UserClearReadNotifications)
+			user.POST("/notifications/:key/read", d.UserMarkNotificationRead)
+			user.DELETE("/notifications/:key", d.UserDeleteNotification)
 		}
 
 		// 商店套餐：公开可读，但挂可选鉴权——登录身份用于「可新购/可续费」感知过滤
@@ -144,9 +149,12 @@ func registerAPI(r *gin.Engine, d *Deps) {
 			// scope=full（缺省，重聚合）/ realtime（纯内存，高频轮询）
 			admin.GET("/dashboard", d.AdminDashboard)
 			admin.GET("/system/status", d.AdminSystemStatus)
-			// 管理端提醒：派生（不落库）+ 忽略记录；前端顶栏铃铛轮询。
+			// 管理端提醒：派生（不落库）+ 已读指纹；前端顶栏铃铛轮询。
 			admin.GET("/notifications", d.AdminListNotifications)
-			admin.DELETE("/notifications/:key", d.AdminDismissNotification)
+			admin.POST("/notifications/read-all", d.AdminMarkAllNotificationsRead)
+			admin.POST("/notifications/clear-read", d.AdminClearReadNotifications)
+			admin.POST("/notifications/:key/read", d.AdminMarkNotificationRead)
+			admin.DELETE("/notifications/:key", d.AdminDeleteNotification)
 			admin.GET("/update/check", d.AdminUpdateCheck)
 			admin.GET("/update/status", d.AdminUpdateStatus)
 			admin.GET("/update/releases", d.AdminUpdateReleases)

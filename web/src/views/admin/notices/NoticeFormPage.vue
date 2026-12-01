@@ -10,12 +10,12 @@ import {
   CsHeader,
   CsInput,
   CsPage,
-  CsRadio,
-  CsRadioGroup,
+  CsSegmentedControl,
   CsSpaceBetween,
   CsSpinner,
   toast,
   messageBox,
+  type SegmentedOption,
 } from '@acdc-awa/cloudscape-vue'
 import {
   createAdminNotice,
@@ -40,6 +40,16 @@ const notFound = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
 const currentNotice = ref<NoticeItem | null>(null)
+
+const categoryOptions: SegmentedOption[] = [
+  { id: 'notice', text: '系统公告' },
+  { id: 'guide', text: '使用指南' },
+]
+
+const statusOptions: SegmentedOption[] = [
+  { id: 1, text: '发布' },
+  { id: 0, text: '草稿' },
+]
 
 const form = reactive({
   id: 0,
@@ -220,17 +230,21 @@ async function handleDelete() {
             </CsFormField>
 
             <CsFormField label="类型" class="notice-status-field">
-              <CsRadioGroup v-model="form.category" direction="horizontal">
-                <CsRadio value="notice" label="系统公告" />
-                <CsRadio value="guide" label="使用指南" />
-              </CsRadioGroup>
+              <CsSegmentedControl
+                label="公告类型"
+                :selected-id="form.category"
+                :options="categoryOptions"
+                @change="({ selectedId }) => (form.category = selectedId === 'guide' ? 'guide' : 'notice')"
+              />
             </CsFormField>
 
             <CsFormField label="状态" class="notice-status-field">
-              <CsRadioGroup v-model="form.status" direction="horizontal">
-                <CsRadio :value="1">发布</CsRadio>
-                <CsRadio :value="0">草稿</CsRadio>
-              </CsRadioGroup>
+              <CsSegmentedControl
+                label="发布状态"
+                :selected-id="form.status"
+                :options="statusOptions"
+                @change="({ selectedId }) => (form.status = Number(selectedId))"
+              />
             </CsFormField>
           </div>
         </CsContainer>
@@ -281,19 +295,13 @@ async function handleDelete() {
 .notice-base-bar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 24px;
-  align-items: end;
+  gap: 16px;
+  align-items: start;
 }
 
 .notice-title-input :deep(input) {
   block-size: 40px;
   font-size: 16px;
-}
-
-.notice-status-field :deep([role='radiogroup']) {
-  display: flex;
-  align-items: center;
-  min-block-size: 40px;
 }
 
 .form-actions-bar {

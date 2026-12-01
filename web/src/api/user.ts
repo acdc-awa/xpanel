@@ -1,5 +1,5 @@
 import { http } from './http'
-import type { ApiResp, UserInfo, NoticeItem } from './types'
+import type { ApiResp, UserInfo, NoticeItem, UserNotificationsResult } from './types'
 
 export function getMe() {
   return http.get<ApiResp<UserInfo>>('/user/me')
@@ -59,4 +59,28 @@ export function getMyServers() {
 
 export function getUserNotices() {
   return http.get<ApiResp<NoticeItem[]>>('/user/notices')
+}
+
+// ---- 用户端通知收件箱 ----
+
+export const USER_NOTIF_REFRESH_EVENT = 'xpanel:user-notifications-refresh'
+
+export function getUserNotifications() {
+  return http.get<ApiResp<UserNotificationsResult>>('/user/notifications')
+}
+
+export function markUserNotificationRead(key: string) {
+  return http.post<ApiResp<{ read: boolean }>>(`/user/notifications/${encodeURIComponent(key)}/read`)
+}
+
+export function markAllUserNotificationsRead() {
+  return http.post<ApiResp<{ marked: number }>>('/user/notifications/read-all')
+}
+
+export function deleteUserNotification(key: string) {
+  return http.delete<ApiResp<{ deleted: boolean }>>(`/user/notifications/${encodeURIComponent(key)}`)
+}
+
+export function clearReadUserNotifications(scope: 'all' | 'system' | 'notice' = 'all') {
+  return http.post<ApiResp<{ deleted: number }>>('/user/notifications/clear-read', { scope })
 }

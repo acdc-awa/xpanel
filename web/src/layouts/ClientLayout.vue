@@ -7,17 +7,21 @@ import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
 import { useThemeStore } from '@/stores/theme'
 import UserAvatarDropdown from '@/components/UserAvatarDropdown.vue'
+import UserNotificationBell from '@/components/UserNotificationBell.vue'
 import {
   CsAppLayout,
   CsBreadcrumbGroup,
+  CsButtonGroup,
   CsIcon,
   CsSideNavigation,
   CsTopNavigation,
   type BreadcrumbItem,
+  type ButtonGroupItem,
+  type ButtonGroupItemClickDetail,
+  type ButtonGroupLeafItem,
   type SideNavigationFollowDetail,
   type SideNavigationItem,
   type TopNavigationIdentity,
-  type TopNavigationUtility,
 } from '@acdc-awa/cloudscape-vue'
 
 const auth = useAuthStore()
@@ -62,27 +66,45 @@ const topbarIdentity = computed<TopNavigationIdentity>(() => ({
 
 const themeUtilityIcon = computed(() => (theme.mode === 'light' ? 'sun' : 'moon'))
 
-const topbarUtilities = computed<TopNavigationUtility[]>(() => {
-  const list: TopNavigationUtility[] = [
+const topbarGroups = computed<ButtonGroupItem[]>(() => {
+  const toolItems: ButtonGroupLeafItem[] = [
     {
-      type: 'button',
+      type: 'icon-button',
+      id: 'theme',
       iconName: themeUtilityIcon.value,
-      ariaLabel: theme.modeTooltip,
-      title: theme.modeTooltip,
-      onClick: () => theme.toggle(),
+      text: theme.modeTooltip,
     },
   ]
   if (auth.role === 'admin') {
-    list.push({
-      type: 'button',
-      text: '管理后台',
+    toolItems.push({
+      type: 'icon-button',
+      id: 'admin',
       iconName: 'settings',
-      title: '进入管理后台',
-      onClick: () => router.push('/admin/dashboard'),
+      text: '进入管理后台',
     })
   }
-  return list
+  toolItems.push({
+    type: 'custom',
+    id: 'notification',
+  })
+  return [
+    {
+      type: 'group',
+      text: '全局工具',
+      items: toolItems,
+    },
+    {
+      type: 'group',
+      text: '账户',
+      items: [{ type: 'custom', id: 'avatar' }],
+    },
+  ]
 })
+
+function onTopbarAction(detail: ButtonGroupItemClickDetail) {
+  if (detail.id === 'theme') theme.toggle()
+  else if (detail.id === 'admin') void router.push('/admin/dashboard')
+}
 
 function goDashboard(_detail: { href: string }, event?: MouseEvent) {
   if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)) {
@@ -150,11 +172,21 @@ onUnmounted(() => {
       class="client-topbar"
       sticky
       :identity="topbarIdentity"
-      :utilities="topbarUtilities"
       @identity-follow="goDashboard"
     >
       <template #utility-extra>
-        <UserAvatarDropdown current-portal="client" />
+        <CsButtonGroup
+          aria-label="顶栏工具"
+          :items="topbarGroups"
+          @item-click="onTopbarAction"
+        >
+          <template #item-notification>
+            <UserNotificationBell />
+          </template>
+          <template #item-avatar>
+            <UserAvatarDropdown current-portal="client" />
+          </template>
+        </CsButtonGroup>
       </template>
     </CsTopNavigation>
 

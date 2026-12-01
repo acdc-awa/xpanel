@@ -23,7 +23,13 @@ import { errMsg } from '@/api/http'
 import { formatBytes, formatDate } from '@/utils/format'
 import { renderMarkdown } from '@/utils/markdown'
 import MarkdownContent from '@/components/MarkdownContent.vue'
-import { getMyServers, getUserNotices, type MyServerItem } from '@/api/user'
+import {
+  USER_NOTIF_REFRESH_EVENT,
+  getMyServers,
+  getUserNotices,
+  markUserNotificationRead,
+  type MyServerItem,
+} from '@/api/user'
 import type { NoticeItem } from '@/api/types'
 
 const router = useRouter()
@@ -165,10 +171,22 @@ function checkPopupNotice(list: NoticeItem[]) {
   }
 }
 
+function syncNoticeRead(n: NoticeItem) {
+  if (n.category === 'guide') return
+  void markUserNotificationRead(`notice:${n.id}`)
+    .then(() => {
+      window.dispatchEvent(new CustomEvent(USER_NOTIF_REFRESH_EVENT))
+    })
+    .catch(() => {
+      // 静默容错，不影响公告阅读
+    })
+}
+
 function handleClosePopup() {
   if (popupNotice.value) {
     const key = `xpanel_popup_notice_${popupNotice.value.id}`
     localStorage.setItem(key, popupNotice.value.updated_at)
+    syncNoticeRead(popupNotice.value)
   }
   popupOpen.value = false
 }
@@ -176,6 +194,7 @@ function handleClosePopup() {
 function viewNotice(n: NoticeItem) {
   selectedNotice.value = n
   noticeModalOpen.value = true
+  syncNoticeRead(n)
 }
 </script>
 

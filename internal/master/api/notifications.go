@@ -37,7 +37,7 @@ const (
 )
 
 // notificationItem 单条提醒。Key 是跨刷新稳定的标识（同一条件就同一条），
-// Fingerprint 描述条件的具体状态，用于判断「忽略之后条件是否已经变化」。
+// Fingerprint 描述条件的具体状态，用于判断「已读之后条件是否已经变化」。
 type notificationItem struct {
 	Key         string `json:"key"`
 	Category    string `json:"category"`
@@ -48,22 +48,30 @@ type notificationItem struct {
 	ActionLabel string `json:"action_label"`
 	DueAt       string `json:"due_at,omitempty"`
 	Fingerprint string `json:"fingerprint"`
+	Read        bool   `json:"read"`
 }
 
 // AdminListNotifications GET /api/v1/admin/notifications
-// 返回当前管理员的待办提醒（不落库，按需派生；已忽略且条件未变化的条目不返回）。
+// 返回当前管理员的全部派生提醒（已读条目保留并沉底，条件升级导致指纹变化时自动恢复未读）。
 func (d *Deps) AdminListNotifications(c *gin.Context) {
-	items := d.visibleNotifications(middleware.CurrentUser(c))
+	items := d.adminNotificationsWithReadState(middleware.CurrentUser(c))
+	unread := 0
+	for _, it := range items {
+		if !it.Read {
+			unread++
+		}
+	}
 	util.OK(c, gin.H{
 		"items":        items,
 		"total":        len(items),
+		"unread_count": unread,
 		"generated_at": time.Now().Format(time.RFC3339),
 	})
 }
 
-// AdminDismissNotification DELETE /api/v1/admin/notifications/:key
-// 「已读 = 删掉」：记录忽略指纹；若该条件已经解除，则只清理旧忽略记录（幂等）。
-func (d *Deps) AdminDismissNotification(c *gin.Context) {
+// AdminMarkNotificationRead POST /api/v1/admin/notifications/:key/read
+// 标记单条管理端提醒为已读（写入当前条件指纹；若条件已解除则清理残留记录，幂等）。
+func (d *Deps) AdminMarkNotificationRead(c *gin.Context) {
 	key := strings.TrimSpace(c.Param("key"))
 	if key == "" || len(key) > 128 {
 		util.BadRequest(c, "无效的提醒 ID")
@@ -79,71 +87,236 @@ func (d *Deps) AdminDismissNotification(c *gin.Context) {
 		}
 	}
 	if fingerprint == "" {
-		// 条件已解除：清掉可能残留的忽略记录，保持表干净。
+		// 条件已解除：清掉可能残留的已读记录，保持表干净。
 		if err := d.DB.Where("admin_id = ? AND key = ?", adminID, key).Delete(&models.NotificationDismissal{}).Error; err != nil {
-			log.Printf("[notifications] 清理忽略记录失败: %v", err)
+			log.Printf("[notifications] 清理已读记录失败: %v", err)
 		}
-		util.OK(c, gin.H{"dismissed": false})
+		util.OK(c, gin.H{"read": false, "dismissed": false})
 		return
 	}
 
-	var row models.NotificationDismissal
-	err := d.DB.Where("admin_id = ? AND key = ?", adminID, key).First(&row).Error
-	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound):
-		if err := d.DB.Create(&models.NotificationDismissal{
-			AdminID:     adminID,
-			Key:         key,
-			Fingerprint: fingerprint,
-		}).Error; err != nil {
-			log.Printf("[notifications] 写入忽略记录失败: %v", err)
-			util.Fail(c, http.StatusInternalServerError, "忽略提醒失败")
-			return
-		}
-	case err != nil:
-		log.Printf("[notifications] 读取忽略记录失败: %v", err)
-		util.Fail(c, http.StatusInternalServerError, "忽略提醒失败")
+	if err := upsertNotificationRead(d.DB, adminID, key, fingerprint); err != nil {
+		log.Printf("[notifications] 写入已读记录失败: %v", err)
+		util.Fail(c, http.StatusInternalServerError, "标记已读失败")
 		return
-	case row.Fingerprint != fingerprint:
-		row.Fingerprint = fingerprint
-		if err := d.DB.Save(&row).Error; err != nil {
-			log.Printf("[notifications] 更新忽略记录失败: %v", err)
-			util.Fail(c, http.StatusInternalServerError, "忽略提醒失败")
-			return
-		}
 	}
 
-	util.OK(c, gin.H{"dismissed": true})
+	util.OK(c, gin.H{"read": true, "dismissed": true})
 }
 
-// visibleNotifications 派生后过滤掉「已忽略且条件未变化」的条目。
-func (d *Deps) visibleNotifications(adminID uint64) []notificationItem {
+// AdminDeleteNotification DELETE /api/v1/admin/notifications/:key
+// 删除单条已读管理端提醒（在当前条件指纹下隐藏；未读项拒绝删除；条件升级时自动以未读重现）。
+func (d *Deps) AdminDeleteNotification(c *gin.Context) {
+	key := strings.TrimSpace(c.Param("key"))
+	if key == "" || len(key) > 128 {
+		util.BadRequest(c, "无效的提醒 ID")
+		return
+	}
+	adminID := middleware.CurrentUser(c)
+
+	fingerprint := ""
+	for _, item := range d.buildNotifications() {
+		if item.Key == key {
+			fingerprint = item.Fingerprint
+			break
+		}
+	}
+	if fingerprint == "" {
+		if err := d.DB.Where("admin_id = ? AND key = ?", adminID, key).Delete(&models.NotificationDismissal{}).Error; err != nil {
+			log.Printf("[notifications] 清理已读记录失败: %v", err)
+		}
+		util.OK(c, gin.H{"deleted": true})
+		return
+	}
+
+	_, notRead, err := hideReadNotification(d.DB, adminID, key, fingerprint)
+	if err != nil {
+		log.Printf("[notifications] 隐藏已读提醒失败: %v", err)
+		util.Fail(c, http.StatusInternalServerError, "删除提醒失败")
+		return
+	}
+	if notRead {
+		util.BadRequest(c, "仅支持删除已读提醒")
+		return
+	}
+	util.OK(c, gin.H{"deleted": true})
+}
+
+// AdminClearReadNotifications POST /api/v1/admin/notifications/clear-read
+// 清空当前管理员列表中的所有已读提醒（置 hidden=true；未读项不受影响）。
+func (d *Deps) AdminClearReadNotifications(c *gin.Context) {
+	adminID := middleware.CurrentUser(c)
+	items := d.buildNotifications()
+	if len(items) == 0 {
+		util.OK(c, gin.H{"deleted": 0})
+		return
+	}
+	states := loadNotificationStates(d.DB, adminID)
+	var keysToHide []string
+	for _, item := range items {
+		if st, ok := states[item.Key]; ok && st.Fingerprint == item.Fingerprint && !st.Hidden {
+			keysToHide = append(keysToHide, item.Key)
+		}
+	}
+	if len(keysToHide) == 0 {
+		util.OK(c, gin.H{"deleted": 0})
+		return
+	}
+	res := d.DB.Model(&models.NotificationDismissal{}).
+		Where("admin_id = ? AND key IN ? AND hidden = ?", adminID, keysToHide, false).
+		Update("hidden", true)
+	if res.Error != nil {
+		log.Printf("[notifications] 清空管理端已读提醒失败: %v", res.Error)
+		util.Fail(c, http.StatusInternalServerError, "清空已读失败")
+		return
+	}
+	util.OK(c, gin.H{"deleted": res.RowsAffected})
+}
+
+// AdminMarkAllNotificationsRead POST /api/v1/admin/notifications/read-all
+// 批量将当前所有管理端提醒标记为已读。
+func (d *Deps) AdminMarkAllNotificationsRead(c *gin.Context) {
+	adminID := middleware.CurrentUser(c)
+	items := d.buildNotifications()
+	if len(items) == 0 {
+		util.OK(c, gin.H{"marked": 0})
+		return
+	}
+	err := d.DB.Transaction(func(tx *gorm.DB) error {
+		for _, item := range items {
+			if err := upsertNotificationRead(tx, adminID, item.Key, item.Fingerprint); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("[notifications] 批量标记已读失败: %v", err)
+		util.Fail(c, http.StatusInternalServerError, "批量标记已读失败")
+		return
+	}
+	util.OK(c, gin.H{"marked": len(items)})
+}
+
+type notifReadState struct {
+	Fingerprint string
+	Hidden      bool
+}
+
+// upsertNotificationRead 在 notification_dismissals 中幂等写入/更新 (actorID, key) 的已读指纹。
+// 当指纹未变时保留原 hidden 状态（避免 read-all 把已隐藏的条目重新拉回）；
+// 当指纹变化时同步重置 hidden=false。
+func upsertNotificationRead(db *gorm.DB, actorID uint64, key, fingerprint string) error {
+	var row models.NotificationDismissal
+	err := db.Where("admin_id = ? AND key = ?", actorID, key).First(&row).Error
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return db.Create(&models.NotificationDismissal{
+			AdminID:     actorID,
+			Key:         key,
+			Fingerprint: fingerprint,
+			Hidden:      false,
+		}).Error
+	case err != nil:
+		return err
+	case row.Fingerprint != fingerprint:
+		row.Fingerprint = fingerprint
+		row.Hidden = false
+		return db.Save(&row).Error
+	default:
+		return nil
+	}
+}
+
+// hideReadNotification 将一条已读（指纹匹配）的派生提醒或公告标记为隐藏。
+// 若未读（无记录或指纹不匹配），返回 notRead=true。
+func hideReadNotification(db *gorm.DB, actorID uint64, key, fingerprint string) (hidden bool, notRead bool, err error) {
+	var row models.NotificationDismissal
+	err = db.Where("admin_id = ? AND key = ?", actorID, key).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, true, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	if row.Fingerprint != fingerprint {
+		return false, true, nil
+	}
+	if row.Hidden {
+		return true, false, nil
+	}
+	if err := db.Model(&row).Update("hidden", true).Error; err != nil {
+		return false, false, err
+	}
+	return true, false, nil
+}
+
+// loadNotificationStates 读取指定账号（管理员或用户）的派生/公告已读与隐藏状态映射。
+func loadNotificationStates(db *gorm.DB, actorID uint64) map[string]notifReadState {
+	if db == nil || actorID == 0 {
+		return nil
+	}
+	var rows []models.NotificationDismissal
+	if err := db.Where("admin_id = ?", actorID).Find(&rows).Error; err != nil {
+		log.Printf("[notifications] 读取已读记录失败: %v", err)
+		return nil
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make(map[string]notifReadState, len(rows))
+	for _, r := range rows {
+		out[r.Key] = notifReadState{
+			Fingerprint: r.Fingerprint,
+			Hidden:      r.Hidden,
+		}
+	}
+	return out
+}
+
+// adminNotificationsWithReadState 为派生提醒标注已读状态、过滤已隐藏项，并按「未读优先 → 严重度 → 到期日 → Key」排序。
+func (d *Deps) adminNotificationsWithReadState(adminID uint64) []notificationItem {
 	items := d.buildNotifications()
 	if adminID == 0 || len(items) == 0 {
 		return items
 	}
 
-	var rows []models.NotificationDismissal
-	if err := d.DB.Where("admin_id = ?", adminID).Find(&rows).Error; err != nil {
-		log.Printf("[notifications] 读取忽略记录失败: %v", err)
+	states := loadNotificationStates(d.DB, adminID)
+	if len(states) == 0 {
 		return items
 	}
-	if len(rows) == 0 {
-		return items
-	}
-	ignored := make(map[string]string, len(rows))
-	for _, r := range rows {
-		ignored[r.Key] = r.Fingerprint
-	}
-
-	out := items[:0]
-	for _, item := range items {
-		if fp, ok := ignored[item.Key]; ok && fp == item.Fingerprint {
-			continue
+	visible := make([]notificationItem, 0, len(items))
+	for _, it := range items {
+		if st, ok := states[it.Key]; ok && st.Fingerprint == it.Fingerprint {
+			if st.Hidden {
+				continue
+			}
+			it.Read = true
 		}
-		out = append(out, item)
+		visible = append(visible, it)
 	}
-	return out
+	items = visible
+
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Read != items[j].Read {
+			return !items[i].Read
+		}
+		ri, rj := severityRank(items[i].Severity), severityRank(items[j].Severity)
+		if ri != rj {
+			return ri < rj
+		}
+		if items[i].DueAt != items[j].DueAt {
+			if items[i].DueAt == "" {
+				return false
+			}
+			if items[j].DueAt == "" {
+				return true
+			}
+			return items[i].DueAt < items[j].DueAt
+		}
+		return items[i].Key < items[j].Key
+	})
+	return items
 }
 
 // buildNotifications 按当前状态派生全部提醒（未过滤忽略），并按严重度/紧迫度排序。

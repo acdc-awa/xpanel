@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strconv"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/acdc-awa/xpanel/internal/contracts"
+	"github.com/acdc-awa/xpanel/internal/master/services"
 	"github.com/acdc-awa/xpanel/internal/models"
 )
 
@@ -102,6 +104,7 @@ func (s *AutoRenewService) RunExpiryOnce(ctx context.Context) {
 			if err == nil {
 				if charged {
 					s.auditRenew(r.UserID, r.PlanID, order.OrderNo, "expire")
+					s.notifyRenewSuccess(r.UserID, r.PlanID, order, "expire")
 				}
 				continue
 			}
@@ -114,6 +117,7 @@ func (s *AutoRenewService) RunExpiryOnce(ctx context.Context) {
 				continue
 			}
 			log.Printf("billing: 到期自动续费被拒绝，改为退订 user=%d plan=%d reason=%v", r.UserID, r.PlanID, err)
+			s.notifyRenewFailed(r, err.Error())
 			s.clearExpired(r, err.Error(), &cleared)
 			continue
 		}
@@ -145,6 +149,7 @@ func (s *AutoRenewService) clearExpired(r expiredUser, reason string, cleared *[
 	}
 	*cleared = append(*cleared, r.UserID)
 	s.auditClear(r, reason)
+	s.notifyExpiredCleared(r, reason)
 }
 
 // RunExhaustOnce 流量耗尽自动续费（不清空套餐）。
@@ -163,6 +168,7 @@ func (s *AutoRenewService) RunExhaustOnce(ctx context.Context) {
 		}
 		if charged {
 			s.auditRenew(userID, planID, order.OrderNo, "exhausted")
+			s.notifyRenewSuccess(userID, planID, order, "exhausted")
 		}
 	}
 }
@@ -256,4 +262,67 @@ func renewReasonText(reason string) string {
 		return "套餐到期"
 	}
 	return "流量耗尽"
+}
+
+func (s *AutoRenewService) notifyRenewSuccess(userID, planID uint64, order *models.Order, reason string) {
+	planName := s.planName(planID)
+	if planName == "" && order != nil {
+		planName = order.PlanName
+	}
+	amountText := ""
+	if order != nil {
+		amountText = services.FormatCentsCNY(order.AmountCents)
+	}
+	var user models.User
+	expireText := ""
+	if err := s.DB.Select("expire_at").First(&user, userID).Error; err == nil && user.ExpireAt != nil {
+		expireText = user.ExpireAt.In(services.BusinessLocation(s.DB)).Format("2006-01-02")
+	}
+	detail := fmt.Sprintf("套餐「%s」已按%s自动续费，扣款 %s", planName, renewReasonText(reason), amountText)
+	if expireText != "" {
+		detail += fmt.Sprintf("，新到期日 %s", expireText)
+	}
+	services.EmitUserNotification(s.DB, services.UserNotificationInput{
+		UserID:      userID,
+		Source:      services.UserNotifSourceSystem,
+		Severity:    services.UserNotifSeverityLow,
+		Title:       "套餐自动续费成功",
+		Detail:      detail,
+		ActionPath:  "/account",
+		ActionLabel: "查看账户",
+	})
+}
+
+func (s *AutoRenewService) notifyRenewFailed(r expiredUser, reason string) {
+	planLabel := "当前套餐"
+	if r.PlanName != "" {
+		planLabel = fmt.Sprintf("套餐「%s」", r.PlanName)
+	}
+	services.EmitUserNotification(s.DB, services.UserNotificationInput{
+		UserID:      r.UserID,
+		Source:      services.UserNotifSourceSystem,
+		Severity:    services.UserNotifSeverityHigh,
+		Title:       "自动续费失败",
+		Detail:      fmt.Sprintf("%s到期自动续费失败（%s），请充值或检查续费设置", planLabel, reason),
+		ActionPath:  "/account",
+		ActionLabel: "前往充值",
+	})
+}
+
+func (s *AutoRenewService) notifyExpiredCleared(r expiredUser, reason string) {
+	planLabel := "您的套餐"
+	if r.PlanName != "" {
+		planLabel = fmt.Sprintf("套餐「%s」", r.PlanName)
+	} else if r.PlanID == 0 {
+		planLabel = "您的手动授权"
+	}
+	services.EmitUserNotification(s.DB, services.UserNotificationInput{
+		UserID:      r.UserID,
+		Source:      services.UserNotifSourceSystem,
+		Severity:    services.UserNotifSeverityHigh,
+		Title:       "套餐已到期退订",
+		Detail:      fmt.Sprintf("%s已到期并自动退订（%s），如需继续使用请重新选购套餐", planLabel, reason),
+		ActionPath:  "/shop",
+		ActionLabel: "选购套餐",
+	})
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/acdc-awa/xpanel/internal/master/middleware"
+	"github.com/acdc-awa/xpanel/internal/master/services"
 	"github.com/acdc-awa/xpanel/internal/models"
 	"github.com/acdc-awa/xpanel/internal/pkg/util"
 )
@@ -168,6 +170,24 @@ func (d *Deps) AdminAdjustUserBalance(c *gin.Context) {
 		util.BadRequest(c, err.Error())
 		return
 	}
+
+	deltaText := services.FormatCentsCNY(req.AmountCents)
+	if req.AmountCents > 0 {
+		deltaText = "+" + deltaText
+	}
+	detail := fmt.Sprintf("管理员调整余额 %s，当前余额 %s", deltaText, services.FormatCentsCNY(newBalance))
+	if rmk := strings.TrimSpace(req.Remark); rmk != "" {
+		detail += "（备注：" + rmk + "）"
+	}
+	services.EmitUserNotification(d.DB, services.UserNotificationInput{
+		UserID:      targetUID,
+		Source:      services.UserNotifSourceSystem,
+		Severity:    services.UserNotifSeverityMedium,
+		Title:       "账户余额已调整",
+		Detail:      detail,
+		ActionPath:  "/account",
+		ActionLabel: "查看余额",
+	})
 
 	util.OK(c, gin.H{
 		"user_id":       targetUID,

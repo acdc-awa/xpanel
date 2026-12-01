@@ -333,6 +333,7 @@ onBeforeUnmount(() => {
         :items="filteredItems"
         :columns="mediaColumns"
         track-by="filename"
+        fixed-layout
         :loading="loading"
         loading-text="加载中…"
         aria-label="已上传图片列表"
@@ -600,6 +601,11 @@ onBeforeUnmount(() => {
   align-items: center;
   min-width: 0;
   max-width: 100%;
+
+  > :deep(*) {
+    min-width: 0;
+    max-width: 100%;
+  }
 }
 
 .table-name-btn {

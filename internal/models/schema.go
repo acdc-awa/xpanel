@@ -100,7 +100,11 @@ const (
 	// v8（2026-11-19，统一充值入口与订单模型）：纯增量，不提升 Min——
 	// orders 新增 order_type（默认 'plan'）、payment_channel、pay_payload 三列，
 	// 并把历史已核销礼品卡一次性回填为 order_type='recharge'、status='paid' 订单。
-	DBSchemaVersion = 8
+	//
+	// v9（2026-12-01，用户端通知收件箱）：纯增量，不提升 Min——
+	// 新增 user_notifications 表承载账务/订阅/管理调账等事件类通知（已读满 30 天自动清理）；
+	// 派生提醒与系统公告复用 notification_dismissals 表，并新增 hidden 列支持已读项手动隐藏。
+	DBSchemaVersion = 9
 
 	// DBMinCompatibleVersion 能安全读取当前 schema 的最老面板 schema 版本。
 	// 注意：做了不向后兼容的迁移时才与 DBSchemaVersion 同步提升。

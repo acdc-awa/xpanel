@@ -575,7 +575,7 @@ export interface NoticePayload {
   sort_order?: number
 }
 
-/** 管理端提醒（派生模型：后端每次按当前状态现算，不落库）。 */
+/** 管理端提醒（派生模型：后端每次按当前状态现算，不落库；已读保留并沉底）。 */
 export interface AdminNotificationItem {
   key: string
   category: 'server' | 'version' | 'cert'
@@ -585,12 +585,36 @@ export interface AdminNotificationItem {
   action_path: string
   action_label: string
   due_at?: string
-  /** 条件状态指纹：忽略之后条件变化时会重新出现。 */
+  /** 条件状态指纹：已读之后条件升级时会重新变为未读。 */
   fingerprint: string
+  read: boolean
 }
 
 export interface AdminNotificationsResult {
   items: AdminNotificationItem[]
   total: number
+  unread_count: number
+  generated_at: string
+}
+
+/** 用户端通知收件箱条目（聚合系统派生提醒、事件落库与已发布系统公告）。 */
+export interface UserNotificationItem {
+  key: string
+  source: 'system' | 'notice' | 'ticket'
+  severity: 'critical' | 'high' | 'medium' | 'low'
+  title: string
+  detail: string
+  action_path?: string
+  action_label?: string
+  notice_id?: number
+  read: boolean
+  created_at?: string
+  fingerprint?: string
+}
+
+export interface UserNotificationsResult {
+  items: UserNotificationItem[]
+  total: number
+  unread_count: number
   generated_at: string
 }

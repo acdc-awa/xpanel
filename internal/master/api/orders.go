@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -208,6 +209,17 @@ func (d *Deps) CreateUserOrder(c *gin.Context) {
 		return
 	}
 	views := d.toOrderViews([]models.Order{*order})
+	if order.Status == models.OrderPaid {
+		services.EmitUserNotification(d.DB, services.UserNotificationInput{
+			UserID:      uid,
+			Source:      services.UserNotifSourceSystem,
+			Severity:    services.UserNotifSeverityLow,
+			Title:       "订单支付成功",
+			Detail:      fmt.Sprintf("套餐「%s」已生效（金额 %s，订单号 %s）", order.PlanName, services.FormatCentsCNY(order.AmountCents), order.OrderNo),
+			ActionPath:  "/orders",
+			ActionLabel: "查看订单",
+		})
+	}
 	util.OK(c, gin.H{"order": views[0]})
 }
 
@@ -283,6 +295,15 @@ func (d *Deps) CreateUserRecharge(c *gin.Context) {
 				return
 			}
 			d.auditGiftCardRedeemed(c, uid, card, order.OrderNo)
+			services.EmitUserNotification(d.DB, services.UserNotificationInput{
+				UserID:      uid,
+				Source:      services.UserNotifSourceSystem,
+				Severity:    services.UserNotifSeverityLow,
+				Title:       "充值已到账",
+				Detail:      fmt.Sprintf("礼品卡「%s」兑换成功，入账 %s，当前余额 %s", card.Name, services.FormatCentsCNY(card.FaceValueCents), services.FormatCentsCNY(newBalance)),
+				ActionPath:  "/account",
+				ActionLabel: "查看余额",
+			})
 			views := d.toOrderViews([]models.Order{*order})
 			util.OK(c, gin.H{
 				"order":            views[0],
@@ -457,6 +478,15 @@ func (d *Deps) PayUserOrder(c *gin.Context) {
 			}
 			if settledNow {
 				d.auditRechargeCompleted(c, "user", uid, settled, method)
+				services.EmitUserNotification(d.DB, services.UserNotificationInput{
+					UserID:      uid,
+					Source:      services.UserNotifSourceSystem,
+					Severity:    services.UserNotifSeverityLow,
+					Title:       "充值已到账",
+					Detail:      fmt.Sprintf("在线充值 %s 已入账（订单号 %s）", services.FormatCentsCNY(settled.AmountCents), settled.OrderNo),
+					ActionPath:  "/account",
+					ActionLabel: "查看余额",
+				})
 			}
 			views := d.toOrderViews([]models.Order{*settled})
 			util.OK(c, gin.H{"order": views[0], "paid": true, "flow": res.Flow})
@@ -489,6 +519,15 @@ func (d *Deps) PayUserOrder(c *gin.Context) {
 		}
 		views := d.toOrderViews([]models.Order{*paidOrder})
 		d.auditPlanOrderPaid(c, uid, paidOrder, views[0])
+		services.EmitUserNotification(d.DB, services.UserNotificationInput{
+			UserID:      uid,
+			Source:      services.UserNotifSourceSystem,
+			Severity:    services.UserNotifSeverityLow,
+			Title:       "订单支付成功",
+			Detail:      fmt.Sprintf("套餐「%s」支付成功（金额 %s，订单号 %s）", paidOrder.PlanName, services.FormatCentsCNY(paidOrder.AmountCents), paidOrder.OrderNo),
+			ActionPath:  "/orders",
+			ActionLabel: "查看订单",
+		})
 		util.OK(c, gin.H{"order": views[0], "paid": true})
 	default:
 		util.BadRequest(c, "套餐订单仅支持账户余额支付，请先通过充值入口充值")
@@ -533,6 +572,15 @@ func (d *Deps) PaymentCallback(c *gin.Context) {
 		}
 		if settledNow {
 			d.auditRechargeCompleted(c, "system", settled.UserID, settled, channel)
+			services.EmitUserNotification(d.DB, services.UserNotificationInput{
+				UserID:      settled.UserID,
+				Source:      services.UserNotifSourceSystem,
+				Severity:    services.UserNotifSeverityLow,
+				Title:       "充值已到账",
+				Detail:      fmt.Sprintf("在线充值 %s 已入账（订单号 %s）", services.FormatCentsCNY(settled.AmountCents), settled.OrderNo),
+				ActionPath:  "/account",
+				ActionLabel: "查看余额",
+			})
 		}
 	}
 	status := http.StatusOK

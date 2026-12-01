@@ -74,6 +74,7 @@ func All() []any {
 		&Notice{},
 		&SubTemplate{},
 		&NotificationDismissal{},
+		&UserNotification{},
 	}
 }
 

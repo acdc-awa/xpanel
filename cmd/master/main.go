@@ -175,6 +175,7 @@ func main() {
 	// 订阅周期处置：到期自动续费/到期退订（每分钟）+ 流量耗尽自动续费（每 5 分钟）
 	autoRenewSvc := billing.NewAutoRenewService(database, orderSvc)
 	autoRenewSvc.StartCron(context.Background())
+	services.StartUserNotificationCleanupCron(context.Background(), database)
 	auditSvc := &services.AuditService{DB: database}
 
 	// Stage 5：进程内同步事件总线（订阅者在 Publish 调用栈内执行，失败仅记日志）。

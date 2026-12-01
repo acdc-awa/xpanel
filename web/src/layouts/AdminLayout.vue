@@ -13,16 +13,18 @@ import NotificationBell from '@/components/NotificationBell.vue'
 import {
   CsAppLayout,
   CsBreadcrumbGroup,
+  CsButtonGroup,
   CsInput,
   CsSideNavigation,
   CsTopNavigation,
   type AppLayoutContentType,
   type BreadcrumbItem,
+  type ButtonGroupItem,
+  type ButtonGroupItemClickDetail,
   type SideNavigationChangeDetail,
   type SideNavigationFollowDetail,
   type SideNavigationItem,
   type TopNavigationIdentity,
-  type TopNavigationUtility,
 } from '@acdc-awa/cloudscape-vue'
 
 const site = useSiteStore()
@@ -257,24 +259,46 @@ const topbarIdentity = computed<TopNavigationIdentity>(() => ({
   mark: site.logo ? undefined : 'X',
 }))
 
-const topbarUtilities = computed<TopNavigationUtility[]>(() => [
+const topbarGroups = computed<ButtonGroupItem[]>(() => [
   {
-    type: 'button',
-    // 官方图标集没有太阳/月亮，只有恒定的 light-dark 半边圆；这里用面板自用图标随模式切换。
-    iconName: theme.isDark ? 'moon' : 'sun',
-    ariaLabel: theme.modeTooltip,
-    title: theme.modeTooltip,
-    onClick: () => theme.toggle(),
+    type: 'group',
+    text: '全局工具',
+    items: [
+      {
+        type: 'icon-button',
+        id: 'theme',
+        // 官方图标集没有太阳/月亮，只有恒定的 light-dark 半边圆；这里用面板自用图标随模式切换。
+        iconName: theme.isDark ? 'moon' : 'sun',
+        text: theme.modeTooltip,
+      },
+      {
+        type: 'icon-button',
+        id: 'portal',
+        iconName: 'user-profile',
+        text: '切换至用户端视图',
+      },
+      {
+        type: 'custom',
+        id: 'notification',
+      },
+    ],
   },
   {
-    type: 'button',
-    iconName: 'user-profile',
-    text: '切换至用户端视图',
-    title: '切换至用户端视图',
-    // 窄屏只收文字、图标常驻：手机上没有别处能进用户端
-    onClick: () => void router.push('/dashboard'),
+    type: 'group',
+    text: '账户',
+    items: [
+      {
+        type: 'custom',
+        id: 'avatar',
+      },
+    ],
   },
 ])
+
+function onTopbarAction(detail: ButtonGroupItemClickDetail) {
+  if (detail.id === 'theme') theme.toggle()
+  else if (detail.id === 'portal') void router.push('/dashboard')
+}
 
 function goDashboard() {
   void router.push('/admin/dashboard')
@@ -381,7 +405,6 @@ onUnmounted(() => {
       class="admin-topbar"
       sticky
       :identity="topbarIdentity"
-      :utilities="topbarUtilities"
       @identity-follow="goDashboard"
     >
       <template #search>
@@ -401,9 +424,18 @@ onUnmounted(() => {
         </div>
       </template>
       <template #utility-extra>
-        <NotificationBell />
-        <span class="topbar-divider" aria-hidden="true" />
-        <UserAvatarDropdown current-portal="admin" :footnote="accountFootnote" />
+        <CsButtonGroup
+          aria-label="顶栏工具"
+          :items="topbarGroups"
+          @item-click="onTopbarAction"
+        >
+          <template #item-notification>
+            <NotificationBell />
+          </template>
+          <template #item-avatar>
+            <UserAvatarDropdown current-portal="admin" :footnote="accountFootnote" />
+          </template>
+        </CsButtonGroup>
       </template>
     </CsTopNavigation>
 
@@ -501,20 +533,5 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
-}
-
-/* 铃铛与头像之间的竖线：与官方 utility-wrapper::after 同几何
-   （1px 宽、上下各 12px、divider 同色），避免自创一套分隔样式。 */
-.topbar-divider {
-  flex: none;
-  align-self: stretch;
-  inline-size: 1px;
-  margin-block: 12px;
-  margin-inline: 12px;
-  background: var(--color-border-divider-default-diwd4w, #c6c6cd);
-
-  @media (max-width: $bp-tablet-max) {
-    margin-inline: 6px;
-  }
 }
 </style>

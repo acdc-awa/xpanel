@@ -117,10 +117,10 @@ func dismissNotification(t *testing.T, d *Deps, key string) bool {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/admin/notifications/"+key, nil)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/notifications/"+key+"/read", nil)
 	c.Params = gin.Params{{Key: "key", Value: key}}
 	c.Set(middleware.CtxClaimsKey, &contracts.JWTClaims{UserID: notificationsTestAdminID, Role: models.RoleAdmin})
-	d.AdminDismissNotification(c)
+	d.AdminMarkNotificationRead(c)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("dismiss status = %d, body=%s", rec.Code, rec.Body.String())
@@ -215,7 +215,7 @@ func TestVersionItemsRequireVerifiedProbe(t *testing.T) {
 	}
 }
 
-// 忽略语义：条件不变不再出现；条件升级重新出现；条件解除时忽略记录被清理。
+// 已读语义：条件不变时条目保留但 read=true；条件升级重新变为 read=false；条件解除时已读记录被清理。
 func TestDismissReappearsWhenConditionChanges(t *testing.T) {
 	db, d := setupNotificationsTest(t)
 	setProbes(t, releaseProbe{}, releaseProbe{})
@@ -228,21 +228,22 @@ func TestDismissReappearsWhenConditionChanges(t *testing.T) {
 	if !dismissNotification(t, d, key) {
 		t.Fatalf("dismiss should report dismissed=true for an active item")
 	}
-	if items := listNotifications(t, d); len(items) != 0 {
-		t.Fatalf("dismissed item should be hidden, got %+v", keysOf(items))
+	items := listNotifications(t, d)
+	if len(items) != 1 || items[0].Key != key || !items[0].Read {
+		t.Fatalf("marked item should remain visible with read=true, got %+v", items)
 	}
 
-	// 条件升级：5 天 → 1 天，指纹变化，提醒重新出现。
+	// 条件升级：5 天 → 1 天，指纹变化，提醒自动恢复未读。
 	tighter := today.AddDate(0, 0, 1).Format("2006-01-02")
 	if err := db.Model(&models.Server{}).Where("id = ?", srv.ID).Update("expire_at", tighter).Error; err != nil {
 		t.Fatalf("update expire_at: %v", err)
 	}
-	items := listNotifications(t, d)
-	if len(items) != 1 || items[0].Key != key {
-		t.Fatalf("escalated condition should reappear, got %+v", keysOf(items))
+	items = listNotifications(t, d)
+	if len(items) != 1 || items[0].Key != key || items[0].Read {
+		t.Fatalf("escalated condition should become unread again, got %+v", items)
 	}
 
-	// 条件解除：到期日清空后条目消失，忽略接口返回 dismissed=false 并清理记录。
+	// 条件解除：到期日清空后条目消失，标已读接口返回 dismissed=false 并清理记录。
 	if err := db.Model(&models.Server{}).Where("id = ?", srv.ID).Update("expire_at", "").Error; err != nil {
 		t.Fatalf("clear expire_at: %v", err)
 	}
@@ -255,6 +256,152 @@ func TestDismissReappearsWhenConditionChanges(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("cleared condition should drop its dismissal, got %d rows", count)
+	}
+}
+
+func listNotificationsForAdmin(t *testing.T, d *Deps, adminID uint64) ([]notificationItem, int) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/admin/notifications", nil)
+	c.Set(middleware.CtxClaimsKey, &contracts.JWTClaims{UserID: adminID, Role: models.RoleAdmin})
+	d.AdminListNotifications(c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Data struct {
+			Items       []notificationItem `json:"items"`
+			Total       int                `json:"total"`
+			UnreadCount int                `json:"unread_count"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	return resp.Data.Items, resp.Data.UnreadCount
+}
+
+// 未读置顶、已读沉底 + 全部已读 + 多管理员隔离。
+func TestAdminNotificationsReadAllAndMultiAdminIsolation(t *testing.T) {
+	db, d := setupNotificationsTest(t)
+	setProbes(t, releaseProbe{}, releaseProbe{})
+
+	today := time.Now().UTC()
+	srvA := createServer(t, db, "expired", "node-a", today.AddDate(0, 0, -1).Format("2006-01-02"), "", 1)
+	srvB := createServer(t, db, "soon", "node-b", today.AddDate(0, 0, 5).Format("2006-01-02"), "", 1)
+	keyA := "server-expired:" + strconv.FormatUint(srvA.ID, 10)
+	keyB := "server-expiring:" + strconv.FormatUint(srvB.ID, 10)
+
+	// 管理员 7 标记严重度更高的 keyA 已读：列表里未读的 keyB 应排到已读的 keyA 前面。
+	if !dismissNotification(t, d, keyA) {
+		t.Fatalf("mark read failed")
+	}
+	items7, unread7 := listNotificationsForAdmin(t, d, 7)
+	if len(items7) != 2 || unread7 != 1 {
+		t.Fatalf("admin 7 got len=%d unread=%d, want 2/1", len(items7), unread7)
+	}
+	if items7[0].Key != keyB || items7[0].Read || items7[1].Key != keyA || !items7[1].Read {
+		t.Fatalf("unread should sort ahead of read: %+v", items7)
+	}
+
+	// 管理员 8 视角不受影响：两条均未读，且按严重度 keyA 在前。
+	items8, unread8 := listNotificationsForAdmin(t, d, 8)
+	if len(items8) != 2 || unread8 != 2 || items8[0].Key != keyA || items8[0].Read {
+		t.Fatalf("admin 8 should be isolated: unread=%d items=%+v", unread8, items8)
+	}
+
+	// 管理员 7 调用 read-all，全部已读；管理员 8 仍为 2 条未读。
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/notifications/read-all", nil)
+	c.Set(middleware.CtxClaimsKey, &contracts.JWTClaims{UserID: 7, Role: models.RoleAdmin})
+	d.AdminMarkAllNotificationsRead(c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read-all status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	_, unread7 = listNotificationsForAdmin(t, d, 7)
+	_, unread8 = listNotificationsForAdmin(t, d, 8)
+	if unread7 != 0 || unread8 != 2 {
+		t.Fatalf("after read-all: unread7=%d unread8=%d, want 0/2", unread7, unread8)
+	}
+}
+
+// 管理端已读删除与清空已读：未读不可删、已读删除后隐藏且不影响其他管理员、条件升级后自动重现、clear-read 仅清已读。
+func TestAdminNotificationsDeleteAndClearRead(t *testing.T) {
+	db, d := setupNotificationsTest(t)
+	setProbes(t, releaseProbe{}, releaseProbe{})
+
+	today := time.Now().UTC()
+	srvA := createServer(t, db, "expired", "node-a", today.AddDate(0, 0, -1).Format("2006-01-02"), "", 1)
+	srvB := createServer(t, db, "soon", "node-b", today.AddDate(0, 0, 5).Format("2006-01-02"), "", 1)
+	keyA := "server-expired:" + strconv.FormatUint(srvA.ID, 10)
+	keyB := "server-expiring:" + strconv.FormatUint(srvB.ID, 10)
+
+	deleteReq := func(adminID uint64, key string) int {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/admin/notifications/"+key, nil)
+		c.Params = gin.Params{{Key: "key", Value: key}}
+		c.Set(middleware.CtxClaimsKey, &contracts.JWTClaims{UserID: adminID, Role: models.RoleAdmin})
+		d.AdminDeleteNotification(c)
+		return rec.Code
+	}
+
+	// 未读直接删 → 400
+	if code := deleteReq(7, keyB); code != http.StatusBadRequest {
+		t.Fatalf("delete unread got %d, want 400", code)
+	}
+
+	// 标记 keyB 已读后删除 → 管理员 7 看不到 keyB，管理员 8 仍看到 2 条
+	if !dismissNotification(t, d, keyB) {
+		t.Fatalf("mark read keyB failed")
+	}
+	if code := deleteReq(7, keyB); code != http.StatusOK {
+		t.Fatalf("delete read keyB got %d, want 200", code)
+	}
+	items7, unread7 := listNotificationsForAdmin(t, d, 7)
+	if len(items7) != 1 || items7[0].Key != keyA || unread7 != 1 {
+		t.Fatalf("admin 7 after delete keyB: len=%d unread=%d items=%+v", len(items7), unread7, items7)
+	}
+	items8, _ := listNotificationsForAdmin(t, d, 8)
+	if len(items8) != 2 {
+		t.Fatalf("admin 8 should still see 2 items, got %d", len(items8))
+	}
+
+	// 管理员 7 调 read-all：不应把已隐藏的 keyB 拉回来，仅把 keyA 标为已读
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/notifications/read-all", nil)
+	c.Set(middleware.CtxClaimsKey, &contracts.JWTClaims{UserID: 7, Role: models.RoleAdmin})
+	d.AdminMarkAllNotificationsRead(c)
+	items7, unread7 = listNotificationsForAdmin(t, d, 7)
+	if len(items7) != 1 || items7[0].Key != keyA || !items7[0].Read || unread7 != 0 {
+		t.Fatalf("read-all should not unhide keyB: items=%+v unread=%d", items7, unread7)
+	}
+
+	// keyB 条件升级（5 天 → 1 天）：指纹变化后自动以未读重现
+	tighter := today.AddDate(0, 0, 1).Format("2006-01-02")
+	if err := db.Model(&models.Server{}).Where("id = ?", srvB.ID).Update("expire_at", tighter).Error; err != nil {
+		t.Fatalf("update expire_at: %v", err)
+	}
+	items7, unread7 = listNotificationsForAdmin(t, d, 7)
+	if len(items7) != 2 || unread7 != 1 || items7[0].Key != keyB || items7[0].Read {
+		t.Fatalf("escalated keyB should reappear as unread: items=%+v unread=%d", items7, unread7)
+	}
+
+	// clear-read：只清空已读的 keyA，未读的 keyB 保留
+	rec = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/notifications/clear-read", nil)
+	c.Set(middleware.CtxClaimsKey, &contracts.JWTClaims{UserID: 7, Role: models.RoleAdmin})
+	d.AdminClearReadNotifications(c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear-read status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	items7, unread7 = listNotificationsForAdmin(t, d, 7)
+	if len(items7) != 1 || items7[0].Key != keyB || unread7 != 1 {
+		t.Fatalf("after clear-read: items=%+v unread=%d", items7, unread7)
 	}
 }
 

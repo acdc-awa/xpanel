@@ -2,46 +2,77 @@
 /**
  * 管理端顶栏提醒铃铛。
  *
- * 提醒是派生量（服务器到期、Agent/面板版本落后），后端按当前状态现算，不落库；
- * 「忽略」才有记录，且带条件指纹——条件升级时会重新出现。这里只负责轮询、展示和跳转。
+ * 提醒由当前状态派生（服务器到期、证书到期、Agent/Xray/面板版本落后），不落库；
+ * 已读状态落库（含条件指纹），已读条目保留并沉底，条件升级时自动恢复未读。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { CsBadge, CsIcon, CsPopover, type BadgeColor } from '@acdc-awa/cloudscape-vue'
-import { dismissNotification, getNotifications } from '@/api/admin'
+import { CsIcon, CsPopover } from '@acdc-awa/cloudscape-vue'
+import {
+  clearReadAdminNotifications,
+  deleteAdminNotification,
+  getNotifications,
+  markAdminNotificationRead,
+  markAllAdminNotificationsRead,
+} from '@/api/admin'
 import type { AdminNotificationItem } from '@/api/types'
 
 // 与服务端版本探测同量级即可：提醒的最短变化粒度是「天」和版本号，不必高频。
 const POLL_INTERVAL_MS = 60_000
 
-const SEVERITY_LABEL: Record<AdminNotificationItem['severity'], string> = {
-  critical: '严重',
-  high: '重要',
-  medium: '注意',
-  low: '提示',
+const SEVERITY_RANK: Record<AdminNotificationItem['severity'], number> = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
 }
 
 const router = useRouter()
 const open = ref(false)
 const items = ref<AdminNotificationItem[]>([])
 const loading = ref(false)
-const dismissing = ref<string | null>(null)
+const busyKey = ref<string | null>(null)
+const markingAll = ref(false)
+const clearingRead = ref(false)
 
-const total = computed(() => items.value.length)
+const unreadCount = computed(() => items.value.filter((it) => !it.read).length)
+const readCount = computed(() => items.value.filter((it) => it.read).length)
 
 const topSeverity = computed<AdminNotificationItem['severity'] | null>(() => {
-  const rank = { critical: 0, high: 1, medium: 2, low: 3 } as const
   let best: AdminNotificationItem['severity'] | null = null
   for (const item of items.value) {
-    if (!best || rank[item.severity] < rank[best]) best = item.severity
+    if (item.read) continue
+    if (!best || SEVERITY_RANK[item.severity] < SEVERITY_RANK[best]) best = item.severity
   }
   return best
 })
 
-const bellLabel = computed(() => (total.value > 0 ? `${total.value} 条待处理提醒` : '暂无提醒'))
+const bellLabel = computed(() => {
+  if (unreadCount.value > 0) return `${unreadCount.value} 条未读提醒`
+  if (items.value.length > 0) return `暂无未读提醒（共 ${items.value.length} 条已读）`
+  return '暂无提醒'
+})
 
-function badgeColor(severity: AdminNotificationItem['severity']): BadgeColor {
-  return `severity-${severity}` as BadgeColor
+/** 仅在严重/重要告警时显示轻量文本前缀，常规提醒直接突出标题。 */
+function itemEmphasisTag(item: AdminNotificationItem): { text: string; tone: 'critical' | 'high' } | null {
+  if (item.severity === 'critical') return { text: '严重', tone: 'critical' }
+  if (item.severity === 'high') return { text: '重要', tone: 'high' }
+  return null
+}
+
+function sortItems(list: AdminNotificationItem[]): AdminNotificationItem[] {
+  return [...list].sort((a, b) => {
+    if (a.read !== b.read) return a.read ? 1 : -1
+    const ra = SEVERITY_RANK[a.severity]
+    const rb = SEVERITY_RANK[b.severity]
+    if (ra !== rb) return ra - rb
+    if ((a.due_at ?? '') !== (b.due_at ?? '')) {
+      if (!a.due_at) return 1
+      if (!b.due_at) return -1
+      return a.due_at.localeCompare(b.due_at)
+    }
+    return a.key.localeCompare(b.key)
+  })
 }
 
 let timer: number | undefined
@@ -59,22 +90,64 @@ async function load() {
   }
 }
 
-async function dismiss(item: AdminNotificationItem) {
-  if (dismissing.value) return
-  dismissing.value = item.key
+async function markRead(item: AdminNotificationItem) {
+  if (item.read || busyKey.value) return
+  busyKey.value = item.key
   const previous = items.value
-  // 乐观移除：条件未变化时后端也不会再返回这一条
-  items.value = items.value.filter((it) => it.key !== item.key)
+  items.value = sortItems(items.value.map((it) => (it.key === item.key ? { ...it, read: true } : it)))
   try {
-    await dismissNotification(item.key)
+    await markAdminNotificationRead(item.key)
   } catch {
     items.value = previous
   } finally {
-    dismissing.value = null
+    busyKey.value = null
+  }
+}
+
+async function deleteItem(item: AdminNotificationItem) {
+  if (!item.read || busyKey.value) return
+  busyKey.value = item.key
+  const previous = items.value
+  items.value = items.value.filter((it) => it.key !== item.key)
+  try {
+    await deleteAdminNotification(item.key)
+  } catch {
+    items.value = previous
+  } finally {
+    busyKey.value = null
+  }
+}
+
+async function markAllRead() {
+  if (unreadCount.value === 0 || markingAll.value) return
+  markingAll.value = true
+  const previous = items.value
+  items.value = sortItems(items.value.map((it) => ({ ...it, read: true })))
+  try {
+    await markAllAdminNotificationsRead()
+  } catch {
+    items.value = previous
+  } finally {
+    markingAll.value = false
+  }
+}
+
+async function clearRead() {
+  if (readCount.value === 0 || clearingRead.value) return
+  clearingRead.value = true
+  const previous = items.value
+  items.value = items.value.filter((it) => !it.read)
+  try {
+    await clearReadAdminNotifications()
+  } catch {
+    items.value = previous
+  } finally {
+    clearingRead.value = false
   }
 }
 
 function go(item: AdminNotificationItem) {
+  if (!item.read) void markRead(item)
   open.value = false
   if (item.action_path) void router.push(item.action_path)
 }
@@ -101,7 +174,7 @@ onBeforeUnmount(() => {
   <CsPopover
     v-model:visible="open"
     placement="bottom-end"
-    width="min(380px, calc(100vw - 16px))"
+    width="min(390px, calc(100vw - 16px))"
   >
     <template #reference>
       <button
@@ -119,31 +192,64 @@ onBeforeUnmount(() => {
 
     <div class="notif-panel">
       <div class="notif-head">
-        <strong>提醒</strong>
-        <span v-if="total > 0" class="notif-count">{{ total }}</span>
+        <div class="notif-head-left">
+          <strong>提醒</strong>
+          <span v-if="unreadCount > 0" class="notif-unread-text">{{ unreadCount }} 条未读</span>
+        </div>
+        <div class="notif-head-actions">
+          <button
+            v-if="unreadCount > 0"
+            type="button"
+            class="notif-head-btn"
+            :disabled="markingAll"
+            @click="markAllRead"
+          >
+            全部已读
+          </button>
+          <button
+            v-if="readCount > 0"
+            type="button"
+            class="notif-head-btn is-muted"
+            :disabled="clearingRead"
+            @click="clearRead"
+          >
+            清空已读
+          </button>
+        </div>
       </div>
 
-      <p v-if="total === 0" class="notif-empty">暂无提醒</p>
+      <p v-if="items.length === 0" class="notif-empty">暂无提醒</p>
 
       <ul v-else class="notif-list">
-        <li v-for="item in items" :key="item.key" class="notif-item">
+        <li
+          v-for="item in items"
+          :key="item.key"
+          class="notif-item"
+          :class="{ 'is-read': item.read }"
+        >
           <button type="button" class="notif-main" @click="go(item)">
             <span class="notif-line">
-              <CsBadge class="nowrap-badge" :color="badgeColor(item.severity)">{{ SEVERITY_LABEL[item.severity] }}</CsBadge>
+              <span v-if="!item.read" class="notif-unread-dot" aria-hidden="true" />
+              <span
+                v-if="itemEmphasisTag(item)"
+                class="notif-tag"
+                :class="`is-${itemEmphasisTag(item)!.tone}`"
+              >{{ itemEmphasisTag(item)!.text }}</span>
               <span class="notif-title" :title="item.title">{{ item.title }}</span>
             </span>
             <span class="notif-detail" :title="item.detail">{{ item.detail }}</span>
             <span class="notif-action">{{ item.action_label }} →</span>
           </button>
           <button
+            v-if="item.read"
             type="button"
-            class="notif-dismiss"
-            :disabled="dismissing === item.key"
-            title="忽略这条提醒"
-            aria-label="忽略这条提醒"
-            @click="dismiss(item)"
+            class="notif-row-btn is-delete"
+            :disabled="busyKey === item.key"
+            title="删除"
+            aria-label="删除"
+            @click.stop="deleteItem(item)"
           >
-            ×
+            <CsIcon name="close" size="small" />
           </button>
         </li>
       </ul>
@@ -162,13 +268,15 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: var(--border-radius-input-k1q34z, 8px);
   background: transparent;
-  color: inherit;
+  color: var(--color-text-interactive-default-pauydh, #424650);
   cursor: pointer;
   padding: 0;
+  transition: background 0.15s ease, color 0.15s ease;
 
   &:hover,
   &.is-active {
     background: var(--color-background-dropdown-item-hover-pvfsrg, #f0f1f4);
+    color: var(--color-text-interactive-hover-zj1911, #0f141a);
   }
 
   &:focus-visible {
@@ -177,30 +285,31 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 未读即「有提醒」：颜色跟随最高严重度，形状用圆点而不是数字角标（Cloudscape 顶栏惯例）。 */
+/* 顶栏未读指示点：仅反映未读条目最高严重度，使用前景状态色确保亮/暗色均清晰可见。 */
 .notif-dot {
   position: absolute;
   inset-block-start: 5px;
   inset-inline-end: 5px;
-  inline-size: 7px;
-  block-size: 7px;
+  inline-size: 8px;
+  block-size: 8px;
+  box-sizing: border-box;
   border-radius: 50%;
-  border: 1px solid var(--color-background-container-content-mjfil9, #ffffff);
+  border: 1.5px solid var(--color-background-container-content-mjfil9, #ffffff);
 
   &.is-critical {
-    background: var(--color-background-status-error-edh6bo, #db0000);
+    background: var(--color-text-status-error-ri38gt, #db0000);
   }
 
   &.is-high {
-    background: var(--color-background-status-warning-52cylj, #eb6f0f);
+    background: var(--color-text-status-warning-fabq6h, #eb6f0f);
   }
 
   &.is-medium {
-    background: var(--color-background-status-info-lki61z, #006ce0);
+    background: var(--color-text-status-info-su6k9n, #006ce0);
   }
 
   &.is-low {
-    background: var(--color-background-status-indicator-neutral-izf254, #687078);
+    background: var(--color-text-status-inactive-fqjc97, #687078);
   }
 }
 
@@ -213,9 +322,16 @@ onBeforeUnmount(() => {
 .notif-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   padding-block-end: 8px;
   border-block-end: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
+}
+
+.notif-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 
   strong {
     font-size: 14px;
@@ -223,15 +339,42 @@ onBeforeUnmount(() => {
   }
 }
 
-.notif-count {
-  min-inline-size: 20px;
-  padding-inline: 6px;
-  border-radius: 8px;
-  background: var(--color-background-badge-grey-6h1dmu, #eff1f2);
-  color: var(--color-text-body-secondary-66ygbb, #5f6b7a);
+.notif-unread-text {
   font-size: 12px;
-  line-height: 18px;
-  text-align: center;
+  color: var(--color-text-body-secondary-66ygbb, #5f6b7a);
+}
+
+.notif-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.notif-head-btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--color-text-link-default-qabnuk, #006ce0);
+  cursor: pointer;
+
+  &.is-muted {
+    color: var(--color-text-body-secondary-66ygbb, #5f6b7a);
+
+    &:hover {
+      color: var(--color-text-body-default-b2us04, #0f141a);
+    }
+  }
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
 }
 
 .notif-empty {
@@ -256,9 +399,15 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: 4px;
   border-radius: 8px;
+  transition: opacity 0.15s ease;
+
+  &.is-read {
+    opacity: 0.6;
+  }
 
   &:hover {
     background: var(--color-background-dropdown-item-hover-pvfsrg, #f0f1f4);
+    opacity: 1;
   }
 }
 
@@ -290,9 +439,28 @@ onBeforeUnmount(() => {
   min-inline-size: 0;
 }
 
-.nowrap-badge {
+.notif-unread-dot {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--color-text-status-info-su6k9n, #006ce0);
+}
+
+.notif-tag {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
   white-space: nowrap;
-  flex-shrink: 0;
+
+  &.is-critical {
+    color: var(--color-text-status-error-ri38gt, #db0000);
+  }
+
+  &.is-high {
+    color: var(--color-text-status-warning-fabq6h, #eb6f0f);
+  }
 }
 
 .notif-title {
@@ -319,18 +487,26 @@ onBeforeUnmount(() => {
   color: var(--color-text-link-default-qabnuk, #006ce0);
 }
 
-.notif-dismiss {
+.notif-row-btn {
   flex: none;
-  inline-size: 32px;
-  block-size: 32px;
+  inline-size: 30px;
+  block-size: 30px;
   margin-block-start: 4px;
+  margin-inline-end: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--color-text-body-secondary-66ygbb, #5f6b7a);
-  font-size: 16px;
-  line-height: 1;
   cursor: pointer;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+
+  &.is-delete {
+    opacity: 0;
+    pointer-events: none;
+  }
 
   &:hover {
     background: var(--color-background-dropdown-item-hover-pvfsrg, #f0f1f4);
@@ -340,6 +516,19 @@ onBeforeUnmount(() => {
   &:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+}
+
+.notif-item:hover .notif-row-btn.is-delete,
+.notif-item:focus-within .notif-row-btn.is-delete {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .notif-row-btn.is-delete {
+    opacity: 0.7;
+    pointer-events: auto;
   }
 }
 </style>

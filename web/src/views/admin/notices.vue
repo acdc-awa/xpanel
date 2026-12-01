@@ -115,16 +115,16 @@ const noticeColumns: TableColumn[] = [
   { id: 'status', header: '发布', width: 68, align: 'center' },
   { id: 'pinned', header: '置顶', width: 68, align: 'center' },
   { id: 'popup', header: '弹窗', width: 68, align: 'center' },
-  { id: 'updated', header: '更新时间', width: 140 },
-  { id: 'actions', header: '操作', width: 96 },
+  { id: 'updated', header: '更新时间', width: 148 },
+  { id: 'actions', header: '操作', width: 120 },
 ]
 
 const guideColumns: TableColumn[] = [
   { id: 'title', header: '标题与内容', minWidth: 220 },
   { id: 'status', header: '发布', width: 68, align: 'center' },
   { id: 'pinned', header: '置顶', width: 68, align: 'center' },
-  { id: 'updated', header: '更新时间', width: 140 },
-  { id: 'actions', header: '操作', width: 96 },
+  { id: 'updated', header: '更新时间', width: 148 },
+  { id: 'actions', header: '操作', width: 120 },
 ]
 
 let noticeReorderSaving = false
@@ -206,6 +206,7 @@ const sections = computed(() => [
         :items="section.items"
         :columns="section.columns"
         track-by="id"
+        fixed-layout
         :draggable-rows="reorderEnabled"
         drag-handle-label="拖拽调整顺序"
         :aria-label="section.header"

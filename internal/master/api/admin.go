@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/acdc-awa/xpanel/internal/master/middleware"
+	"github.com/acdc-awa/xpanel/internal/master/services"
 	"github.com/acdc-awa/xpanel/internal/models"
 	"github.com/acdc-awa/xpanel/internal/pkg/db"
 	"github.com/acdc-awa/xpanel/internal/pkg/util"
@@ -396,6 +397,9 @@ func (d *Deps) AdminUpdateUser(c *gin.Context) {
 	// 2026-09-03 快照守卫：仅当 plan_id 真的变更才重写/清空快照——前端编辑表单每次保存都携带
 	// plan_id（哪怕没改），若无此守卫，「改套餐权限组未勾同步」之后对用户的任何一次编辑
 	// 都会把套餐新值重新快照进该用户（快照隔离语义失效、权限组漂移）。
+	oldPlanID := user.PlanID
+	oldExpireAt := user.ExpireAt
+	var newPlanName string
 	if req.PlanID != nil && *req.PlanID != user.PlanID {
 		if *req.PlanID > 0 {
 			if msg := d.validateUserRefs(*req.PlanID, 0); msg != "" {
@@ -405,6 +409,7 @@ func (d *Deps) AdminUpdateUser(c *gin.Context) {
 			// 变更套餐即按当前套餐值重写快照（分配/换套餐 = 重新快照点）
 			var plan models.Plan
 			if err := d.DB.First(&plan, *req.PlanID).Error; err == nil {
+				newPlanName = plan.Name
 				for k, v := range models.PlanSnapshotColumns(&plan) {
 					updates[k] = v
 				}
@@ -480,7 +485,49 @@ func (d *Deps) AdminUpdateUser(c *gin.Context) {
 		d.Hub.SyncUsersToAll()
 	}
 	d.DB.First(&user, id)
+
+	planChanged := user.PlanID != oldPlanID
+	expireChanged := !sameTimePtr(oldExpireAt, user.ExpireAt)
+	if planChanged || expireChanged {
+		var parts []string
+		if planChanged {
+			if user.PlanID == 0 {
+				parts = append(parts, "套餐已解绑")
+			} else if newPlanName != "" {
+				parts = append(parts, fmt.Sprintf("当前套餐调整为「%s」", newPlanName))
+			} else {
+				parts = append(parts, fmt.Sprintf("当前套餐调整为 #%d", user.PlanID))
+			}
+		}
+		if expireChanged {
+			if user.ExpireAt == nil {
+				parts = append(parts, "到期时间已清除")
+			} else {
+				parts = append(parts, fmt.Sprintf("到期时间调整为 %s", user.ExpireAt.In(services.BusinessLocation(d.DB)).Format("2006-01-02 15:04")))
+			}
+		}
+		services.EmitUserNotification(d.DB, services.UserNotificationInput{
+			UserID:      user.ID,
+			Source:      services.UserNotifSourceSystem,
+			Severity:    services.UserNotifSeverityMedium,
+			Title:       "套餐或有效期已调整",
+			Detail:      "管理员已调整您的订阅：" + strings.Join(parts, "，"),
+			ActionPath:  "/account",
+			ActionLabel: "查看账户",
+		})
+	}
+
 	util.OK(c, gin.H{"user": user})
+}
+
+func sameTimePtr(a, b *time.Time) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.UTC().Truncate(time.Second).Equal(b.UTC().Truncate(time.Second))
 }
 
 // AdminToggleUser POST /api/v1/admin/users/:id/toggle —— 封禁/解封用户。
