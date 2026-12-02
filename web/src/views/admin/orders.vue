@@ -7,37 +7,172 @@ import {
   CsBadge,
   CsButton,
   CsContainer,
-  CsInput,
-  CsOption,
+  CsDateRangePicker,
   CsPage,
   CsPaginationBar,
-  CsSelect,
+  CsPropertyFilter,
   CsTable,
   CsToolbar,
 } from '@acdc-awa/cloudscape-vue'
-import type { BadgeColor, TableColumn } from '@acdc-awa/cloudscape-vue'
+import type {
+  BadgeColor,
+  DateRangeValue,
+  PropertyFilterOption,
+  PropertyFilterProperty,
+  PropertyFilterQuery,
+  TableColumn,
+} from '@acdc-awa/cloudscape-vue'
 import { getOrders, type Order } from '@/api/admin'
 import { errMsg } from '@/api/http'
+import HighlightText from '@/components/base/HighlightText.vue'
 
 const list = ref<Order[]>([])
 const total = ref(0)
 const loading = ref(false)
 const page = ref(1)
 const size = ref(10)
-const filterStatus = ref('')
-const filterOrderType = ref('')
-const keyword = ref('')
+
+const filterQuery = ref<PropertyFilterQuery>({ tokens: [], operation: 'and' })
+const timeRangeDraft = ref<DateRangeValue | null>(null)
+
+const FILTERING_PROPERTIES: PropertyFilterProperty[] = [
+  { key: 'order_type', propertyLabel: '订单类型', groupValuesLabel: '选择订单类型', single: true },
+  { key: 'status', propertyLabel: '状态', groupValuesLabel: '选择订单状态', single: true },
+  {
+    key: 'user',
+    propertyLabel: '订购用户',
+    groupValuesLabel: '选择或输入用户邮箱 / ID',
+    single: true,
+    placeholder: '输入邮箱或用户 ID',
+  },
+  { key: 'payment_method', propertyLabel: '支付方式', groupValuesLabel: '选择支付方式', single: true },
+  {
+    key: 'time_range',
+    propertyLabel: '创建时间',
+    groupValuesLabel: '选择起止时间范围',
+    single: true,
+    customControl: true,
+    placeholder: '选择起止时间',
+  },
+]
+
+const STATIC_FILTERING_OPTIONS: PropertyFilterOption[] = [
+  { propertyKey: 'order_type', value: 'plan', label: '套餐订单' },
+  { propertyKey: 'order_type', value: 'recharge', label: '充值订单' },
+  { propertyKey: 'status', value: 'paid', label: '已支付' },
+  { propertyKey: 'status', value: 'pending', label: '待支付' },
+  { propertyKey: 'status', value: 'cancelled', label: '已取消' },
+  { propertyKey: 'payment_method', value: 'balance', label: '余额' },
+  { propertyKey: 'payment_method', value: 'gift_card', label: '卡密' },
+  { propertyKey: 'payment_method', value: 'online', label: '在线支付' },
+]
+
+const filteringOptions = computed<PropertyFilterOption[]>(() => {
+  const seen = new Set<string>()
+  const dyn: PropertyFilterOption[] = []
+  for (const row of list.value) {
+    const email = row.email?.trim()
+    if (!email || seen.has(email)) continue
+    seen.add(email)
+    dyn.push({ propertyKey: 'user', value: email, label: email })
+  }
+  return [...STATIC_FILTERING_OPTIONS, ...dyn]
+})
+
+const TIME_RANGE_SEP = ' ~ '
+
+function parseTimeRangeValue(raw: string): DateRangeValue | null {
+  const parts = raw.split(TIME_RANGE_SEP).map((s) => s.trim())
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null
+  return { start: parts[0], end: parts[1] }
+}
+
+function formatTimeRangeLabel(range: DateRangeValue): string {
+  const fmt = (iso: string) => {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return iso
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }
+  return `${fmt(range.start)} ~ ${fmt(range.end)}`
+}
+
+function onTimeRangePicked(
+  range: DateRangeValue | null,
+  commit: (value: string, label?: string) => void,
+) {
+  timeRangeDraft.value = range
+  if (!range?.start || !range?.end) return
+  commit(`${range.start}${TIME_RANGE_SEP}${range.end}`, formatTimeRangeLabel(range))
+  timeRangeDraft.value = null
+}
+
+function currentFilters() {
+  let orderType = ''
+  let status = ''
+  let paymentMethod = ''
+  let startTime = ''
+  let endTime = ''
+  let email = ''
+  let userId: number | undefined
+  const freeTexts: string[] = []
+
+  for (const tok of filterQuery.value.tokens) {
+    const val = tok.value.trim()
+    if (!val) continue
+    if (!tok.propertyKey) {
+      freeTexts.push(val)
+      continue
+    }
+    switch (tok.propertyKey) {
+      case 'order_type':
+        orderType = val
+        break
+      case 'status':
+        status = val
+        break
+      case 'user': {
+        const cleaned = val.startsWith('#') ? val.slice(1) : val
+        if (/^\d+$/.test(cleaned)) {
+          const n = Number(cleaned)
+          if (n > 0) userId = n
+        } else {
+          email = val
+        }
+        break
+      }
+      case 'payment_method':
+        paymentMethod = val
+        break
+      case 'time_range': {
+        const parsed = parseTimeRangeValue(val)
+        if (parsed) {
+          startTime = parsed.start
+          endTime = parsed.end
+        }
+        break
+      }
+    }
+  }
+  return {
+    orderType: orderType || undefined,
+    status: status || undefined,
+    keyword: freeTexts.length ? freeTexts.join(' ') : undefined,
+    extra: {
+      payment_method: paymentMethod || undefined,
+      start_time: startTime || undefined,
+      end_time: endTime || undefined,
+      email: email || undefined,
+      user_id: userId,
+    },
+  }
+}
 
 async function load() {
   loading.value = true
   try {
-    const { data } = await getOrders(
-      page.value,
-      size.value,
-      filterStatus.value || undefined,
-      keyword.value.trim() || undefined,
-      filterOrderType.value || undefined,
-    )
+    const f = currentFilters()
+    const { data } = await getOrders(page.value, size.value, f.status, f.keyword, f.orderType, f.extra)
     if (data.code === 0) {
       list.value = data.data.items
       total.value = data.data.total
@@ -51,24 +186,44 @@ async function load() {
   }
 }
 
-function onFilterChange() {
+function onQueryChange(next: PropertyFilterQuery) {
+  filterQuery.value = next
   page.value = 1
   load()
 }
 
-function resetFilters() {
-  filterStatus.value = ''
-  filterOrderType.value = ''
-  keyword.value = ''
+function filterByEmail(email: string) {
+  const trimmed = email.trim()
+  if (!trimmed) return
+  const rest = filterQuery.value.tokens.filter((t) => t.propertyKey !== 'user')
+  filterQuery.value = {
+    operation: 'and',
+    tokens: [...rest, { propertyKey: 'user', operator: '=', value: trimmed, label: trimmed }],
+  }
   page.value = 1
   load()
 }
 
 onMounted(load)
 
-const hasFilters = computed(() =>
-  Boolean(filterStatus.value || filterOrderType.value || keyword.value.trim()),
+const hasFilters = computed(() => filterQuery.value.tokens.length > 0)
+
+const freeKeywords = computed(() =>
+  filterQuery.value.tokens
+    .filter((t) => !t.propertyKey && t.value.trim())
+    .map((t) => t.value.trim()),
 )
+
+const emailKeywords = computed(() => {
+  const kws = [...freeKeywords.value]
+  for (const t of filterQuery.value.tokens) {
+    if (t.propertyKey === 'user') {
+      const v = t.value.trim()
+      if (v && !/^#?\d+$/.test(v)) kws.push(v)
+    }
+  }
+  return kws
+})
 
 const emptyText = computed(() =>
   hasFilters.value ? '未找到符合条件的订单记录' : '暂无订购记录',
@@ -116,43 +271,32 @@ function orderMethodLabel(row: Order) {
 <template>
   <CsPage>
     <CsToolbar>
-      <CsSelect
-          v-model="filterOrderType"
-          placeholder="全部类型"
-          clearable
-          style="width: min(100%, 130px)"
-          @change="onFilterChange"
-        >
-          <CsOption label="全部类型" value="" />
-          <CsOption label="套餐订单" value="plan" />
-          <CsOption label="充值订单" value="recharge" />
-        </CsSelect>
-      <CsSelect
-          v-model="filterStatus"
-          placeholder="全部状态"
-          clearable
-          style="width: min(100%, 140px)"
-          @change="onFilterChange"
-        >
-          <CsOption label="全部状态" value="" />
-          <CsOption label="已支付" value="paid" />
-          <CsOption label="待支付" value="pending" />
-          <CsOption label="已取消" value="cancelled" />
-        </CsSelect>
-        <CsInput
-          v-model="keyword"
-          placeholder="搜索流水号 / 邮箱..."
-          clearable
-          prefix-icon="search"
-          style="width: min(100%, 220px)"
-          @keyup.enter="onFilterChange"
-          @clear="onFilterChange"
-        />
-        <CsButton v-if="hasFilters" @click="resetFilters">重置</CsButton>
       <CsButton icon-name="refresh" @click="load">刷新</CsButton>
     </CsToolbar>
 
     <CsContainer header="服务订购记录">
+      <div class="orders-filter-bar">
+        <CsPropertyFilter
+          :query="filterQuery"
+          :filtering-properties="FILTERING_PROPERTIES"
+          :filtering-options="filteringOptions"
+          :count-text="`共 ${total} 条订单`"
+          filtering-placeholder="按订单类型、状态、订购用户、支付方式、创建时间筛选，或直接搜索订单号"
+          @change="onQueryChange"
+        >
+          <template #custom-control="{ property, apply }">
+            <div v-if="property.key === 'time_range'" class="orders-time-control">
+              <CsDateRangePicker
+                :model-value="timeRangeDraft"
+                show-time
+                placeholder="点击选择起止时间（支持快捷预设）"
+                @update:model-value="(val) => onTimeRangePicked(val, apply)"
+              />
+            </div>
+          </template>
+        </CsPropertyFilter>
+      </div>
+
       <CsTable
         :wrap-lines="false"
         :items="list"
@@ -169,7 +313,15 @@ function orderMethodLabel(row: Order) {
           <span>{{ formatOrderContent(row) }}</span>
         </template>
         <template #cell-email="{ row }">
-          <span v-if="row.email" class="cell-mono">{{ row.email }}</span>
+          <button
+            v-if="row.email"
+            type="button"
+            class="cell-mono order-email-btn"
+            title="点击按此用户筛选订单"
+            @click="filterByEmail(row.email)"
+          >
+            <HighlightText :text="row.email" :keyword="emailKeywords" />
+          </button>
           <span v-else class="cell-muted">—</span>
         </template>
         <template #cell-status="{ row }">
@@ -197,7 +349,7 @@ function orderMethodLabel(row: Order) {
           <span v-else class="cell-muted">—</span>
         </template>
         <template #cell-order_no="{ row }">
-          <code class="cell-mono">{{ row.order_no }}</code>
+          <code class="cell-mono"><HighlightText :text="row.order_no" :keyword="freeKeywords" /></code>
         </template>
       </CsTable>
 
@@ -219,8 +371,30 @@ function orderMethodLabel(row: Order) {
 </template>
 
 <style scoped lang="scss">
+.orders-filter-bar {
+  margin-block-end: var(--space-s-kll7oj, 12px);
+}
+
+.orders-time-control {
+  padding: 2px 0;
+}
+
 .order-id {
   color: var(--color-text-body-secondary-66ygbb, #656871);
+}
+
+.order-email-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--color-text-body-default-b2us04, #0f141a);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--color-text-link-default-qabnuk, #006ce0);
+    text-decoration: underline;
+  }
 }
 
 .cell-muted {

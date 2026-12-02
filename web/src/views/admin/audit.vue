@@ -27,6 +27,7 @@ import { getActionMeta, renderAudit, type AuditView } from '@/utils/auditRender'
 import { formatDateTime } from '@/utils/timezone'
 import { errMsg } from '@/api/http'
 import { toast } from '@acdc-awa/cloudscape-vue'
+import HighlightText from '@/components/base/HighlightText.vue'
 
 const list = ref<AuditLog[]>([])
 const total = ref(0)
@@ -421,6 +422,22 @@ async function openDetail(row: AuditLog) {
 function fmtTime(t: string) {
   return formatDateTime(t, '')
 }
+
+const freeKeywords = computed(() =>
+  filterQuery.value.tokens
+    .filter((t) => !t.propertyKey && t.value.trim())
+    .map((t) => t.value.trim()),
+)
+
+const operatorKeywords = computed(() => {
+  const kws = [...freeKeywords.value]
+  for (const t of filterQuery.value.tokens) {
+    if (t.propertyKey === 'operator_name' && t.value.trim()) {
+      kws.push(t.value.trim())
+    }
+  }
+  return kws
+})
 </script>
 
 <template>
@@ -473,8 +490,10 @@ function fmtTime(t: string) {
         </template>
         <template #cell-action="{ row }">
           <div class="audit-action-cell" :title="actionTooltip(row)">
-            <span class="audit-action-title">{{ row.title }}</span>
-            <span v-if="hasDistinctSummary(row)" class="audit-action-summary">{{ row.view.summary }}</span>
+            <span class="audit-action-title"><HighlightText :text="row.title" :keyword="freeKeywords" /></span>
+            <span v-if="hasDistinctSummary(row)" class="audit-action-summary">
+              <HighlightText :text="row.view.summary" :keyword="freeKeywords" />
+            </span>
           </div>
         </template>
         <template #cell-operator="{ row }">
@@ -489,7 +508,10 @@ function fmtTime(t: string) {
               :title="row.row.operator_name ? `按操作人 ${row.row.operator_name} 筛选` : undefined"
               @click="filterByOperator(row.row.operator_name)"
             >
-              {{ row.row.operator_name || `#${row.row.operator_id}` }}
+              <HighlightText
+                :text="row.row.operator_name || `#${row.row.operator_id}`"
+                :keyword="operatorKeywords"
+              />
             </button>
           </div>
         </template>
@@ -503,7 +525,9 @@ function fmtTime(t: string) {
           >
             <span class="audit-target-type">{{ targetLabel(row.row.target_type) }}</span>
             <template v-if="row.row.target_name">
-              <span class="audit-target-name">{{ row.row.target_name }}</span>
+              <span class="audit-target-name">
+                <HighlightText :text="row.row.target_name" :keyword="freeKeywords" />
+              </span>
             </template>
             <span v-if="row.row.target_id" class="cell-mono cell-muted">#{{ row.row.target_id }}</span>
           </button>
@@ -516,7 +540,8 @@ function fmtTime(t: string) {
         </template>
         <template #cell-ip="{ row }">
           <span class="cell-mono" :class="{ 'cell-muted': !row.row.ip }" :title="row.row.ip || undefined">
-            {{ row.row.ip || '—' }}
+            <HighlightText v-if="row.row.ip" :text="row.row.ip" :keyword="freeKeywords" />
+            <template v-else>—</template>
           </span>
         </template>
         <template #cell-actions="{ row }">

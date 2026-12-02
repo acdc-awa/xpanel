@@ -153,6 +153,32 @@ func (d *Deps) AdminOrders(c *gin.Context) {
 	if st := c.Query("status"); st != "" {
 		q = q.Where("status = ?", st)
 	}
+	if pm := strings.TrimSpace(c.Query("payment_method")); pm != "" {
+		if pm == "online" {
+			q = q.Where("payment_method NOT IN (?, ?, '')", "balance", "gift_card")
+		} else {
+			q = q.Where("payment_method = ?", pm)
+		}
+	}
+	if st := strings.TrimSpace(c.Query("start_time")); st != "" {
+		if t, err := time.Parse(time.RFC3339, st); err == nil {
+			q = q.Where("created_at >= ?", t.UTC())
+		}
+	}
+	if et := strings.TrimSpace(c.Query("end_time")); et != "" {
+		if t, err := time.Parse(time.RFC3339, et); err == nil {
+			q = q.Where("created_at <= ?", t.UTC())
+		}
+	}
+	if uidStr := strings.TrimSpace(c.Query("user_id")); uidStr != "" {
+		if uid, err := strconv.ParseUint(uidStr, 10, 64); err == nil && uid > 0 {
+			q = q.Where("user_id = ?", uid)
+		}
+	}
+	if em := strings.TrimSpace(c.Query("email")); em != "" {
+		pat := "%" + em + "%"
+		q = q.Where("user_id IN (SELECT id FROM users WHERE email LIKE ?)", pat)
+	}
 	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
 		// 用子查询匹配邮箱（含已软删用户的历史订单），避免把命中的用户 ID 全量拉回再拼 IN
 		pat := "%" + kw + "%"

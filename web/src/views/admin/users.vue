@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { MQ, useMediaQuery } from '@/utils/media'
 import { toast, messageBox } from '@acdc-awa/cloudscape-vue'
 import {
@@ -7,15 +7,19 @@ import {
   CsButton,
   CsCheckbox,
   CsContainer,
-  CsInput,
   CsPage,
   CsPaginationBar,
   CsProgressRing,
-  CsSelect,
+  CsPropertyFilter,
   CsTable,
   CsToolbar,
 } from '@acdc-awa/cloudscape-vue'
-import type { TableColumn } from '@acdc-awa/cloudscape-vue'
+import type {
+  PropertyFilterOption,
+  PropertyFilterProperty,
+  PropertyFilterQuery,
+  TableColumn,
+} from '@acdc-awa/cloudscape-vue'
 import {
   getUsers,
   toggleUser,
@@ -29,6 +33,7 @@ import type { AdminUser } from '@/api/types'
 import { formatBytes, formatMoney } from '@/utils/format'
 import { formatDateTime } from '@/utils/timezone'
 import { useAuthStore } from '@/stores/auth'
+import HighlightText from '@/components/base/HighlightText.vue'
 import UserDrawer from './users/UserDrawer.vue'
 
 const list = ref<AdminUser[]>([])
@@ -36,16 +41,10 @@ const total = ref(0)
 const loading = ref(false)
 const page = ref(1)
 const size = ref(10)
-const keyword = ref('')
-const statusFilter = ref<'' | '0' | '1'>('')
-const planFilter = ref<'' | number>('')
-const groupFilter = ref<'' | number>('')
-const roleFilter = ref<'' | 'user' | 'admin'>('')
+
+const filterQuery = ref<PropertyFilterQuery>({ tokens: [], operation: 'and' })
 
 const isMobile = useMediaQuery(MQ.tablet)
-onUnmounted(() => {
-  window.clearTimeout(searchTimer)
-})
 
 const plans = ref<Plan[]>([])
 const permissionGroups = ref<PermissionGroup[]>([])
@@ -64,38 +63,71 @@ function planName(id: number) {
   return plans.value.find((p) => p.id === id)?.name ?? (id ? `#${id}` : '无套餐')
 }
 
-const statusFilterOptions = [
-  { label: '全部状态', value: '' },
-  { label: '正常', value: '1' },
-  { label: '已封禁', value: '0' },
+const FILTERING_PROPERTIES: PropertyFilterProperty[] = [
+  { key: 'status', propertyLabel: '状态', groupValuesLabel: '选择状态', single: true },
+  { key: 'plan_id', propertyLabel: '套餐', groupValuesLabel: '选择套餐', single: true },
+  { key: 'group_id', propertyLabel: '权限组', groupValuesLabel: '选择权限组', single: true },
+  { key: 'role', propertyLabel: '角色', groupValuesLabel: '选择角色', single: true },
 ]
 
-const planFilterOptions = computed(() => [
-  { label: '全部套餐', value: '' },
-  { label: '无套餐', value: 0 },
-  ...plans.value.map((p) => ({ label: p.name, value: p.id })),
+const filteringOptions = computed<PropertyFilterOption[]>(() => [
+  { propertyKey: 'status', value: '1', label: '正常' },
+  { propertyKey: 'status', value: '0', label: '已封禁' },
+  { propertyKey: 'plan_id', value: '0', label: '无套餐' },
+  ...plans.value.map((p) => ({ propertyKey: 'plan_id', value: String(p.id), label: p.name })),
+  { propertyKey: 'group_id', value: '0', label: '未分配权限组' },
+  ...permissionGroups.value.map((g) => ({ propertyKey: 'group_id', value: String(g.id), label: g.name })),
+  { propertyKey: 'role', value: 'user', label: '普通用户' },
+  { propertyKey: 'role', value: 'admin', label: '管理员' },
 ])
 
-const groupFilterOptions = computed(() => [
-  { label: '全部权限组', value: '' },
-  { label: '未分配权限组', value: 0 },
-  ...permissionGroups.value.map((g) => ({ label: g.name, value: g.id })),
-])
+const hasActiveFilters = computed(() => filterQuery.value.tokens.length > 0)
 
-const roleFilterOptions = [
-  { label: '全部角色', value: '' },
-  { label: '普通用户', value: 'user' },
-  { label: '管理员', value: 'admin' },
-]
-
-const hasActiveFilters = computed(
-  () =>
-    keyword.value.trim() !== '' ||
-    statusFilter.value !== '' ||
-    planFilter.value !== '' ||
-    groupFilter.value !== '' ||
-    roleFilter.value !== '',
+const activeKeywords = computed(() =>
+  filterQuery.value.tokens
+    .filter((t) => !t.propertyKey && t.value.trim())
+    .map((t) => t.value.trim()),
 )
+
+function currentFilters() {
+  let keyword = ''
+  let status: '' | '0' | '1' = ''
+  let plan_id: '' | number = ''
+  let group_id: '' | number = ''
+  let role: '' | 'user' | 'admin' = ''
+  const freeTexts: string[] = []
+
+  for (const tok of filterQuery.value.tokens) {
+    const val = tok.value.trim()
+    if (!val) continue
+    if (!tok.propertyKey) {
+      freeTexts.push(val)
+      continue
+    }
+    switch (tok.propertyKey) {
+      case 'status':
+        if (val === '0' || val === '1') status = val
+        break
+      case 'plan_id': {
+        const n = Number(val)
+        if (Number.isInteger(n) && n >= 0) plan_id = n
+        break
+      }
+      case 'group_id': {
+        const n = Number(val)
+        if (Number.isInteger(n) && n >= 0) group_id = n
+        break
+      }
+      case 'role':
+        if (val === 'user' || val === 'admin') role = val
+        break
+    }
+  }
+  if (freeTexts.length) {
+    keyword = freeTexts.join(' ')
+  }
+  return { keyword, status, plan_id, group_id, role }
+}
 
 function groupName(id?: number) {
   if (!id) return '无'
@@ -121,29 +153,8 @@ function userGroupBadgeColor(u: any): 'blue' | 'green' | 'grey' {
   return d.type === 'success' ? 'green' : 'grey'
 }
 
-let searchTimer: number | undefined
-function onSearchInput() {
-  window.clearTimeout(searchTimer)
-  searchTimer = window.setTimeout(onSearch, 300)
-}
-
-function onSearch() {
-  page.value = 1
-  load()
-}
-
-function onFilterChange() {
-  page.value = 1
-  load()
-}
-
-function resetFilters() {
-  window.clearTimeout(searchTimer)
-  keyword.value = ''
-  statusFilter.value = ''
-  planFilter.value = ''
-  groupFilter.value = ''
-  roleFilter.value = ''
+function onQueryChange(next: PropertyFilterQuery) {
+  filterQuery.value = next
   page.value = 1
   load()
 }
@@ -151,11 +162,12 @@ function resetFilters() {
 async function load() {
   loading.value = true
   try {
-    const { data } = await getUsers(page.value, size.value, keyword.value.trim(), {
-      status: statusFilter.value,
-      plan_id: planFilter.value,
-      group_id: groupFilter.value,
-      role: roleFilter.value,
+    const f = currentFilters()
+    const { data } = await getUsers(page.value, size.value, f.keyword, {
+      status: f.status,
+      plan_id: f.plan_id,
+      group_id: f.group_id,
+      role: f.role,
     })
     if (data.code === 0) {
       list.value = data.data.items
@@ -361,49 +373,6 @@ const tableColumns = computed<TableColumn[]>(() => {
 <template>
   <CsPage>
     <CsToolbar>
-      <CsInput
-        v-model="keyword"
-        placeholder="搜索邮箱 / UUID / 备注"
-        clearable
-        prefix-icon="search"
-        class="filter-search"
-        @keyup.enter="onSearch"
-        @clear="onSearch"
-        @input="onSearchInput"
-      />
-      <CsSelect
-        v-model="statusFilter"
-        :options="statusFilterOptions"
-        placeholder="全部状态"
-        aria-label="按状态筛选"
-        class="filter-select filter-select--sm"
-        @change="onFilterChange"
-      />
-      <CsSelect
-        v-model="planFilter"
-        :options="planFilterOptions"
-        placeholder="全部套餐"
-        aria-label="按套餐筛选"
-        class="filter-select filter-select--md"
-        @change="onFilterChange"
-      />
-      <CsSelect
-        v-model="groupFilter"
-        :options="groupFilterOptions"
-        placeholder="全部权限组"
-        aria-label="按权限组筛选"
-        class="filter-select filter-select--md"
-        @change="onFilterChange"
-      />
-      <CsSelect
-        v-model="roleFilter"
-        :options="roleFilterOptions"
-        placeholder="全部角色"
-        aria-label="按角色筛选"
-        class="filter-select filter-select--sm"
-        @change="onFilterChange"
-      />
-      <CsButton v-if="hasActiveFilters" @click="resetFilters">重置</CsButton>
       <CsButton icon-name="refresh" @click="load">刷新</CsButton>
       <template #actions>
         <template v-if="!selectMode">
@@ -422,6 +391,17 @@ const tableColumns = computed<TableColumn[]>(() => {
     </CsToolbar>
 
     <CsContainer header="用户列表">
+      <div class="users-filter-bar">
+        <CsPropertyFilter
+          :query="filterQuery"
+          :filtering-properties="FILTERING_PROPERTIES"
+          :filtering-options="filteringOptions"
+          :count-text="`共 ${total} 位用户`"
+          filtering-placeholder="按状态、套餐、权限组、角色筛选，或直接搜索邮箱 / UUID / 备注"
+          @change="onQueryChange"
+        />
+      </div>
+
       <CsTable
         :wrap-lines="false"
         :items="list"
@@ -462,11 +442,13 @@ const tableColumns = computed<TableColumn[]>(() => {
                 title="点击查看与编辑详情"
                 @click="openDetail(row)"
               >
-                {{ row.email }}
+                <HighlightText :text="row.email" :keyword="activeKeywords" />
               </button>
               <CsBadge v-if="row.role === 'admin'" class="nowrap-badge" color="severity-medium">管理员</CsBadge>
             </div>
-            <div v-if="row.remark" class="user-remark" :title="row.remark">备注：{{ row.remark }}</div>
+            <div v-if="row.remark" class="user-remark" :title="row.remark">
+              备注：<HighlightText :text="row.remark" :keyword="activeKeywords" />
+            </div>
           </div>
         </template>
 
@@ -553,16 +535,8 @@ const tableColumns = computed<TableColumn[]>(() => {
 
 <style scoped lang="scss">
 /* ================= 用户表格与工具栏 ================= */
-.filter-search {
-  width: 220px;
-}
-
-.filter-select--sm {
-  width: 115px;
-}
-
-.filter-select--md {
-  width: 145px;
+.users-filter-bar {
+  margin-block-end: var(--space-s-kll7oj, 12px);
 }
 
 .select-count {
@@ -659,20 +633,6 @@ const tableColumns = computed<TableColumn[]>(() => {
     flex-direction: column;
     align-items: stretch;
     gap: var(--space-xs-m9b7jf, 8px);
-  }
-
-  :deep(.cs-toolbar-main) {
-    inline-size: 100%;
-
-    .filter-search {
-      inline-size: 100% !important;
-    }
-
-    .filter-select {
-      flex: 1 1 calc(50% - 4px);
-      min-inline-size: 120px;
-      inline-size: auto;
-    }
   }
 
   :deep(.cs-toolbar-actions) {

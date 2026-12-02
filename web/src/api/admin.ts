@@ -1155,7 +1155,14 @@ export function restorePlan(id: number) {
   return http.post<ApiResp<{ plan: Plan }>>(`/admin/plans/${id}/restore`)
 }
 
-export function getOrders(page = 1, size = 20, status?: string, keyword?: string, orderType?: string) {
+export function getOrders(
+  page = 1,
+  size = 20,
+  status?: string,
+  keyword?: string,
+  orderType?: string,
+  extra?: { payment_method?: string; start_time?: string; end_time?: string; email?: string; user_id?: number },
+) {
   return http.get<ApiResp<{ total: number; page: number; size: number; items: Order[] }>>(
     '/admin/orders',
     {
@@ -1165,6 +1172,11 @@ export function getOrders(page = 1, size = 20, status?: string, keyword?: string
         status: status || undefined,
         keyword: keyword || undefined,
         order_type: orderType || undefined,
+        payment_method: extra?.payment_method || undefined,
+        start_time: extra?.start_time || undefined,
+        end_time: extra?.end_time || undefined,
+        email: extra?.email || undefined,
+        user_id: extra?.user_id || undefined,
       },
     },
   )
