@@ -59,7 +59,7 @@ function renderPlanBody(plan: Plan): string {
 async function load() {
   loading.value = true
   try {
-    const [p] = await Promise.all([getPublicPlans(), auth.fetchMe()])
+    const [p] = await Promise.all([getPublicPlans(), auth.fetchMe({ maxAgeMs: 5000 })])
     if (p.data.code === 0) plans.value = p.data.data.items
   } catch (e) {
     toast.error(errMsg(e, '加载失败'))

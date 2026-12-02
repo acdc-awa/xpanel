@@ -92,7 +92,9 @@ onMounted(async () => {
   loadNotices()
   loading.value = true
   try {
-    await auth.fetchMe()
+    // 复用路由守卫刚刚拉取的 /user/me，避免冷启动首屏 1 秒内发两次相同请求；
+    // 路由切换回首页（超过 5s）时仍自动刷新最新流量与余额。
+    await auth.fetchMe({ maxAgeMs: 5000 })
   } catch (e) {
     toast.error(errMsg(e, '加载用户信息失败'))
   } finally {

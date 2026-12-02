@@ -1,5 +1,4 @@
 import type { RouteRecordRaw } from 'vue-router'
-import AdminLayout from '@/layouts/AdminLayout.vue'
 
 /**
  * 管理端路由：新增栏目 → 在此数组追加一条记录即可（页面放 views/admin/ 下）。
@@ -8,7 +7,7 @@ import AdminLayout from '@/layouts/AdminLayout.vue'
 export const adminRoutes: RouteRecordRaw[] = [
   {
     path: '/admin',
-    component: AdminLayout,
+    component: () => import('@/layouts/AdminLayout.vue'),
     meta: { requiresAuth: true, roles: ['admin'] },
     children: [
       { path: '', redirect: '/admin/dashboard' },

@@ -8,10 +8,13 @@ const props = withDefaults(
     imageSrc: string
     title?: string
     targetSize?: number
+    /** 导出格式：webp（默认，带透明通道且体积比 PNG 小 5-15 倍，不支持时自动回落 PNG）或 png。 */
+    format?: 'webp' | 'png'
   }>(),
   {
     title: '裁剪图片',
-    targetSize: 256,
+    targetSize: 128,
+    format: 'webp',
   }
 )
 
@@ -337,6 +340,12 @@ function generateCroppedDataUrl(): string {
   ctx.scale(scale.value * ratio, scale.value * ratio)
   ctx.drawImage(imgObj.value, -imgObj.value.width / 2, -imgObj.value.height / 2)
 
+  if (props.format === 'webp') {
+    const webp = cropCanvas.toDataURL('image/webp', 0.9)
+    if (webp.startsWith('data:image/webp')) {
+      return webp
+    }
+  }
   return cropCanvas.toDataURL('image/png')
 }
 

@@ -1,9 +1,30 @@
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
+
+/**
+ * 剔除 @acdc-awa/cloudscape-vue/styles.css 中内联的 8 个 Open Sans Base64 WOFF2（约 183 KB / 136 KB gzip）：
+ * 本面板已在 styles/tokens.scss 将全站字体覆写为自托管 HarmonyOS Sans SC，
+ * 这 8 段内联字体属于完全死体积，会直接阻塞首屏 CSS 下载与解析。
+ */
+function stripCloudscapeInlineFonts(): Plugin {
+  const reOpenSansDataFont = /@font-face\s*\{[^}]*font-family\s*:\s*['"]?Open Sans['"]?[^}]*data:font\/woff2;base64[^}]*\}/g
+  return {
+    name: 'xpanel-strip-cloudscape-inline-fonts',
+    enforce: 'pre',
+    transform(code, id) {
+      const normalized = id.replace(/\\/g, '/')
+      if (normalized.includes('cloudscape-vue') && normalized.endsWith('styles.css')) {
+        return { code: code.replace(reOpenSansDataFont, ''), map: null }
+      }
+      return null
+    },
+  }
+}
 
 export default defineConfig({
   plugins: [
+    stripCloudscapeInlineFonts(),
     vue(),
   ],
   resolve: {
@@ -63,6 +84,10 @@ export default defineConfig({
         changeOrigin: true,
       },
       '/media': {
+        target: 'http://127.0.0.1:18080',
+        changeOrigin: true,
+      },
+      '/site-assets': {
         target: 'http://127.0.0.1:18080',
         changeOrigin: true,
       },

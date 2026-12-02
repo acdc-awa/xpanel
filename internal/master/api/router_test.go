@@ -1,6 +1,8 @@
 package api
 
 import (
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -172,6 +174,96 @@ func TestRegisterSPADirStaticFontsAndRobots(t *testing.T) {
 	r.ServeHTTP(w5, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
 	if w5.Code != http.StatusOK || !strings.Contains(w5.Body.String(), "window.__PANEL_SETTINGS__") {
 		t.Fatalf("SPA fallback failed: status=%d body=%q", w5.Code, w5.Body.String())
+	}
+}
+
+// TestServeStaticDirGzip 验证 ≥1 KiB 的可压缩文本静态资源按 Accept-Encoding 自动 gzip 压缩、
+// 缓存与 304 协商，同时 .woff2 二进制不被重复压缩。
+func TestServeStaticDirGzip(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	dist := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dist, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dist, "fonts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bigCSS := strings.Repeat(".awsui_button{color:var(--color-text);padding:8px 16px;}\n", 100)
+	if err := os.WriteFile(filepath.Join(dist, "assets", "index.css"), []byte(bigCSS), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeWoff2 := strings.Repeat("WOFF2DATA", 300)
+	if err := os.WriteFile(filepath.Join(dist, "fonts", "a.woff2"), []byte(fakeWoff2), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	registerSPADir(r, nil, dist)
+
+	// 1. Accept-Encoding: gzip → 返回压缩后 CSS，解压与原文一致
+	req := httptest.NewRequest(http.MethodGet, "/assets/index.css", nil)
+	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("gzip css status = %d, want 200", w.Code)
+	}
+	if ce := w.Header().Get("Content-Encoding"); ce != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", ce)
+	}
+	if vary := w.Header().Get("Vary"); vary != "Accept-Encoding" {
+		t.Fatalf("Vary = %q, want Accept-Encoding", vary)
+	}
+	if w.Body.Len() >= len(bigCSS)/4 {
+		t.Fatalf("gzip body too large: %d vs raw %d", w.Body.Len(), len(bigCSS))
+	}
+	gr, err := gzip.NewReader(w.Body)
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	plain, err := io.ReadAll(gr)
+	_ = gr.Close()
+	if err != nil || string(plain) != bigCSS {
+		t.Fatalf("decompressed css mismatch: err=%v len=%d", err, len(plain))
+	}
+
+	// 2. If-None-Match 命中 ETag → 304
+	etag := w.Header().Get("ETag")
+	req304 := httptest.NewRequest(http.MethodGet, "/assets/index.css", nil)
+	req304.Header.Set("Accept-Encoding", "gzip")
+	req304.Header.Set("If-None-Match", etag)
+	w304 := httptest.NewRecorder()
+	r.ServeHTTP(w304, req304)
+	if w304.Code != http.StatusNotModified {
+		t.Fatalf("304 status = %d, want 304", w304.Code)
+	}
+
+	// 3. HEAD 带 gzip → 200 且空体
+	reqHead := httptest.NewRequest(http.MethodHead, "/assets/index.css", nil)
+	reqHead.Header.Set("Accept-Encoding", "gzip")
+	wHead := httptest.NewRecorder()
+	r.ServeHTTP(wHead, reqHead)
+	if wHead.Code != http.StatusOK || wHead.Header().Get("Content-Encoding") != "gzip" || wHead.Body.Len() != 0 {
+		t.Fatalf("HEAD gzip failed: code=%d ce=%q body=%d", wHead.Code, wHead.Header().Get("Content-Encoding"), wHead.Body.Len())
+	}
+
+	// 4. 不带 Accept-Encoding → 原文返回 + Vary: Accept-Encoding
+	wPlain := httptest.NewRecorder()
+	r.ServeHTTP(wPlain, httptest.NewRequest(http.MethodGet, "/assets/index.css", nil))
+	if wPlain.Code != http.StatusOK || wPlain.Header().Get("Content-Encoding") != "" || wPlain.Body.String() != bigCSS {
+		t.Fatalf("plain css failed: code=%d ce=%q len=%d", wPlain.Code, wPlain.Header().Get("Content-Encoding"), wPlain.Body.Len())
+	}
+	if wPlain.Header().Get("Vary") != "Accept-Encoding" {
+		t.Fatalf("plain css missing Vary: Accept-Encoding")
+	}
+
+	// 5. .woff2 即使带 Accept-Encoding: gzip 也不二次压缩
+	reqFont := httptest.NewRequest(http.MethodGet, "/fonts/a.woff2", nil)
+	reqFont.Header.Set("Accept-Encoding", "gzip")
+	wFont := httptest.NewRecorder()
+	r.ServeHTTP(wFont, reqFont)
+	if wFont.Code != http.StatusOK || wFont.Header().Get("Content-Encoding") != "" || wFont.Body.String() != fakeWoff2 {
+		t.Fatalf("woff2 should not be gzipped: code=%d ce=%q", wFont.Code, wFont.Header().Get("Content-Encoding"))
 	}
 }
 

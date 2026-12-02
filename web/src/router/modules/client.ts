@@ -1,11 +1,10 @@
 import type { RouteRecordRaw } from 'vue-router'
-import ClientLayout from '@/layouts/ClientLayout.vue'
 
-/** 客户端路由：新增页面 → 在此数组追加一条记录（页面放 views/client/ 下）。 */
+/** 客户端路由：新增页面 → 在此数组追加一条记录即可（页面放 views/client/ 下）。 */
 export const clientRoutes: RouteRecordRaw[] = [
   {
     path: '/',
-    component: ClientLayout,
+    component: () => import('@/layouts/ClientLayout.vue'),
     meta: { requiresAuth: true },
     children: [
       { path: '', redirect: '/dashboard' },

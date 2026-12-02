@@ -18,13 +18,12 @@ export function setupRouterGuards(router: Router) {
     const tasks: Promise<unknown>[] = []
     if (!site.isLoaded) {
       // 生产环境 index.html 已注入 window.__PANEL_SETTINGS__（含站点名/Logo/注册开关等），
-      // 仅认证页需要等待人机验证配置，其它页面后台异步同步即可，避免阻塞首屏渲染。
+      // 仅认证页需要拉取人机验证配置（turnstile_site_key），已登录业务页直接复用注入值，
+      // 避免首屏多余的 /api/v1/config 请求；若后续退出跳回登录页，仍会自动补拉。
       const hasInjectedSettings = Boolean(window.__PANEL_SETTINGS__)
       const needCaptchaConfig = Boolean(to.meta.guestOnly)
       if (needCaptchaConfig || !hasInjectedSettings) {
         tasks.push(site.fetchConfig())
-      } else {
-        void site.fetchConfig()
       }
     }
 

@@ -87,7 +87,7 @@ const settingsTabs: TabItem[] = [
 const cropperVisible = ref(false)
 const cropperImageSrc = ref('')
 const cropperTitle = ref('')
-const cropperTargetSize = ref(256)
+const cropperTargetSize = ref(128)
 const cropperType = ref<'logo' | 'favicon'>('logo')
 
 const emptySite = (): SiteGroup => ({
@@ -317,7 +317,7 @@ function onLogoFileSelected(e: Event) {
   reader.onload = () => {
     cropperImageSrc.value = reader.result as string
     cropperTitle.value = '裁剪站点 LOGO 图标'
-    cropperTargetSize.value = 256
+    cropperTargetSize.value = 128
     cropperType.value = 'logo'
     cropperVisible.value = true
   }
@@ -352,7 +352,7 @@ function openCropperForCurrent(type: 'logo' | 'favicon') {
   if (!src) return
   cropperImageSrc.value = src
   cropperTitle.value = type === 'logo' ? '裁剪站点 LOGO 图标' : '裁剪 Favicon 标签页图标'
-  cropperTargetSize.value = type === 'logo' ? 256 : 64
+  cropperTargetSize.value = type === 'logo' ? 128 : 64
   cropperType.value = type
   cropperVisible.value = true
 }
@@ -1661,6 +1661,7 @@ async function save() {
       :image-src="cropperImageSrc"
       :title="cropperTitle"
       :target-size="cropperTargetSize"
+      :format="cropperType === 'favicon' ? 'png' : 'webp'"
       @crop="onCropFinished"
     />
 

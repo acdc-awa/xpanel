@@ -1,15 +1,21 @@
 package api
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
 	"html"
+	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -295,6 +301,9 @@ func registerAPI(r *gin.Engine, d *Deps) {
 
 	// 公开只读图床访问（严格白名单哈希文件名 + nosniff + sandbox CSP + 不可变长缓存）
 	r.GET("/media/:filename", d.ServeMedia)
+	// 公开站点品牌图标（当 DB 存储大体积 Base64 Logo/Favicon 时，自动转成内容哈希强缓存地址）
+	r.GET("/site-assets/:name", d.ServeSiteAsset)
+	r.HEAD("/site-assets/:name", d.ServeSiteAsset)
 
 	// 备份上传：体积上限远高于 v1 的 10MB（备份可达数十 MB），故不挂在 v1 分组下，
 	// 单独用同一套 admin 鉴权链 + 放大的 BodyLimit 注册（路径 /api/v1/admin/backup/upload）。
@@ -359,7 +368,7 @@ func registerSPADir(r *gin.Engine, d *Deps, dist string) {
 		p := c.Request.URL.Path
 		// 前缀守卫：未匹配的 API/WS/媒体/静态资源/探针路径绝不返回 index.html（防反代误分流或静态文件缺失落到 SPA fallback）
 		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/node/") ||
-			strings.HasPrefix(p, "/media/") ||
+			strings.HasPrefix(p, "/media/") || strings.HasPrefix(p, "/site-assets/") ||
 			strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/fonts/") ||
 			p == "/healthz" || p == "/readyz" {
 			util.Fail(c, http.StatusNotFound, "接口不存在")
@@ -380,10 +389,39 @@ func registerSPADir(r *gin.Engine, d *Deps, dist string) {
 	})
 }
 
-// serveStaticDir 托管静态目录（支持 GET/HEAD），仅在文件存在且非目录时附加 Cache-Control 并通过
-// http.ServeContent 输出（自动处理 ETag/Last-Modified/Range/Content-Type，且依托 http.Dir 防止路径穿越）。
+// compressibleStaticContentType 判断静态资源是否适合 gzip 压缩并返回规范 Content-Type；
+// .woff2 / 图片等已压缩二进制返回 ("", false)，保持原样直出。
+func compressibleStaticContentType(name string) (string, bool) {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".js", ".mjs":
+		return "text/javascript; charset=utf-8", true
+	case ".css":
+		return "text/css; charset=utf-8", true
+	case ".svg":
+		return "image/svg+xml", true
+	case ".json", ".map":
+		return "application/json; charset=utf-8", true
+	case ".html":
+		return "text/html; charset=utf-8", true
+	case ".txt":
+		return "text/plain; charset=utf-8", true
+	default:
+		return "", false
+	}
+}
+
+type cachedGzipEntry struct {
+	data []byte
+	etag string
+}
+
+// serveStaticDir 托管静态目录（支持 GET/HEAD），仅在文件存在且非目录时附加 Cache-Control；
+// 对 ≥1 KiB 的文本静态资源（JS/CSS/SVG/JSON 等）在客户端支持 gzip 且非 Range 请求时自动按需压缩并内存缓存，
+// 使直连 :18080 或反代未配压缩的部署也能获得与生产一致的传输体积；.woff2 等二进制直接走 http.ServeContent。
 func serveStaticDir(r *gin.Engine, urlPrefix, fsDir, cacheControl string) {
 	fs := http.Dir(fsDir)
+	var gzCache sync.Map // key: rel|modUnixNano|size → *cachedGzipEntry
+
 	handler := func(c *gin.Context) {
 		rel := c.Param("filepath")
 		f, err := fs.Open(rel)
@@ -401,6 +439,58 @@ func serveStaticDir(r *gin.Engine, urlPrefix, fsDir, cacheControl string) {
 		if cacheControl != "" {
 			c.Header("Cache-Control", cacheControl)
 		}
+
+		if ct, compressible := compressibleStaticContentType(info.Name()); compressible {
+			c.Header("Vary", "Accept-Encoding")
+			if info.Size() >= 1024 &&
+				c.GetHeader("Range") == "" &&
+				strings.Contains(strings.ToLower(c.GetHeader("Accept-Encoding")), "gzip") {
+				cacheKey := fmt.Sprintf("%s|%d|%d", rel, info.ModTime().UnixNano(), info.Size())
+				var entry *cachedGzipEntry
+				if v, ok := gzCache.Load(cacheKey); ok {
+					entry = v.(*cachedGzipEntry)
+				} else if raw, readErr := io.ReadAll(f); readErr == nil {
+					var buf bytes.Buffer
+					if gw, gzErr := gzip.NewWriterLevel(&buf, gzip.BestCompression); gzErr == nil {
+						_, wErr := gw.Write(raw)
+						cErr := gw.Close()
+						if wErr == nil && cErr == nil && buf.Len() < len(raw) {
+							entry = &cachedGzipEntry{
+								data: buf.Bytes(),
+								etag: fmt.Sprintf(`"%x-%x-gzip"`, info.ModTime().Unix(), info.Size()),
+							}
+							gzCache.Store(cacheKey, entry)
+						}
+					}
+					if entry == nil {
+						// 压缩未变小或异常，复位游标回落原文输出
+						_, _ = f.Seek(0, io.SeekStart)
+					}
+				}
+				if entry != nil {
+					if ct == "" {
+						ct = mime.TypeByExtension(filepath.Ext(info.Name()))
+					}
+					c.Header("Content-Encoding", "gzip")
+					c.Header("ETag", entry.etag)
+					c.Header("Last-Modified", info.ModTime().UTC().Format(http.TimeFormat))
+					if inm := c.GetHeader("If-None-Match"); inm != "" && strings.Contains(inm, entry.etag) {
+						c.Status(http.StatusNotModified)
+						return
+					}
+					c.Header("Content-Type", ct)
+					c.Header("Content-Length", strconv.Itoa(len(entry.data)))
+					if c.Request.Method == http.MethodHead {
+						c.Status(http.StatusOK)
+						return
+					}
+					c.Status(http.StatusOK)
+					_, _ = c.Writer.Write(entry.data)
+					return
+				}
+			}
+		}
+
 		http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), f)
 	}
 	pattern := strings.TrimRight(urlPrefix, "/") + "/*filepath"
@@ -431,16 +521,18 @@ func injectSiteHead(indexHTML string, site map[string]string) string {
 		}
 	}
 	head := ""
-	if icon := site[services.SettingFavicon]; icon != "" {
+	pub := publicSiteSettings(site)
+	if icon := pub[services.SettingFavicon]; icon != "" {
 		head += `<link rel="icon" href="` + html.EscapeString(icon) + `">`
 	}
-	settingsJSON, _ := json.Marshal(publicSiteSettings(site))
+	settingsJSON, _ := json.Marshal(pub)
 	head += fmt.Sprintf("<script>window.__PANEL_SETTINGS__=%s</script>", settingsJSON)
 	return strings.Replace(doc, "</head>", head+"</head>", 1)
 }
 
 // publicSiteSettings 公开站点设置白名单：仅品牌/展示/注册开关/条款/货币——订阅端点、
 // UA 规则与拒绝码等内部信息不下发（与 PublicConfig 口径一致，防未登录探测订阅入口）。
+// 大体积 Base64 Logo/Favicon 自动改写为带内容哈希的 /site-assets/ 强缓存地址，避免撑大首屏 HTML。
 func publicSiteSettings(site map[string]string) map[string]string {
 	out := make(map[string]string, 8)
 	for _, k := range []string{
@@ -448,7 +540,13 @@ func publicSiteSettings(site map[string]string) map[string]string {
 		services.SettingFavicon, services.SettingTOSURL, services.SettingStopRegister,
 		services.SettingCurrency, services.SettingCurrencySymbol,
 	} {
-		out[k] = site[k]
+		v := site[k]
+		if k == services.SettingLogo {
+			v = resolvePublicSiteAssetURL("logo", v)
+		} else if k == services.SettingFavicon {
+			v = resolvePublicSiteAssetURL("favicon", v)
+		}
+		out[k] = v
 	}
 	return out
 }
