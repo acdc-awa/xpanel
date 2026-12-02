@@ -32,6 +32,13 @@ func (s *AuditService) LogEvent(ev AuditEvent) {
 	if ev.TargetType == "" {
 		ev.TargetType = models.AuditTargetType(ev.Action)
 	}
+	if ev.TargetType == "user" && ev.TargetID > 0 && ev.TargetName == "" {
+		if ev.TargetID == ev.OperatorID && ev.OperatorName != "" {
+			ev.TargetName = ev.OperatorName
+		} else {
+			ev.TargetName = auditEmailByID(s.DB, ev.TargetID)
+		}
+	}
 	_ = s.DB.Create(&models.AuditLog{
 		OperatorType: ev.OperatorType,
 		OperatorID:   ev.OperatorID,
@@ -49,15 +56,21 @@ func (s *AuditService) LogEvent(ev AuditEvent) {
 }
 
 // Log 兼容旧调用形态（句子直接作为 detail）：转成 v2 信封的 message 字段。
+// 当操作人为普通用户且带 opID（如修改密码、开关 2FA/自动续费、重置订阅），目标默认指向该用户自身。
 func (s *AuditService) Log(opType string, opID uint64, action, detail, ip string) {
-	s.LogEvent(AuditEvent{
+	ev := AuditEvent{
 		OperatorType: opType,
 		OperatorID:   opID,
 		Action:       action,
 		Status:       200,
 		Message:      detail,
 		IP:           ip,
-	})
+	}
+	if opType == "user" && opID > 0 {
+		ev.TargetType = "user"
+		ev.TargetID = opID
+	}
+	s.LogEvent(ev)
 }
 
 // buildAuditEventDetail 组装 v2 信封；message 是给人看的中文句子，Extra 放结构化补充。

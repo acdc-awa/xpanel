@@ -265,6 +265,13 @@ var auditTargets = map[string]auditTarget{
 	"/api/v1/admin/users/:id/subscribe-token/reset":    {model: &models.User{}, field: "email"},
 	"/api/v1/admin/servers/:id":                        {model: &models.Server{}, field: "name"},
 	"/api/v1/admin/servers/:id/reset-secret":           {model: &models.Server{}, field: "name"},
+	"/api/v1/admin/servers/:id/command":                {model: &models.Server{}, field: "name"},
+	"/api/v1/admin/servers/:id/outbounds":              {model: &models.Server{}, field: "name"},
+	"/api/v1/admin/servers/:id/outbounds/:outbound_id": {model: &models.Server{}, field: "name"},
+	"/api/v1/admin/servers/:id/routing":                {model: &models.Server{}, field: "name"},
+	"/api/v1/admin/servers/:id/routing/:rule_id":       {model: &models.Server{}, field: "name"},
+	"/api/v1/admin/servers/:id/layers":                 {model: &models.Server{}, field: "name"},
+	"/api/v1/admin/servers/:id/layers/:layer_id":       {model: &models.Server{}, field: "name"},
 	"/api/v1/admin/inbounds/:id":                       {model: &models.Inbound{}, field: "tag"},
 	"/api/v1/admin/inbounds/:id/toggle":                {model: &models.Inbound{}, field: "tag"},
 	"/api/v1/admin/plans/:id":                          {model: &models.Plan{}, field: "name"},
@@ -332,6 +339,13 @@ func loadAuditTarget(db *gorm.DB, c *gin.Context, body []byte) auditTargetSnapsh
 			if s, ok := row[t.field].(string); ok {
 				snap.Name = strings.TrimSpace(s)
 			}
+		}
+	}
+	if snap.Name == "" {
+		if fn := strings.TrimSpace(c.Param("filename")); fn != "" {
+			snap.Name = fn
+		} else if f := strings.TrimSpace(c.Param("file")); f != "" {
+			snap.Name = f
 		}
 	}
 	if snap.Name == "" && snap.ID == 0 {
@@ -416,11 +430,36 @@ func operatorName(db *gorm.DB, uid uint64) string {
 	return strings.TrimSpace(user.Email)
 }
 
+// enrichAuditBody 为部分只传外键 ID 的接口补全只读名称快照（如绑定订阅模板时补 sub_template_name），
+// 方便审计列表直接展示「模板「xxx」」而不是裸 ID；查不到时静默跳过，保留原 ID。
+func enrichAuditBody(db *gorm.DB, c *gin.Context, bodyMap map[string]any) {
+	if db == nil || bodyMap == nil {
+		return
+	}
+	if c.FullPath() == "/api/v1/admin/permission-groups/:id/sub-template" && c.Request.Method == "PUT" {
+		if _, exists := bodyMap["sub_template_name"]; exists {
+			return
+		}
+		rawID, ok := bodyMap["sub_template_id"].(float64)
+		if !ok || rawID <= 0 {
+			return
+		}
+		var tpl struct{ Name string }
+		err := db.Session(&gorm.Session{Logger: logger.Discard}).
+			Model(&models.SubTemplate{}).Select("name").Where("id = ?", uint64(rawID)).Take(&tpl).Error
+		if err == nil {
+			if name := strings.TrimSpace(tpl.Name); name != "" {
+				bodyMap["sub_template_name"] = name
+			}
+		}
+	}
+}
+
 // buildAuditDetail 生成结构化审计详情（v2）：
 // {"v":2,"method","path"(真实 URL，含真实 ID),"params","status","body"(脱敏)}。
 // 目标对象的类型/主键/显示名不再重复写进 detail，它们已经是 audit_logs 的独立列。
 // body 非 JSON 时降级为 body_raw（旧版正则脱敏原文）。
-func buildAuditDetail(c *gin.Context, body []byte, status int) string {
+func buildAuditDetail(db *gorm.DB, c *gin.Context, body []byte, status int) string {
 	env := map[string]any{
 		"v":      2,
 		"method": c.Request.Method,
@@ -437,7 +476,11 @@ func buildAuditDetail(c *gin.Context, body []byte, status int) string {
 	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 {
 		var parsed any
 		if json.Unmarshal(trimmed, &parsed) == nil {
-			env["body"] = auditSanitize(parsed, 0, "")
+			sanitized := auditSanitize(parsed, 0, "")
+			if bodyMap, ok := sanitized.(map[string]any); ok {
+				enrichAuditBody(db, c, bodyMap)
+			}
+			env["body"] = sanitized
 		} else {
 			env["body_raw"] = redactBody(trimmed)
 		}
@@ -679,7 +722,7 @@ func Audit(db *gorm.DB) gin.HandlerFunc {
 			TargetID:     target.ID,
 			TargetName:   target.Name,
 			Status:       status,
-			Detail:       buildAuditDetail(c, body, status),
+			Detail:       buildAuditDetail(db, c, body, status),
 			IP:           util.ClientIPFromContext(c),
 		})
 	}

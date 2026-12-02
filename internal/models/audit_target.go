@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -29,6 +30,8 @@ var auditTargetTypeBySegment = map[string]string{
 	"notices":           "notice",
 	"gift-cards":        "gift_card",
 	"invitations":       "invitation",
+	"backup":            "backup",
+	"media":             "media",
 }
 
 // AuditTargetType 由 action（路由推导或手打点前缀）判定目标类型；空串表示无目标对象。
@@ -67,23 +70,25 @@ func AuditTargetTypeFromPath(path string) string {
 // auditBackfillDoneKey 目标快照回填的完成标记（settings 键）。
 const auditBackfillDoneKey = "audit_target_backfill_version"
 
-// BackfillAuditTargets 回填存量审计行的目标与操作人快照（v5，仅 legacy 行）。
+var (
+	reBillingUserID = regexp.MustCompile(`用户 #(\d+)`)
+	reXrayServerRef = regexp.MustCompile(`服务器「([^」]+)」\(#(\d+)\)`)
+)
+
+// BackfillAuditTargets 回填存量审计行的目标与操作人快照（v5=v1，v2 补回系统任务与用户自助操作）。
 //
-// 数据来源全是既有 detail 信封里的字段（v2 信封：path / params / target / status），
-// 不新增信息，只是把「埋在 JSON 里、无法索引」的东西提到列上：
-//   - target_type ← detail.path 的第一段
-//   - target_id   ← detail.params.id
-//   - target_name ← detail.target（写入时注册表预读的显示名）
-//   - status      ← detail.status
-//   - operator_name ← users.email（走 Unscoped：软删用户的名称仍要能显示）
+// 数据来源全是既有 detail 字段或行内 operator_id，只补空值、不覆盖已有快照：
+//   - v1：v2 信封（path / params / target / status）+ operator_name
+//   - v2：subscription_expired / auto_renew（从 detail 提取用户 #ID）、
+//     servers.xray_start_failed / servers.xray_recovered（从 detail 提取服务器名与 ID）、
+//     用户自助操作（operator_type=user 且无 target 时指向自身）、backup/media 文件名目标。
 //
-// 只在首次 v5 启动跑一次（settings 标记），失败不阻断启动——检索降级不影响数据正确性。
-// 已硬删用户的历史行拿不到名字（留空），这是设计内的边界。
+// 按 settings 版本标记只跑一次，失败不阻断启动——检索降级不影响数据正确性。
 func BackfillAuditTargets(db *gorm.DB) error {
 	if db == nil || !db.Migrator().HasTable(&AuditLog{}) || !db.Migrator().HasTable(&Setting{}) {
 		return nil
 	}
-	if readSettingValue(db, auditBackfillDoneKey) == "1" {
+	if readSettingValue(db, auditBackfillDoneKey) == "2" {
 		return nil
 	}
 	const batch = 1000
@@ -91,7 +96,7 @@ func BackfillAuditTargets(db *gorm.DB) error {
 	var filled int
 	for {
 		var rows []AuditLog
-		if err := db.Select("id", "operator_id", "detail", "operator_name", "target_type", "target_id", "target_name", "status").
+		if err := db.Select("id", "operator_type", "operator_id", "action", "detail", "operator_name", "target_type", "target_id", "target_name", "status").
 			Where("id > ?", cursor).Order("id ASC").Limit(batch).Find(&rows).Error; err != nil {
 			return fmt.Errorf("读取审计日志失败: %w", err)
 		}
@@ -104,7 +109,7 @@ func BackfillAuditTargets(db *gorm.DB) error {
 		}
 		for _, row := range rows {
 			cursor = row.ID
-			updates := auditBackfillUpdates(row, names[row.OperatorID])
+			updates := auditBackfillUpdates(row, names)
 			if len(updates) == 0 {
 				continue
 			}
@@ -114,21 +119,47 @@ func BackfillAuditTargets(db *gorm.DB) error {
 			filled++
 		}
 	}
-	if err := upsertSetting(db, auditBackfillDoneKey, "1"); err != nil {
+	if err := upsertSetting(db, auditBackfillDoneKey, "2"); err != nil {
 		return err
 	}
 	if filled > 0 {
-		log.Printf("schema v5: 已回填 %d 条审计日志的目标/操作人快照", filled)
+		log.Printf("audit: 已回填 %d 条审计日志的目标/操作人快照", filled)
 	}
 	return nil
 }
 
-// auditBackfillUpdates 计算单行的回填列（只补空值，不覆盖已有快照）。
-func auditBackfillUpdates(row AuditLog, operatorName string) map[string]any {
-	updates := map[string]any{}
-	if row.OperatorName == "" && operatorName != "" {
-		updates["operator_name"] = operatorName
+// extractBillingUserID 从计费系统任务 detail（「用户 #123」）中提取用户 ID。
+func extractBillingUserID(action, detail string) uint64 {
+	if action != "subscription_expired" && action != "auto_renew" {
+		return 0
 	}
+	m := reBillingUserID.FindStringSubmatch(detail)
+	if len(m) != 2 {
+		return 0
+	}
+	id, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil {
+		return 0
+	}
+	return id
+}
+
+// auditBackfillUpdates 计算单行的回填列（只补空值，不覆盖已有快照）。
+func auditBackfillUpdates(row AuditLog, emails map[uint64]string) map[string]any {
+	updates := map[string]any{}
+	opName := row.OperatorName
+	if opName == "" && row.OperatorID > 0 {
+		if email := emails[row.OperatorID]; email != "" {
+			updates["operator_name"] = email
+			opName = email
+		}
+	}
+
+	targetType := row.TargetType
+	targetID := row.TargetID
+	targetName := row.TargetName
+	status := row.Status
+
 	var env struct {
 		Path   string            `json:"path"`
 		Params map[string]string `json:"params"`
@@ -136,36 +167,117 @@ func auditBackfillUpdates(row AuditLog, operatorName string) map[string]any {
 		Status int               `json:"status"`
 	}
 	if strings.TrimSpace(row.Detail) != "" && json.Unmarshal([]byte(row.Detail), &env) == nil {
-		if row.TargetType == "" {
+		if targetType == "" {
 			if tt := AuditTargetTypeFromPath(env.Path); tt != "" {
 				updates["target_type"] = tt
+				targetType = tt
 			}
 		}
-		if row.TargetID == 0 && env.Params != nil {
+		if targetID == 0 && env.Params != nil {
 			if id, err := strconv.ParseUint(strings.TrimSpace(env.Params["id"]), 10, 64); err == nil && id > 0 {
 				updates["target_id"] = id
+				targetID = id
 			}
 		}
-		if row.TargetName == "" && strings.TrimSpace(env.Target) != "" {
-			updates["target_name"] = strings.TrimSpace(env.Target)
+		if targetName == "" {
+			if t := strings.TrimSpace(env.Target); t != "" {
+				updates["target_name"] = t
+				targetName = t
+			} else if env.Params != nil {
+				if fn := strings.TrimSpace(env.Params["filename"]); fn != "" {
+					updates["target_name"] = fn
+					targetName = fn
+				} else if f := strings.TrimSpace(env.Params["file"]); f != "" {
+					updates["target_name"] = f
+					targetName = f
+				}
+			}
 		}
-		if row.Status == 0 && env.Status > 0 {
+		if status == 0 && env.Status > 0 {
 			updates["status"] = env.Status
+			status = env.Status
 		}
 	}
+
+	// 计费系统任务：套餐到期退订 / 自动续费（旧版纯文本 detail）
+	if uid := extractBillingUserID(row.Action, row.Detail); uid > 0 {
+		if targetType == "" {
+			updates["target_type"] = "user"
+			targetType = "user"
+		}
+		if targetID == 0 {
+			updates["target_id"] = uid
+			targetID = uid
+		}
+		if targetName == "" {
+			if email := emails[uid]; email != "" {
+				updates["target_name"] = email
+				targetName = email
+			}
+		}
+		if status == 0 {
+			updates["status"] = 200
+			status = 200
+		}
+	}
+
+	// 节点 Xray 故障/恢复告警
+	if row.Action == "servers.xray_start_failed" || row.Action == "servers.xray_recovered" {
+		if m := reXrayServerRef.FindStringSubmatch(row.Detail); len(m) == 3 {
+			if targetType == "" {
+				updates["target_type"] = "server"
+				targetType = "server"
+			}
+			if targetName == "" {
+				updates["target_name"] = strings.TrimSpace(m[1])
+				targetName = strings.TrimSpace(m[1])
+			}
+			if targetID == 0 {
+				if sid, err := strconv.ParseUint(m[2], 10, 64); err == nil && sid > 0 {
+					updates["target_id"] = sid
+					targetID = sid
+				}
+			}
+		}
+		if status == 0 {
+			if row.Action == "servers.xray_start_failed" {
+				updates["status"] = 500
+			} else {
+				updates["status"] = 200
+			}
+		}
+	}
+
+	// 用户自助操作（如修改密码、开关 2FA / 自动续费、重置订阅）：无 target 时指向自身
+	if row.OperatorType == "user" && row.OperatorID > 0 && targetType == "" {
+		updates["target_type"] = "user"
+		if targetID == 0 {
+			updates["target_id"] = row.OperatorID
+		}
+		if targetName == "" && opName != "" {
+			updates["target_name"] = opName
+		}
+	}
+
 	return updates
 }
 
-// userEmailsByID 批量取操作人邮箱（含软删行；硬删的用户查不到，留空）。
+// userEmailsByID 批量取操作人及计费目标用户邮箱（含软删行；硬删的用户查不到，留空）。
 func userEmailsByID(db *gorm.DB, rows []AuditLog) (map[uint64]string, error) {
 	ids := make([]uint64, 0, len(rows))
 	seen := make(map[uint64]bool, len(rows))
-	for _, r := range rows {
-		if r.OperatorID == 0 || seen[r.OperatorID] {
-			continue
+	addID := func(id uint64) {
+		if id == 0 || seen[id] {
+			return
 		}
-		seen[r.OperatorID] = true
-		ids = append(ids, r.OperatorID)
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	for _, r := range rows {
+		addID(r.OperatorID)
+		if uid := extractBillingUserID(r.Action, r.Detail); uid > 0 {
+			addID(uid)
+		}
 	}
 	out := make(map[uint64]string, len(ids))
 	if len(ids) == 0 {

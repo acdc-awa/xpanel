@@ -4,19 +4,25 @@ import {
   CsButton,
   CsContainer,
   CsDateRangePicker,
-  CsInput,
   CsModal,
-  CsOption,
   CsPage,
   CsPaginationBar,
-  CsSelect,
+  CsPropertyFilter,
   CsSpinner,
   CsTable,
   CsTabs,
   CsToolbar,
 } from '@acdc-awa/cloudscape-vue'
-import type { DateRangeValue, TabItem, TableColumn } from '@acdc-awa/cloudscape-vue'
-import { exportAuditLogs, getAuditLog, getAuditLogs, type AuditLog } from '@/api/admin'
+import type {
+  DateRangeValue,
+  PropertyFilterOption,
+  PropertyFilterProperty,
+  PropertyFilterQuery,
+  PropertyFilterToken,
+  TabItem,
+  TableColumn,
+} from '@acdc-awa/cloudscape-vue'
+import { exportAuditLogs, getAuditLog, getAuditLogs, type AuditLog, type AuditLogQueryParams } from '@/api/admin'
 import { getActionMeta, renderAudit, type AuditView } from '@/utils/auditRender'
 import { formatDateTime } from '@/utils/timezone'
 import { errMsg } from '@/api/http'
@@ -28,20 +34,89 @@ const loading = ref(false)
 const page = ref(1)
 const size = ref(10)
 
-const category = ref('')
-const keyword = ref('')
-const operatorType = ref('')
-const operatorName = ref('')
-const targetType = ref('')
-const result = ref('')
-const startTime = ref<string | null>(null)
-const endTime = ref<string | null>(null)
-const timeRange = computed<DateRangeValue | null>({
-  get: () => (startTime.value && endTime.value ? { start: startTime.value, end: endTime.value } : null),
-  set: (val) => {
-    startTime.value = val?.start ?? null
-    endTime.value = val?.end ?? null
+const filterQuery = ref<PropertyFilterQuery>({
+  tokens: [],
+  operation: 'and',
+})
+const draftTimeRange = ref<DateRangeValue | null>(null)
+
+const filteringProperties: PropertyFilterProperty[] = [
+  { key: 'category', propertyLabel: '分类', groupValuesLabel: '选择分类', single: true },
+  { key: 'operator_type', propertyLabel: '操作人类型', groupValuesLabel: '选择操作人类型', single: true },
+  {
+    key: 'operator_name',
+    propertyLabel: '操作人',
+    groupValuesLabel: '选择或输入操作人邮箱',
+    single: true,
+    placeholder: '输入操作人邮箱后按回车',
   },
+  { key: 'target_type', propertyLabel: '目标类型', groupValuesLabel: '选择目标类型', single: true },
+  {
+    key: 'target_id',
+    propertyLabel: '目标 ID',
+    groupValuesLabel: '输入目标数字 ID',
+    single: true,
+    placeholder: '输入数字 ID 后按回车',
+  },
+  { key: 'result', propertyLabel: '结果', groupValuesLabel: '选择结果', single: true },
+  {
+    key: 'time_range',
+    propertyLabel: '时间范围',
+    groupValuesLabel: '选择起止时间范围',
+    single: true,
+    customControl: true,
+    placeholder: '选择起止时间',
+  },
+  {
+    key: 'action',
+    propertyLabel: '动作码',
+    groupValuesLabel: '输入精确动作码',
+    single: true,
+    placeholder: '如 subscription_expired',
+  },
+]
+
+const STATIC_FILTER_OPTIONS: PropertyFilterOption[] = [
+  { propertyKey: 'category', value: 'servers', label: '服务器管理' },
+  { propertyKey: 'category', value: 'users', label: '用户管理' },
+  { propertyKey: 'category', value: 'billing', label: '财务套餐' },
+  { propertyKey: 'category', value: 'inbounds', label: '入站证书' },
+  { propertyKey: 'category', value: 'settings', label: '系统设置' },
+  { propertyKey: 'category', value: 'auth', label: '身份认证' },
+  { propertyKey: 'category', value: 'other', label: '其他' },
+  { propertyKey: 'operator_type', value: 'admin', label: '管理员' },
+  { propertyKey: 'operator_type', value: 'user', label: '普通用户' },
+  { propertyKey: 'operator_type', value: 'system', label: '系统任务' },
+  { propertyKey: 'target_type', value: 'user', label: '用户' },
+  { propertyKey: 'target_type', value: 'server', label: '服务器' },
+  { propertyKey: 'target_type', value: 'inbound', label: '入站' },
+  { propertyKey: 'target_type', value: 'plan', label: '套餐' },
+  { propertyKey: 'target_type', value: 'order', label: '订单' },
+  { propertyKey: 'target_type', value: 'cert', label: '证书' },
+  { propertyKey: 'target_type', value: 'ca_cert', label: 'CA 证书' },
+  { propertyKey: 'target_type', value: 'permission_group', label: '权限组' },
+  { propertyKey: 'target_type', value: 'access_point', label: '接入点' },
+  { propertyKey: 'target_type', value: 'sub_template', label: '订阅模板' },
+  { propertyKey: 'target_type', value: 'notice', label: '公告' },
+  { propertyKey: 'target_type', value: 'gift_card', label: '礼品卡' },
+  { propertyKey: 'target_type', value: 'invitation', label: '邀请码' },
+  { propertyKey: 'target_type', value: 'backup', label: '备份' },
+  { propertyKey: 'target_type', value: 'media', label: '媒体文件' },
+  { propertyKey: 'result', value: 'success', label: '成功' },
+  { propertyKey: 'result', value: 'fail', label: '失败' },
+]
+
+// 静态枚举 + 当前已加载日志中出现过的操作人邮箱，方便下拉直选
+const filteringOptions = computed<PropertyFilterOption[]>(() => {
+  const seen = new Set<string>()
+  const dyn: PropertyFilterOption[] = []
+  for (const row of list.value) {
+    const name = row.operator_name?.trim()
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    dyn.push({ propertyKey: 'operator_name', value: name, label: name })
+  }
+  return [...STATIC_FILTER_OPTIONS, ...dyn]
 })
 
 const exporting = ref(false)
@@ -53,17 +128,77 @@ function endTimeISO(v: string | null) {
   return new Date(new Date(v).getTime() + 999).toISOString()
 }
 
-function currentQuery() {
-  return {
-    category: category.value || undefined,
-    keyword: keyword.value.trim() || undefined,
-    operator_type: operatorType.value || undefined,
-    operator_name: operatorName.value || undefined,
-    target_type: targetType.value || undefined,
-    result: (result.value || undefined) as 'success' | 'fail' | undefined,
-    start_time: startTime.value ? new Date(startTime.value).toISOString() : undefined,
-    end_time: endTimeISO(endTime.value),
+function formatCompactTime(raw: string, includeYear: boolean): string {
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return raw
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const md = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return includeYear ? `${d.getFullYear()}-${md}` : md
+}
+
+function formatTimeRangeLabel(range: DateRangeValue): string {
+  const s = new Date(range.start)
+  const e = new Date(range.end)
+  const nowYear = new Date().getFullYear()
+  const includeYear =
+    Number.isNaN(s.getTime()) ||
+    Number.isNaN(e.getTime()) ||
+    s.getFullYear() !== nowYear ||
+    e.getFullYear() !== nowYear
+  return `${formatCompactTime(range.start, includeYear)} ~ ${formatCompactTime(range.end, includeYear)}`
+}
+
+function onTimeRangePicked(
+  val: DateRangeValue | null,
+  apply: (value: string, label?: string) => void,
+) {
+  if (!val?.start || !val?.end) return
+  apply(`${val.start}|${val.end}`, formatTimeRangeLabel(val))
+  draftTimeRange.value = null
+}
+
+function currentQuery(): AuditLogQueryParams {
+  const params: AuditLogQueryParams = {}
+  for (const tok of filterQuery.value.tokens) {
+    const val = tok.value.trim()
+    if (!val) continue
+    switch (tok.propertyKey) {
+      case undefined:
+      case '':
+        params.keyword = val
+        break
+      case 'category':
+        params.category = val
+        break
+      case 'operator_type':
+        params.operator_type = val
+        break
+      case 'operator_name':
+        params.operator_name = val
+        break
+      case 'target_type':
+        params.target_type = val
+        break
+      case 'target_id': {
+        const id = Number(val)
+        if (Number.isInteger(id) && id > 0) params.target_id = id
+        break
+      }
+      case 'result':
+        if (val === 'success' || val === 'fail') params.result = val
+        break
+      case 'time_range': {
+        const [st, et] = val.split('|')
+        if (st) params.start_time = new Date(st).toISOString()
+        if (et) params.end_time = endTimeISO(et)
+        break
+      }
+      case 'action':
+        params.action = val
+        break
+    }
   }
+  return params
 }
 
 async function load() {
@@ -89,16 +224,22 @@ function onFilterChange() {
 }
 
 function resetFilters() {
-  category.value = ''
-  keyword.value = ''
-  operatorType.value = ''
-  operatorName.value = ''
-  targetType.value = ''
-  result.value = ''
-  startTime.value = null
-  endTime.value = null
+  filterQuery.value = { tokens: [], operation: 'and' }
+  draftTimeRange.value = null
   page.value = 1
   load()
+}
+
+function upsertTokens(incoming: PropertyFilterToken[]) {
+  const next = [...filterQuery.value.tokens]
+  for (const tok of incoming) {
+    const key = tok.propertyKey || ''
+    const idx = next.findIndex((t) => (t.propertyKey || '') === key)
+    if (idx >= 0) next.splice(idx, 1, tok)
+    else next.push(tok)
+  }
+  filterQuery.value = { ...filterQuery.value, tokens: next }
+  onFilterChange()
 }
 
 // 「刷新」也回到第一页：否则新增日志会让后续页内容整体后移，看起来像数据错乱。
@@ -107,11 +248,34 @@ function refresh() {
   load()
 }
 
-// 按操作人筛选（点卡片上的邮箱即可）
+// 按操作人筛选（点表格上的邮箱即可追加/替换「操作人」Token）
 function filterByOperator(name?: string) {
   if (!name) return
-  operatorName.value = name
-  onFilterChange()
+  upsertTokens([{ propertyKey: 'operator_name', operator: '=', value: name, label: name }])
+}
+
+// 按目标筛选（点表格上的目标即可定位该对象的全部操作轨迹）
+function filterByTarget(row: AuditLog) {
+  if (!row.target_type) return
+  const tokens: PropertyFilterToken[] = [
+    {
+      propertyKey: 'target_type',
+      operator: '=',
+      value: row.target_type,
+      label: targetLabel(row.target_type),
+    },
+  ]
+  if (row.target_id && row.target_id > 0) {
+    tokens.push({
+      propertyKey: 'target_id',
+      operator: '=',
+      value: String(row.target_id),
+      label: row.target_name ? `${row.target_name} (#${row.target_id})` : `#${row.target_id}`,
+    })
+  } else if (row.target_name) {
+    tokens.push({ operator: ':', value: row.target_name })
+  }
+  upsertTokens(tokens)
 }
 
 async function doExport() {
@@ -186,18 +350,8 @@ const auditColumns: TableColumn[] = [
   { id: 'actions', header: '操作', width: '1%' },
 ]
 
-const hasFilters = computed(() =>
-  Boolean(
-    category.value ||
-      keyword.value.trim() ||
-      operatorType.value ||
-      operatorName.value ||
-      targetType.value ||
-      result.value ||
-      startTime.value ||
-      endTime.value,
-  ),
-)
+const hasFilters = computed(() => filterQuery.value.tokens.length > 0)
+const countText = computed(() => (total.value > 0 ? `共 ${total.value} 条` : ''))
 
 const emptyText = computed(() => (hasFilters.value ? '无符合条件的审计日志' : '暂无审计日志'))
 
@@ -228,6 +382,8 @@ const TARGET_LABELS: Record<string, string> = {
   notice: '公告',
   gift_card: '礼品卡',
   invitation: '邀请码',
+  backup: '备份',
+  media: '媒体文件',
 }
 function targetLabel(t?: string) {
   if (!t) return ''
@@ -270,65 +426,36 @@ function fmtTime(t: string) {
 <template>
   <CsPage>
     <CsToolbar>
-      <CsSelect v-model="category" placeholder="全部分类" clearable style="width: min(100%, 140px)" @change="onFilterChange">
-          <CsOption label="全部分类" value="" />
-          <CsOption label="服务器管理" value="servers" />
-          <CsOption label="用户管理" value="users" />
-          <CsOption label="财务套餐" value="billing" />
-          <CsOption label="入站证书" value="inbounds" />
-          <CsOption label="系统设置" value="settings" />
-          <CsOption label="身份认证" value="auth" />
-          <CsOption label="其他" value="other" />
-        </CsSelect>
-        <CsSelect v-model="operatorType" placeholder="操作人类型" clearable style="width: min(100%, 140px)" @change="onFilterChange">
-          <CsOption label="全部类型" value="" />
-          <CsOption label="管理员" value="admin" />
-          <CsOption label="普通用户" value="user" />
-          <CsOption label="系统任务" value="system" />
-        </CsSelect>
-        <CsSelect v-model="targetType" placeholder="目标类型" clearable style="width: min(100%, 140px)" @change="onFilterChange">
-          <CsOption label="全部目标" value="" />
-          <CsOption label="用户" value="user" />
-          <CsOption label="服务器" value="server" />
-          <CsOption label="入站" value="inbound" />
-          <CsOption label="套餐" value="plan" />
-          <CsOption label="订单" value="order" />
-          <CsOption label="证书" value="cert" />
-          <CsOption label="CA 证书" value="ca_cert" />
-          <CsOption label="权限组" value="permission_group" />
-          <CsOption label="接入点" value="access_point" />
-          <CsOption label="订阅模板" value="sub_template" />
-          <CsOption label="公告" value="notice" />
-          <CsOption label="礼品卡" value="gift_card" />
-          <CsOption label="邀请码" value="invitation" />
-        </CsSelect>
-        <CsSelect v-model="result" placeholder="结果" clearable style="width: min(100%, 120px)" @change="onFilterChange">
-          <CsOption label="全部结果" value="" />
-          <CsOption label="成功" value="success" />
-          <CsOption label="失败" value="fail" />
-        </CsSelect>
-        <CsDateRangePicker
-          v-model="timeRange"
-          show-time
-          placeholder="选择时间范围"
-          style="width: min(100%, 340px)"
-          @change="onFilterChange"
-        />
-        <CsInput
-          v-model="keyword"
-          placeholder="搜索操作内容 / 路径 / IP / 操作人 / 目标"
-          clearable
-          prefix-icon="search"
-          style="width: min(100%, 260px)"
-          @keyup.enter="onFilterChange"
-          @clear="onFilterChange"
-        />
-        <CsButton v-if="hasFilters" @click="resetFilters">重置</CsButton>
-        <CsButton icon-name="refresh" @click="refresh">刷新</CsButton>
+      <CsButton icon-name="refresh" @click="refresh">刷新</CsButton>
+      <template #actions>
         <CsButton icon-name="download" :loading="exporting" @click="doExport">导出</CsButton>
+      </template>
     </CsToolbar>
 
     <CsContainer header="系统审计日志">
+      <div class="audit-filter-bar">
+        <CsPropertyFilter
+          v-model:query="filterQuery"
+          :filtering-properties="filteringProperties"
+          :filtering-options="filteringOptions"
+          filtering-placeholder="按属性（分类、操作人、目标类型、时间范围、结果等）或关键词筛选"
+          :count-text="countText"
+          @change="onFilterChange"
+          @clear-all="resetFilters"
+        >
+          <template #custom-control="{ property, apply }">
+            <CsDateRangePicker
+              v-if="property.key === 'time_range'"
+              v-model="draftTimeRange"
+              show-time
+              placeholder="点击选择起止时间（支持快捷预设）"
+              style="width: 100%"
+              @change="(val) => onTimeRangePicked(val, apply)"
+            />
+          </template>
+        </CsPropertyFilter>
+      </div>
+
       <CsTable
         :wrap-lines="false"
         :items="rows"
@@ -367,11 +494,19 @@ function fmtTime(t: string) {
           </div>
         </template>
         <template #cell-target="{ row }">
-          <span v-if="row.row.target_type" :title="[targetLabel(row.row.target_type), row.row.target_name, row.row.target_id ? `#${row.row.target_id}` : ''].filter(Boolean).join(' ')">
-            {{ targetLabel(row.row.target_type) }}
-            <template v-if="row.row.target_name"> {{ row.row.target_name }}</template>
-            <span v-if="row.row.target_id" class="cell-mono cell-muted"> #{{ row.row.target_id }}</span>
-          </span>
+          <button
+            v-if="row.row.target_type"
+            type="button"
+            class="audit-target-btn"
+            :title="`按目标筛选：${[targetLabel(row.row.target_type), row.row.target_name, row.row.target_id ? `#${row.row.target_id}` : ''].filter(Boolean).join(' ')}`"
+            @click="filterByTarget(row.row)"
+          >
+            <span class="audit-target-type">{{ targetLabel(row.row.target_type) }}</span>
+            <template v-if="row.row.target_name">
+              <span class="audit-target-name">{{ row.row.target_name }}</span>
+            </template>
+            <span v-if="row.row.target_id" class="cell-mono cell-muted">#{{ row.row.target_id }}</span>
+          </button>
           <span v-else class="cell-muted">—</span>
         </template>
         <template #cell-result="{ row }">
@@ -440,6 +575,41 @@ function fmtTime(t: string) {
 </template>
 
 <style scoped lang="scss">
+.audit-filter-bar {
+  margin-block-end: 14px;
+}
+
+.audit-target-btn {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--color-text-body-default-b2us04);
+  cursor: pointer;
+  max-inline-size: 100%;
+  text-align: start;
+
+  &:hover .audit-target-name,
+  &:hover .audit-target-type {
+    color: var(--color-text-link-default-qabnuk);
+    text-decoration: underline;
+  }
+}
+
+.audit-target-type {
+  flex: 0 0 auto;
+  color: var(--color-text-body-secondary-66ygbb);
+}
+
+.audit-target-name {
+  color: var(--color-text-link-default-qabnuk);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .range-filter {
   display: flex;

@@ -495,3 +495,48 @@ func TestAuditSkipsReadOnlyServerCommands(t *testing.T) {
 	assert.NoError(t, db.Model(&models.AuditLog{}).Count(&n).Error)
 	assert.Equal(t, int64(1), n, "restart_xray 应正常写入审计")
 }
+
+// TestAuditEnrichesPermissionGroupSubTemplateName 权限组绑定订阅模板时自动补全模板名称到审计详情，
+// 模板不存在时静默跳过并保留原 sub_template_id。
+func TestAuditEnrichesPermissionGroupSubTemplateName(t *testing.T) {
+	db := setupAuditMWDB(t)
+	assert.NoError(t, db.AutoMigrate(&models.PermissionGroup{}, &models.SubTemplate{}))
+	pg := models.PermissionGroup{Name: "Pro"}
+	tpl := models.SubTemplate{Name: "标准模板", Content: "proxies:\n$PROXIES$\n"}
+	assert.NoError(t, db.Create(&pg).Error)
+	assert.NoError(t, db.Create(&tpl).Error)
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(Audit(db))
+	r.PUT("/api/v1/admin/permission-groups/:id/sub-template", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/permission-groups/1/sub-template", strings.NewReader(`{"sub_template_id":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(httptest.NewRecorder(), req)
+
+	reqMissing := httptest.NewRequest(http.MethodPut, "/api/v1/admin/permission-groups/1/sub-template", strings.NewReader(`{"sub_template_id":999}`))
+	reqMissing.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(httptest.NewRecorder(), reqMissing)
+
+	var logs []models.AuditLog
+	assert.NoError(t, db.Order("id ASC").Find(&logs).Error)
+	assert.Len(t, logs, 2)
+
+	var env1 map[string]any
+	assert.NoError(t, json.Unmarshal([]byte(logs[0].Detail), &env1))
+	body1, ok := env1["body"].(map[string]any)
+	assert.True(t, ok)
+	assert.Equal(t, "标准模板", body1["sub_template_name"])
+	assert.Equal(t, "Pro", logs[0].TargetName)
+
+	var env2 map[string]any
+	assert.NoError(t, json.Unmarshal([]byte(logs[1].Detail), &env2))
+	body2, ok := env2["body"].(map[string]any)
+	assert.True(t, ok)
+	_, hasName := body2["sub_template_name"]
+	assert.False(t, hasName)
+	assert.Equal(t, float64(999), body2["sub_template_id"])
+}

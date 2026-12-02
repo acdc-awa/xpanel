@@ -217,6 +217,10 @@ func (s *AutoRenewService) auditRenew(userID, planID uint64, orderNo, reason str
 		OperatorType: "system",
 		Action:       "auto_renew",
 		Category:     models.AuditCategory("auto_renew"),
+		TargetType:   "user",
+		TargetID:     userID,
+		TargetName:   s.userEmail(userID),
+		Status:       200,
 		Detail:       detail,
 	})
 }
@@ -233,8 +237,24 @@ func (s *AutoRenewService) auditClear(r expiredUser, reason string) {
 		OperatorType: "system",
 		Action:       "subscription_expired",
 		Category:     models.AuditCategory("subscription_expired"),
+		TargetType:   "user",
+		TargetID:     r.UserID,
+		TargetName:   s.userEmail(r.UserID),
+		Status:       200,
 		Detail:       detail,
 	})
+}
+
+// userEmail 用户邮箱展示名（含软删用户；查不到返回空）。
+func (s *AutoRenewService) userEmail(userID uint64) string {
+	if userID == 0 {
+		return ""
+	}
+	var u struct{ Email string }
+	if err := s.DB.Unscoped().Model(&models.User{}).Select("email").Where("id = ?", userID).Take(&u).Error; err != nil {
+		return ""
+	}
+	return u.Email
 }
 
 // planName 套餐展示名（查不到返回空，审计退化为只带编号）。

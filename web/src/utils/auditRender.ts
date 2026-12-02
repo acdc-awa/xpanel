@@ -582,11 +582,15 @@ function renderPermissionGroups(ctx: Ctx) {
       ctx.view.summary = buildSummary(ctx, '转为自定义订阅模板', nameOf(ctx))
     } else {
       const id = ctx.body['sub_template_id']
-      ctx.view.summary = buildSummary(
-        ctx,
-        '绑定订阅模板',
-        nameOf(ctx) + (typeof id === 'number' ? `（模板 #${id}）` : '')
-      )
+      const tplName = typeof ctx.body['sub_template_name'] === 'string' ? ctx.body['sub_template_name'].trim() : ''
+      const suffix = tplName ? `（模板「${tplName}」）` : typeof id === 'number' ? `（模板 #${id}）` : ''
+      ctx.view.summary = buildSummary(ctx, '绑定订阅模板', nameOf(ctx) + suffix)
+      if (tplName) {
+        ctx.view.fields.push({ label: '订阅模板', value: tplName })
+      }
+      if (typeof id === 'number') {
+        ctx.view.fields.push({ label: '模板 ID', value: `#${id}`, mono: true })
+      }
     }
     return
   }

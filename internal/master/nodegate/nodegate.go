@@ -1418,13 +1418,16 @@ func (h *Hub) raiseXrayAlarm(serverID uint64, prevState string, hb protocol.Hear
 		return
 	}
 	var action, detail string
+	var status int
 	switch {
 	case hb.XrayState == "failed":
 		action = "servers.xray_start_failed"
+		status = 500
 		detail = fmt.Sprintf("服务器「%s」(#%d) xray 连续 %d 次启动失败，已停止自动拉起：%s",
 			srv.Name, serverID, hb.XrayFailures, hb.XrayLastError)
 	case prevState == "failed" && hb.XrayState == "running":
 		action = "servers.xray_recovered"
+		status = 200
 		detail = fmt.Sprintf("服务器「%s」(#%d) xray 已恢复运行", srv.Name, serverID)
 	default:
 		return
@@ -1434,6 +1437,10 @@ func (h *Hub) raiseXrayAlarm(serverID uint64, prevState string, hb protocol.Hear
 		OperatorType: "system",
 		Action:       action,
 		Category:     models.AuditCategory(action),
+		TargetType:   "server",
+		TargetID:     srv.ID,
+		TargetName:   srv.Name,
+		Status:       status,
 		Detail:       detail,
 		CreatedAt:    time.Now(),
 	}).Error

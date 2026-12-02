@@ -15,7 +15,6 @@ import {
   CsSpinner,
   CsTable,
   CsToolbar,
-  CsTooltip,
   type TableColumn,
   type TableReorderDetail,
 } from '@acdc-awa/cloudscape-vue'
@@ -60,9 +59,9 @@ const desktopReorderEnabled = computed(() => !isMobile.value && !loading.value)
 
 const pgColumns: TableColumn[] = [
   { id: 'name', header: '权限组', minWidth: 150 },
-  { id: 'template', header: '订阅模板', width: 120 },
-  { id: 'aps', header: '包含接入点', minWidth: 220 },
-  { id: 'remark', header: '备注', minWidth: 120 },
+  { id: 'template', header: '订阅模板', width: 140 },
+  { id: 'aps', header: '包含接入点', width: 120 },
+  { id: 'remark', header: '备注', minWidth: 160 },
   { id: 'actions', header: '操作', width: 84 },
 ]
 
@@ -125,10 +124,6 @@ function openEdit(row: PermissionGroup) {
   void router.push({ name: 'admin.permission-group-edit', params: { id: row.id } })
 }
 
-function openAPEditor(row: PermissionGroup) {
-  void router.push({ name: 'admin.permission-group-edit', params: { id: row.id }, hash: '#access-points' })
-}
-
 // 订阅模板已独立成页；这里只做带目标组的跳转，编辑入口集中在「订阅与财务 · 订阅模板」
 function openTemplates(row: PermissionGroup) {
   router.push({ path: '/admin/sub-templates', query: { group: String(row.id) } })
@@ -145,16 +140,9 @@ function templateBadgeTone(row: PermissionGroup): 'info' | 'neutral' {
   return row.template_mode === 'bound' || row.template_source === 'custom' ? 'info' : 'neutral'
 }
 
-function visibleAPs(row: PermissionGroup): string[] {
-  return (row.access_point_names || []).slice(0, 3)
-}
-
-function extraAPCount(row: PermissionGroup): number {
-  return Math.max(0, (row.access_point_names?.length || 0) - 3)
-}
-
-function apFullTooltip(row: PermissionGroup): string {
-  return (row.access_point_names || []).map((n, i) => `${i + 1}. ${n}`).join('；')
+function apCount(row: PermissionGroup): number {
+  if (typeof row.access_point_count === 'number') return row.access_point_count
+  return row.access_point_ids?.length ?? row.access_point_names?.length ?? 0
 }
 </script>
 
@@ -208,21 +196,8 @@ function apFullTooltip(row: PermissionGroup): string {
         </template>
 
         <template #cell-aps="{ row }">
-          <div class="pg-aps">
-            <template v-if="row.access_point_names && row.access_point_names.length">
-              <span v-for="(name, idx) in visibleAPs(row)" :key="`${idx}-${name}`" class="soft-tag soft-tag--info">
-                {{ idx + 1 }}. {{ name }}
-              </span>
-              <CsTooltip v-if="extraAPCount(row) > 0" :content="apFullTooltip(row)">
-                <span class="soft-tag soft-tag--neutral pg-ap-more">+{{ extraAPCount(row) }}</span>
-              </CsTooltip>
-              <CsButton variant="inline-link" :wrap-text="false" @click="openAPEditor(row)">调整顺序</CsButton>
-            </template>
-            <template v-else>
-              <span class="pg-empty">暂无接入点</span>
-              <CsButton variant="inline-link" :wrap-text="false" @click="openAPEditor(row)">添加</CsButton>
-            </template>
-          </div>
+          <span v-if="apCount(row) > 0" class="pg-ap-count">{{ apCount(row) }} 个</span>
+          <span v-else class="pg-empty">暂无接入点</span>
         </template>
 
         <template #cell-remark="{ row }">
@@ -276,21 +251,8 @@ function apFullTooltip(row: PermissionGroup): string {
           <CsCardFacts>
             <CsCardFact v-if="row.remark" label="备注说明" :value="row.remark" full-width />
             <CsCardFact label="包含接入点" full-width>
-              <div class="pg-aps">
-                <template v-if="row.access_point_names && row.access_point_names.length">
-                  <span v-for="(name, idx) in visibleAPs(row)" :key="`${idx}-${name}`" class="soft-tag soft-tag--info">
-                    {{ idx + 1 }}. {{ name }}
-                  </span>
-                  <CsTooltip v-if="extraAPCount(row) > 0" :content="apFullTooltip(row)">
-                    <span class="soft-tag soft-tag--neutral pg-ap-more">+{{ extraAPCount(row) }}</span>
-                  </CsTooltip>
-                  <CsButton variant="inline-link" @click="openAPEditor(row)">调整顺序</CsButton>
-                </template>
-                <template v-else>
-                  <span class="pg-empty">暂无接入点</span>
-                  <CsButton variant="inline-link" @click="openAPEditor(row)">添加</CsButton>
-                </template>
-              </div>
+              <span v-if="apCount(row) > 0" class="pg-ap-count">{{ apCount(row) }} 个</span>
+              <span v-else class="pg-empty">暂无接入点</span>
             </CsCardFact>
           </CsCardFacts>
 
@@ -427,20 +389,9 @@ function apFullTooltip(row: PermissionGroup): string {
   line-height: 0;
 }
 
-.pg-aps {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.pg-table .pg-aps {
-  flex-wrap: nowrap;
-  white-space: nowrap;
-}
-
-.pg-ap-more {
-  cursor: help;
+.pg-ap-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
 }
 
 .pg-empty {

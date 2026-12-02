@@ -22,13 +22,17 @@ import {
 } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import {
+  bindPermissionGroupSubTemplate,
+  clearPermissionGroupSubTemplate,
   createPermissionGroup,
   deletePermissionGroup,
   getAccessPoints,
   getPermissionGroups,
+  getSubTemplates,
   setPermissionGroupAccessPoints,
   updatePermissionGroup,
   type PermissionGroup,
+  type SubTemplate,
 } from '@/api/admin'
 import type { UserAccessPoint } from '@/api/types'
 import { errMsg } from '@/api/http'
@@ -52,11 +56,61 @@ const form = reactive({
   name: '',
   remark: '',
 })
+const initialName = ref('')
+const initialRemark = ref('')
+
+const subTemplates = ref<SubTemplate[]>([])
+const selectedTemplateId = ref<number>(0)
+const initialTemplateId = ref<number>(0)
 
 const allAPs = ref<UserAccessPoint[]>([])
 const orderedApIds = ref<number[]>([])
 const initialApIds = ref<number[]>([])
 const selectedApId = ref<number | undefined>(undefined)
+
+const unboundOptionLabel = computed(() => {
+  if (initialTemplateId.value > 0) return '不绑定（转为自定义模板）'
+  if (isEdit.value && currentGroup.value?.template_source === 'custom') return '自定义模板（不绑定）'
+  return '不绑定（使用系统默认）'
+})
+
+const templateOptions = computed(() => {
+  const opts: { label: string; value: number }[] = [
+    { label: unboundOptionLabel.value, value: 0 },
+    ...subTemplates.value.map((t) => ({ label: t.name, value: t.id })),
+  ]
+  if (
+    initialTemplateId.value > 0 &&
+    !subTemplates.value.some((t) => t.id === initialTemplateId.value)
+  ) {
+    opts.splice(1, 0, {
+      label: currentGroup.value?.sub_template_name || `模板 #${initialTemplateId.value}`,
+      value: initialTemplateId.value,
+    })
+  }
+  return opts
+})
+
+const templateFieldDesc = computed(() => {
+  if (selectedTemplateId.value > 0) {
+    return '活引用模式：该权限组订阅将实时同步所选模板库内容，无需逐组维护。'
+  }
+  if (initialTemplateId.value > 0) {
+    return '保存后将解除绑定并保留当前模板内容为组内自定义副本，订阅输出不会跳变。'
+  }
+  if (isEdit.value && currentGroup.value?.template_source === 'custom') {
+    return '当前使用组内自定义模板；如需修改 YAML 正文，请点击右上角前往「订阅模板」页。'
+  }
+  return '未绑定时使用系统默认模板；也可以选择模板库条目建立活引用。'
+})
+
+function openSubTemplatesPage() {
+  if (isEdit.value) {
+    void router.push({ path: '/admin/sub-templates', query: { group: String(routeGroupId.value) } })
+  } else {
+    void router.push({ path: '/admin/sub-templates' })
+  }
+}
 
 interface OrderedApRow {
   id: number
@@ -127,8 +181,16 @@ async function loadData() {
         toast.error(errMsg(e, '加载接入点失败'))
       })
 
+    const tplPromise = getSubTemplates()
+      .then(({ data }) => {
+        if (data.code === 0) subTemplates.value = data.data
+      })
+      .catch((e) => {
+        toast.error(errMsg(e, '加载订阅模板库失败'))
+      })
+
     if (isEdit.value) {
-      const [{ data }] = await Promise.all([getPermissionGroups(), apPromise])
+      const [{ data }] = await Promise.all([getPermissionGroups(), apPromise, tplPromise])
       if (data.code !== 0) {
         toast.error(data.message)
         notFound.value = true
@@ -142,12 +204,21 @@ async function loadData() {
       currentGroup.value = found
       form.name = found.name
       form.remark = found.remark || ''
+      initialName.value = form.name
+      initialRemark.value = form.remark
+      const boundId = found.template_mode === 'bound' && found.sub_template_id ? found.sub_template_id : 0
+      selectedTemplateId.value = boundId
+      initialTemplateId.value = boundId
       orderedApIds.value = [...(found.access_point_ids || [])]
       initialApIds.value = [...orderedApIds.value]
     } else {
-      await apPromise
+      await Promise.all([apPromise, tplPromise])
       form.name = ''
       form.remark = ''
+      initialName.value = ''
+      initialRemark.value = ''
+      selectedTemplateId.value = 0
+      initialTemplateId.value = 0
       orderedApIds.value = []
       initialApIds.value = []
     }
@@ -192,33 +263,62 @@ function apListChanged(): boolean {
 }
 
 async function handleSubmit() {
-  if (!form.name.trim()) {
+  const trimmedName = form.name.trim()
+  if (!trimmedName) {
     toast.warning('请填写权限组名称')
     return
   }
   saving.value = true
   try {
     if (isEdit.value) {
-      const { data } = await updatePermissionGroup(routeGroupId.value, {
-        name: form.name.trim(),
-        remark: form.remark,
-      })
-      if (data.code !== 0) {
-        toast.error(data.message)
+      const basicChanged = trimmedName !== initialName.value || form.remark !== initialRemark.value
+      const tplChanged = selectedTemplateId.value !== initialTemplateId.value
+      const apsChanged = apListChanged()
+
+      if (!basicChanged && !tplChanged && !apsChanged) {
+        goBackToList()
         return
       }
-      if (apListChanged()) {
+
+      if (basicChanged) {
+        const { data } = await updatePermissionGroup(routeGroupId.value, {
+          name: trimmedName,
+          remark: form.remark,
+        })
+        if (data.code !== 0) {
+          toast.error(data.message)
+          return
+        }
+        initialName.value = trimmedName
+        initialRemark.value = form.remark
+      }
+
+      if (tplChanged) {
+        const tplRes =
+          selectedTemplateId.value > 0
+            ? await bindPermissionGroupSubTemplate(routeGroupId.value, selectedTemplateId.value)
+            : await clearPermissionGroupSubTemplate(routeGroupId.value)
+        if (tplRes.data.code !== 0) {
+          toast.error(tplRes.data.message || '订阅模板绑定保存失败')
+          return
+        }
+        initialTemplateId.value = selectedTemplateId.value
+      }
+
+      if (apsChanged) {
         const apRes = await setPermissionGroupAccessPoints(routeGroupId.value, orderedApIds.value)
         if (apRes.data.code !== 0) {
           toast.error(apRes.data.message || '基础信息已保存，但接入点顺序保存失败')
           return
         }
+        initialApIds.value = [...orderedApIds.value]
       }
+
       toast.success('权限组已更新')
       goBackToList()
     } else {
       const { data } = await createPermissionGroup({
-        name: form.name.trim(),
+        name: trimmedName,
         remark: form.remark,
       })
       if (data.code !== 0) {
@@ -226,6 +326,20 @@ async function handleSubmit() {
         return
       }
       const createdId = data.data?.group?.id
+      if (createdId && selectedTemplateId.value > 0) {
+        try {
+          const tplRes = await bindPermissionGroupSubTemplate(createdId, selectedTemplateId.value)
+          if (tplRes.data.code !== 0) {
+            toast.warning(tplRes.data.message || '权限组已创建，但订阅模板绑定失败，请重试')
+            void router.replace({ name: 'admin.permission-group-edit', params: { id: createdId } })
+            return
+          }
+        } catch (e) {
+          toast.warning(errMsg(e, '权限组已创建，但订阅模板绑定失败，请重试'))
+          void router.replace({ name: 'admin.permission-group-edit', params: { id: createdId } })
+          return
+        }
+      }
       if (createdId && orderedApIds.value.length > 0) {
         try {
           const apRes = await setPermissionGroupAccessPoints(createdId, orderedApIds.value)
@@ -318,7 +432,25 @@ async function handleDelete() {
           </CsSpaceBetween>
         </CsContainer>
 
-        <!-- 2. 组内接入点绑定与排序 -->
+        <!-- 2. 订阅模板绑定 -->
+        <CsContainer header="订阅模板">
+          <template #actions>
+            <CsButton variant="link" icon-name="external" :wrap-text="false" @click="openSubTemplatesPage">
+              前往订阅模板页编辑内容
+            </CsButton>
+          </template>
+          <CsFormField label="绑定模板" :description="templateFieldDesc">
+            <CsSelect
+              v-model="selectedTemplateId"
+              placeholder="选择要绑定的订阅模板"
+              filterable
+            >
+              <CsOption v-for="opt in templateOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+            </CsSelect>
+          </CsFormField>
+        </CsContainer>
+
+        <!-- 3. 组内接入点绑定与排序 -->
         <div id="access-points">
           <CsContainer
             header="包含接入点与优先级"
