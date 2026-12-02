@@ -129,7 +129,7 @@ const shareStrategyOptions = [
             :model-value="layerId || undefined"
             :options="layerOptions"
             :disabled="!serverId"
-            placeholder="选择对外层（直连请留空）"
+            placeholder="选择对外层（直连留空）"
             clearable
             style="flex: 1; min-width: 240px"
             @update:model-value="(v: any) => emit('update:layerId', Number(v || 0))"

@@ -1930,7 +1930,7 @@ watch(
           <CsContainer header="入站顶层字段">
             <div class="form-grid-2">
               <CsFormItem label="监听地址 (listen)">
-                <CsInput v-model="localListen" placeholder="默认 0.0.0.0，本地反代填 127.0.0.1" class="mono" />
+                <CsInput v-model="localListen" placeholder="默认 0.0.0.0" class="mono" />
               </CsFormItem>
 
               <CsFormItem label="端口 (port)">
@@ -1938,7 +1938,7 @@ watch(
               </CsFormItem>
 
               <CsFormItem label="唯一标识 (tag)">
-                <CsInput v-model="localTag" placeholder="如 Tokyo-01-VLESS" />
+                <CsInput v-model="localTag" placeholder="入站标识，如 Tokyo-VLESS" />
               </CsFormItem>
 
               <CsFormItem label="协议 (protocol)">
@@ -1955,7 +1955,7 @@ watch(
           <CsContainer header="备注与计费策略">
             <div class="form-grid-2">
               <CsFormItem label="备注 (Remark)" style="grid-column: 1 / -1">
-                <CsInput v-model="localRemark" placeholder="如 深圳专线入口 / 办公内网" />
+                <CsInput v-model="localRemark" placeholder="备注（选填）" />
               </CsFormItem>
 
               <CsFormItem label="流量倍率">
@@ -1974,7 +1974,7 @@ watch(
                 <CsDatePicker
                   v-model="localExpiryTime"
                   type="datetime"
-                  placeholder="留空为永久有效"
+                  placeholder="留空永不过期"
                   style="width: 100%"
                   value-format="YYYY-MM-DDTHH:mm:ssZ"
                 />
@@ -2216,11 +2216,11 @@ watch(
         对外接入层定义订阅对外 Host / 端口 / 安全层，创建后将绑定至当前入站。
       </div>
       <CsFormItem label="层名称" required>
-        <CsInput v-model="layerQuickForm.name" placeholder="如 HK 443 反代层" />
+        <CsInput v-model="layerQuickForm.name" placeholder="对外层名称" />
       </CsFormItem>
       <div class="layer-host-grid">
         <CsFormItem label="对外 Host" required>
-          <CsInput v-model="layerQuickForm.host" placeholder="域名或 IP，如 hk.edge.example.com" />
+          <CsInput v-model="layerQuickForm.host" placeholder="域名或 IP" />
         </CsFormItem>
         <CsFormItem label="对外端口">
           <CsInputNumber v-model="layerQuickForm.port" :min="1" :max="65535" style="width: 100%" class="mono" />

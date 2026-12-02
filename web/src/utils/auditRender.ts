@@ -956,6 +956,7 @@ export function getActionMeta(action: string, method = '', detail = ''): ActionM
     act.startsWith('notices') ||
     act.startsWith('notice.') ||
     act.startsWith('backup') ||
+    act.startsWith('media') ||
     act.startsWith('topology') ||
     act.startsWith('data') ||
     act.startsWith('update') ||
@@ -968,6 +969,11 @@ export function getActionMeta(action: string, method = '', detail = ''): ActionM
     else if (act.startsWith('notices') || act.startsWith('notice.')) {
       if (act.endsWith('.toggle')) title = '切换公告状态'
       else title = isDel ? '删除系统公告' : '发布/编辑系统公告'
+    } else if (act.startsWith('media')) {
+      if (act === 'media.upload') title = '上传媒体文件'
+      else if (isDel) title = '删除媒体文件'
+      else if (method === 'PATCH' || act.startsWith('media.')) title = '重命名媒体文件'
+      else title = '媒体库操作'
     } else if (act.startsWith('backup.create') || act === 'backup') title = '创建数据备份'
     else if (act.startsWith('backup.upload')) title = '上传备份文件'
     else if (act.startsWith('backup.restore')) title = '恢复数据备份'

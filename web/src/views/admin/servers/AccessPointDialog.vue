@@ -312,7 +312,7 @@ async function handleDelete() {
               接入点 Tag 名称
               <TipIcon content="连接配置沿拓扑链路从上游入站自动继承，下方可对个别项高级覆写。" />
             </template>
-            <CsInput v-model="form.name" placeholder="如 🇭🇰 香港直连 01, 🇨🇳 广州移动 BGP" />
+            <CsInput v-model="form.name" placeholder="如 香港直连 01" />
           </CsFormItem>
           <CsFormItem label="启用状态">
             <div class="control-cell">
@@ -327,7 +327,7 @@ async function handleDelete() {
             :options="groupOptions"
             multiple
             collapse-tags
-            placeholder="请勾选可见的权限组"
+            placeholder="选择可见权限组"
             aria-label="开放权限组"
             @change="onPermissionGroupsChange"
           />
@@ -350,7 +350,7 @@ async function handleDelete() {
                 <CsSelect
                   :model-value="targetServerId"
                   :options="serverOptions"
-                  placeholder="选择 Xray 服务器"
+                  placeholder="选择服务器"
                   aria-label="目标落地服务器"
                   @change="onTargetServerChange"
                 />
@@ -396,7 +396,7 @@ async function handleDelete() {
         </CsContainer>
 
         <CsFormItem label="备注说明">
-          <CsInput v-model="form.remark" placeholder="选填，如 VIP 专享入口" />
+          <CsInput v-model="form.remark" placeholder="备注（选填）" />
         </CsFormItem>
       </CsSpaceBetween>
     </CsForm>

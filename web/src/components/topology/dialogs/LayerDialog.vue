@@ -110,7 +110,7 @@ function requestDelete() {
             层名称
             <TipIcon content="挂载到本层的入站在订阅中统一使用本层的 host / port / 安全层；未挂层的入站沿用自身分享地址。" />
           </template>
-          <CsInput v-model="form.name" placeholder="如 HK 443 反代层" />
+          <CsInput v-model="form.name" placeholder="对外层名称" />
         </CsFormItem>
         <CsFormItem label="对外安全层">
           <CsSelect v-model="form.security" :options="SECURITY_OPTIONS" />
@@ -119,7 +119,7 @@ function requestDelete() {
 
       <div class="dlg-grid dlg-grid-2-1">
         <CsFormItem label="对外 Host" required>
-          <CsInput v-model="form.host" placeholder="域名或 IP，如 hk.edge.example.com" />
+          <CsInput v-model="form.host" placeholder="域名或 IP" />
         </CsFormItem>
         <CsFormItem label="对外 Port">
           <CsInputNumber v-model="form.port" :min="1" :max="65535" />
@@ -127,7 +127,7 @@ function requestDelete() {
       </div>
 
       <CsFormItem label="备注说明">
-        <CsInput v-model="form.remark" placeholder="选填，如 Caddy 前置 / CDN / 直连域名" />
+        <CsInput v-model="form.remark" placeholder="备注（选填）" />
       </CsFormItem>
     </CsForm>
 

@@ -396,20 +396,20 @@ watch(
         <CsContainer header="基础信息" fit-height>
           <CsSpaceBetween size="m">
             <CsFormField label="服务器名称" required :error-text="errors.name" stretch>
-              <CsInput v-model="form.name" placeholder="如 Tokyo-01 / 广州移动 BGP" autocomplete="off" />
+              <CsInput v-model="form.name" placeholder="如 Tokyo-01" autocomplete="off" />
             </CsFormField>
 
             <CsFormField label="主机地址 / 域名" required :error-text="errors.host" stretch>
-              <CsInput v-model="form.host" placeholder="如 tokyo01.example.com / 120.232.x.x" autocomplete="off" />
+              <CsInput v-model="form.host" placeholder="域名或 IP" autocomplete="off" />
             </CsFormField>
 
             <CsColumnLayout :columns="2">
               <CsFormField label="地区位置" stretch>
-                <CsInput v-model="form.location" placeholder="如 日本 / 广州（选填）" />
+                <CsInput v-model="form.location" placeholder="地区（选填）" />
               </CsFormField>
 
               <CsFormField label="管理备注" stretch>
-                <CsInput v-model="form.remark" placeholder="仅管理员可见（选填）" />
+                <CsInput v-model="form.remark" placeholder="管理员备注（选填）" />
               </CsFormField>
             </CsColumnLayout>
 
@@ -428,7 +428,7 @@ watch(
             >
               <CsInput
                 v-model="form.public_name"
-                placeholder="如 香港 BGP 01"
+                placeholder="展示名称（选填）"
                 clearable
               />
             </CsFormField>
@@ -464,7 +464,7 @@ watch(
 
             <CsColumnLayout :columns="2">
               <CsFormField label="续费价格" stretch>
-                <CsInput v-model="form.price" placeholder="如 ¥35.00 / $24.99" clearable />
+                <CsInput v-model="form.price" placeholder="采购价格（选填）" clearable />
               </CsFormField>
               <CsFormField label="流量重置周期" stretch>
                 <CsSelect
@@ -495,7 +495,7 @@ watch(
             </CsColumnLayout>
 
             <CsFormField label="IDC 控制台地址" stretch>
-              <CsInput v-model="form.idc_address" placeholder="控制台网址，如 https://..." clearable />
+              <CsInput v-model="form.idc_address" placeholder="https://..." clearable />
             </CsFormField>
 
             <CsExpandableSection

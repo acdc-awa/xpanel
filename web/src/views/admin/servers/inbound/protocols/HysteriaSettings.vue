@@ -131,7 +131,7 @@ const errors = computed(() => validateHysteriaSettings(props.modelValue))
               :model-value="modelValue.masquerade.content"
               type="textarea"
               :rows="3"
-              placeholder="例如一段 HTML"
+              placeholder="HTML 响应内容"
               class="mono"
               @update:model-value="(v: string) => updateMasq('content', v)"
             />

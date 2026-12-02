@@ -248,7 +248,7 @@ async function handleDelete() {
               v-model="formServerId"
               :options="serverOptions"
               filterable
-              placeholder="请选择要绑定入站的服务器"
+              placeholder="选择服务器"
             />
           </CsFormField>
         </CsContainer>

@@ -66,7 +66,7 @@ const subscribeUrl = computed(() => {
 
 const mihomoSchemeUrl = computed(() => {
   if (!subscribeUrl.value) return ''
-  return `clash://install-config?url=${encodeURIComponent(subscribeUrl.value)}&name=${encodeURIComponent('XrayPanel')}`
+  return `clash://install-config?url=${encodeURIComponent(subscribeUrl.value)}&name=${encodeURIComponent('XPanel')}`
 })
 
 async function refreshQr() {

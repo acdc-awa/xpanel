@@ -1011,14 +1011,14 @@ async function save() {
                     站点名称
                     <TipIcon content="用于浏览器页面标题、系统邮件及订阅默认文件名前缀" />
                   </template>
-                  <CsInput v-model="form.site.app_name" placeholder="例如：星云机场" :maxlength="64" />
+                  <CsInput v-model="form.site.app_name" :maxlength="64" />
                 </CsFormItem>
                 <CsFormItem>
                   <template #label>
                     站点描述
                     <TipIcon content="站点的副标题或一句话描述，展示在登录认证页与页脚" />
                   </template>
-                  <CsInput v-model="form.site.app_description" placeholder="一句话描述站点" :maxlength="200" />
+                  <CsInput v-model="form.site.app_description" placeholder="站点副标题或简介（选填）" :maxlength="200" />
                 </CsFormItem>
               </div>
 
@@ -1096,7 +1096,7 @@ async function save() {
                     <div class="preview-logo-box">
                       <img v-if="form.site.logo" :src="form.site.logo" class="p-logo-img" alt="logo" />
                       <span v-else class="p-logo-mark">X</span>
-                      <span class="p-title">{{ form.site.app_name || 'Xray 管理面板' }}</span>
+                      <span class="p-title">{{ form.site.app_name || 'XPanel' }}</span>
                     </div>
                   </div>
 
@@ -1106,7 +1106,7 @@ async function save() {
                     <div class="preview-logo-box">
                       <img v-if="form.site.logo" :src="form.site.logo" class="p-logo-img" alt="logo" />
                       <span v-else class="p-logo-mark">X</span>
-                      <span class="p-title">{{ form.site.app_name || 'XrayPanel' }}</span>
+                      <span class="p-title">{{ form.site.app_name || 'XPanel' }}</span>
                     </div>
                   </div>
 
@@ -1117,8 +1117,8 @@ async function save() {
                       <img v-if="form.site.logo" :src="form.site.logo" class="p-auth-img" alt="logo" />
                       <span v-else class="p-auth-logo">X</span>
                       <div>
-                        <div class="p-auth-title">{{ form.site.app_name || 'Xray 面板' }}</div>
-                        <div class="p-auth-sub">{{ form.site.app_description || '订阅与节点管理平台' }}</div>
+                        <div class="p-auth-title">{{ form.site.app_name || 'XPanel' }}</div>
+                        <div class="p-auth-sub">{{ form.site.app_description || '现代代理管理平台' }}</div>
                       </div>
                     </div>
                   </div>
@@ -1191,7 +1191,7 @@ async function save() {
                     订阅入口路径
                     <TipIcon content="订阅端口唯一入口路径（支持 /path/:token 与 ?token=xxx），其余路径一律按下方拒绝码返回。保存后订阅服务自动重载。" />
                   </template>
-                  <CsInput v-model="form.site.subscribe_path" placeholder="如 /sub 或 /mysub（默认 /sub）" clearable />
+                  <CsInput v-model="form.site.subscribe_path" placeholder="默认 /sub" clearable />
                 </CsFormItem>
 
                 <CsFormItem>
@@ -1210,7 +1210,7 @@ async function save() {
                     订阅配置标题
                     <TipIcon content="Clash/Sing-box 等客户端显示的订阅配置文件名（Content-Disposition filename 响应头）。留空回退站点名称，仍为空时兜底 xray；引号/反斜杠/换行会被自动剥离。" />
                   </template>
-                  <CsInput v-model="form.site.sub_profile_title" placeholder="留空则使用站点名称（app_name）" clearable :maxlength="64" />
+                  <CsInput v-model="form.site.sub_profile_title" placeholder="留空使用站点名称" clearable :maxlength="64" />
                 </CsFormItem>
 
                 <CsFormItem>
@@ -1270,7 +1270,7 @@ async function save() {
                 </template>
                 <CsInput
                   v-model="form.site.sub_blocked_ua"
-                  placeholder="如 scan,exploit,badbot（英文逗号分隔，命中即拦截）"
+                  placeholder="英文逗号分隔，命中即拦截"
                   clearable
                 />
               </CsFormItem>
@@ -1352,7 +1352,7 @@ async function save() {
                   Turnstile Site Key
                   <TipIcon content="从 Cloudflare 控制台 Turnstile 站点获取的公开前端密钥。" />
                 </template>
-                <CsInput v-model="form.captcha.turnstile_site_key" placeholder="0x4A...（Cloudflare 控制台获取）" />
+                <CsInput v-model="form.captcha.turnstile_site_key" placeholder="0x4A..." />
               </CsFormItem>
               <CsFormItem>
                 <template #label>

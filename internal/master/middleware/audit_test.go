@@ -429,6 +429,9 @@ func TestAuditSkipsPreviewRoutes(t *testing.T) {
 	r.PUT("/api/v1/admin/plans/order", handler)
 	r.PUT("/api/v1/admin/plans/:id", handler)
 	r.PUT("/api/v1/admin/topology-layout", handler)
+	r.POST("/api/v1/admin/notifications/read-all", handler)
+	r.POST("/api/v1/admin/notifications/clear-read", handler)
+	r.POST("/api/v1/admin/notifications/:key/read", handler)
 	r.DELETE("/api/v1/admin/notifications/:key", handler)
 
 	fire := func(method, path string) {
@@ -440,6 +443,9 @@ func TestAuditSkipsPreviewRoutes(t *testing.T) {
 	fire(http.MethodPost, "/api/v1/admin/permission-groups/7/preview-template")
 	fire(http.MethodPut, "/api/v1/admin/plans/order")
 	fire(http.MethodPut, "/api/v1/admin/topology-layout")
+	fire(http.MethodPost, "/api/v1/admin/notifications/read-all")
+	fire(http.MethodPost, "/api/v1/admin/notifications/clear-read")
+	fire(http.MethodPost, "/api/v1/admin/notifications/vps_expire/read")
 	fire(http.MethodDelete, "/api/v1/admin/notifications/vps_expire")
 	var n int64
 	assert.NoError(t, db.Model(&models.AuditLog{}).Count(&n).Error)
@@ -458,4 +464,34 @@ func TestAuditSkipsPreviewRoutes(t *testing.T) {
 	var log2 models.AuditLog
 	assert.NoError(t, db.Order("id DESC").First(&log2).Error)
 	assert.Equal(t, "plans.:id", log2.Action)
+}
+
+// TestAuditSkipsReadOnlyServerCommands 只读服务器指令（get_status / get_logs）不写审计，
+// 控制指令（push_config / restart_xray）照常记录。
+func TestAuditSkipsReadOnlyServerCommands(t *testing.T) {
+	db := setupAuditMWDB(t)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(Audit(db))
+	handler := func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) }
+	r.POST("/api/v1/admin/servers/command", handler)
+	r.POST("/api/v1/admin/servers/:id/command", handler)
+
+	fire := func(path, body string) {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(httptest.NewRecorder(), req)
+	}
+
+	fire("/api/v1/admin/servers/command", `{"ids":[1],"type":"get_status"}`)
+	fire("/api/v1/admin/servers/1/command", `{"type":"get_status"}`)
+	fire("/api/v1/admin/servers/1/command", `{"type":"get_logs","lines":100}`)
+
+	var n int64
+	assert.NoError(t, db.Model(&models.AuditLog{}).Count(&n).Error)
+	assert.Equal(t, int64(0), n, "get_status / get_logs 不应写入审计")
+
+	fire("/api/v1/admin/servers/1/command", `{"type":"restart_xray"}`)
+	assert.NoError(t, db.Model(&models.AuditLog{}).Count(&n).Error)
+	assert.Equal(t, int64(1), n, "restart_xray 应正常写入审计")
 }

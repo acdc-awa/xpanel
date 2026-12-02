@@ -310,10 +310,10 @@ async function handleDelete() {
         <CsContainer header="基础信息">
           <CsSpaceBetween size="m">
             <CsFormField label="名称">
-              <CsInput v-model="form.name" placeholder="如 VIP 1 / 基础套餐组" />
+              <CsInput v-model="form.name" placeholder="权限组名称" />
             </CsFormField>
             <CsFormField label="备注说明">
-              <CsInput v-model="form.remark" placeholder="选填，如 普通节点权限组" />
+              <CsInput v-model="form.remark" placeholder="备注（选填）" />
             </CsFormField>
           </CsSpaceBetween>
         </CsContainer>

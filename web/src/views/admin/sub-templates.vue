@@ -779,7 +779,7 @@ async function saveAsFromEditor() {
                   v-model="templateCode"
                   height="460px"
                   resizable
-                  placeholder="留空则使用系统内置默认模板。填写后将在 proxies 和 proxy-groups 处按占位符注入该权限组的节点。"
+                  placeholder="留空使用内置默认模板"
                   @lint="(e, w) => { groupLint.errors = e; groupLint.warnings = w }"
                 />
                 <CsAlert
@@ -922,7 +922,7 @@ async function saveAsFromEditor() {
                   v-model="libForm.name"
                   :maxlength="64"
                   show-word-limit
-                  placeholder="如 通用精简模板 / 流媒体分流模板"
+                  placeholder="模板名称"
                   style="width: min(100%, 280px)"
                 />
               </div>
@@ -936,7 +936,7 @@ async function saveAsFromEditor() {
               v-model="libForm.content"
               height="460px"
               resizable
-              placeholder="留空则使用系统内置默认模板"
+              placeholder="留空使用内置默认模板"
               @lint="(e, w) => { libLint.errors = e; libLint.warnings = w }"
             />
             <CsAlert

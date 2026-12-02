@@ -5,8 +5,8 @@ let inflightConfigPromise: Promise<void> | null = null
 
 export const useSiteStore = defineStore('site', {
   state: () => ({
-    appName: window.__PANEL_SETTINGS__?.app_name || 'XrayPanel',
-    appDescription: window.__PANEL_SETTINGS__?.app_description || '订阅与节点管理平台',
+    appName: window.__PANEL_SETTINGS__?.app_name || 'XPanel',
+    appDescription: window.__PANEL_SETTINGS__?.app_description || '现代代理管理平台',
     logo: window.__PANEL_SETTINGS__?.logo || '',
     favicon: window.__PANEL_SETTINGS__?.favicon || '',
     stopRegister: window.__PANEL_SETTINGS__?.stop_register === '1',
@@ -52,8 +52,8 @@ export const useSiteStore = defineStore('site', {
     },
 
     applyConfig(cfg: Partial<PublicConfig>) {
-      if (cfg.app_name !== undefined) this.appName = cfg.app_name || 'XrayPanel'
-      if (cfg.app_description !== undefined) this.appDescription = cfg.app_description || '订阅与节点管理平台'
+      if (cfg.app_name !== undefined) this.appName = cfg.app_name || 'XPanel'
+      if (cfg.app_description !== undefined) this.appDescription = cfg.app_description || '现代代理管理平台'
       if (cfg.logo !== undefined) this.logo = cfg.logo || ''
       if (cfg.favicon !== undefined) this.favicon = cfg.favicon || ''
       if (cfg.stop_register !== undefined) this.stopRegister = !!cfg.stop_register

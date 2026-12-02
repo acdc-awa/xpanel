@@ -352,7 +352,7 @@ function isMutedRow(row: GiftCard) {
     <CsModal v-model:visible="createOpen" header="批量生成礼品卡" size="small" scrollable :close-on-click-overlay="false">
       <CsForm label-position="top">
         <CsFormItem label="批次名称 / 备注">
-          <CsInput v-model="createForm.name" placeholder="如 新年促销50元礼品卡" />
+          <CsInput v-model="createForm.name" placeholder="礼品卡批次名称" />
         </CsFormItem>
         <div class="form-grid-2">
           <CsFormItem label="生成数量（张）">

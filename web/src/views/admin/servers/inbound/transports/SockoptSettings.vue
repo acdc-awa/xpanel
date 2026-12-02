@@ -58,7 +58,7 @@ const tproxyOptions = [
           :options="congestionOptions"
           filterable
           allow-create
-          placeholder="例如 bbr / cubic"
+          placeholder="如 bbr / cubic"
           style="width: 100%"
           clearable
           @update:model-value="(v: any) => updateField('tcp_congestion', String(v))"
@@ -82,7 +82,7 @@ const tproxyOptions = [
             :min="1"
             :max="2147483647"
             :step="64"
-            placeholder="队列上限(默认256)"
+            placeholder="默认 256"
             style="width: 160px"
             class="mono"
             @update:model-value="(v: number | null) => updateField('tcp_fast_open_qlen', v ? v : undefined)"
@@ -148,7 +148,7 @@ const tproxyOptions = [
           :min="0"
           :max="3600000"
           :step="1000"
-          placeholder="单位毫秒，如 10000"
+          placeholder="毫秒，如 10000"
           style="width: 100%"
           class="mono"
           @update:model-value="(v: number | null) => updateField('tcp_user_timeout', v ? v : undefined)"

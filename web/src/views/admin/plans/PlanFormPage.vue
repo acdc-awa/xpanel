@@ -240,7 +240,7 @@ async function handleSubmit() {
         <CsContainer header="基本信息与配额">
           <CsSpaceBetween size="m">
             <CsFormField label="套餐名称">
-              <CsInput v-model="form.name" placeholder="如 月付 200G" />
+              <CsInput v-model="form.name" placeholder="套餐名称" />
             </CsFormField>
 
             <CsColumnLayout :columns="3">
@@ -273,7 +273,7 @@ async function handleSubmit() {
             :height="280"
             :show-table-picker="false"
             :renderer="renderPlanPreview"
-            placeholder="支持 # 标题、**加粗**、~~删除线~~、<u>下划线</u> 与列表"
+            placeholder="支持 Markdown 语法"
           >
             <template #toolbar-extra="{ insert }">
               <button

@@ -711,7 +711,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
         </CsFormItem>
         <div class="form-grid-2">
           <CsFormItem label="组织名称 (O)">
-            <CsInput v-model="issueForm.organization" placeholder="选填，如 Internal Nodes" />
+            <CsInput v-model="issueForm.organization" placeholder="组织名称（选填）" />
           </CsFormItem>
           <CsFormItem label="有效天数">
             <CsInputNumber v-model="issueForm.valid_days" :min="1" :max="36500" style="width: 100%" />
@@ -738,7 +738,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
       <CsForm label-position="top">
         <div class="form-grid-2">
           <CsFormItem label="域名 / 服务器标识 (CN)" required>
-            <CsInput v-model="ssForm.domain" placeholder="如 relay-jp-01 或 relay.example.com" />
+            <CsInput v-model="ssForm.domain" placeholder="域名或节点标识" />
           </CsFormItem>
           <CsFormItem label="密钥算法">
             <CsSelect v-model="ssForm.key_type" :options="keyTypeOptions" style="width: 100%" />
@@ -778,11 +778,11 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
     >
       <CsForm label-position="top">
         <CsFormItem label="CA 标识名称（唯一）" required>
-          <CsInput v-model="genCAForm.name" placeholder="如 root-ca-prod 或 internal-cluster-ca" />
+          <CsInput v-model="genCAForm.name" placeholder="CA 标识，如 root-ca" />
         </CsFormItem>
         <div class="form-grid-2">
           <CsFormItem label="通用名称 (CN)">
-            <CsInput v-model="genCAForm.common_name" placeholder="如 Internal Cluster Root CA" />
+            <CsInput v-model="genCAForm.common_name" placeholder="CA 显示名称" />
           </CsFormItem>
           <CsFormItem label="密钥算法">
             <CsSelect v-model="genCAForm.key_type" :options="keyTypeOptions" style="width: 100%" />
@@ -790,7 +790,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
         </div>
         <div class="form-grid-3">
           <CsFormItem label="组织名称 (O)">
-            <CsInput v-model="genCAForm.organization" placeholder="选填，如 XPanel Cluster" />
+            <CsInput v-model="genCAForm.organization" placeholder="组织名称（选填）" />
           </CsFormItem>
           <CsFormItem label="国家代码 (C)">
             <CsInput v-model="genCAForm.country" placeholder="如 CN" :maxlength="2" />
@@ -819,7 +819,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
     >
       <CsForm label-position="top">
         <CsFormItem label="CA 标识名称（唯一）" required>
-          <CsInput v-model="importCAForm.name" placeholder="如 custom-org-ca" />
+          <CsInput v-model="importCAForm.name" placeholder="CA 标识" />
         </CsFormItem>
         <CsFormItem label="CA 根证书 PEM" required>
           <CsInput

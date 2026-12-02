@@ -79,7 +79,7 @@ const bbrProfileOptions = [
         <CsFormItem v-if="modelValue.obfs_type !== 'none'" label="混淆密码 (obfs-password)">
           <CsInput
             :model-value="modelValue.obfs_password"
-            placeholder="必填，客户端需完全一致"
+            placeholder="必填，需与客户端一致"
             class="mono"
             @update:model-value="(v: string) => updateField('obfs_password', v)"
           />
@@ -128,7 +128,7 @@ const bbrProfileOptions = [
           </template>
           <CsInput
             :model-value="modelValue.bw_up"
-            placeholder="如 100 mbps，留空不限制"
+            placeholder="如 100 mbps（留空不限）"
             class="mono"
             @update:model-value="(v: string) => updateField('bw_up', v)"
           />
@@ -141,7 +141,7 @@ const bbrProfileOptions = [
           </template>
           <CsInput
             :model-value="modelValue.bw_down"
-            placeholder="如 100 mbps，留空不限制"
+            placeholder="如 100 mbps（留空不限）"
             class="mono"
             @update:model-value="(v: string) => updateField('bw_down', v)"
           />

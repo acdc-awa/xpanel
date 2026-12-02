@@ -34,6 +34,9 @@ var auditNoiseActions = []string{
 	"plans.order",
 	"servers.order",
 	"permission-groups.order",
+	"notifications.read-all",
+	"notifications.clear-read",
+	"notifications.:key.read",
 	"notifications.:key",
 	"permission-groups.:id.preview-template",
 	"xray.preview-config",
@@ -51,15 +54,54 @@ func PurgeAuditNoise(db *gorm.DB) error {
 	if db == nil || !db.Migrator().HasTable(&AuditLog{}) || !db.Migrator().HasTable(&Setting{}) {
 		return nil
 	}
-	if readSettingValue(db, auditNoisePurgeKey) == "1" {
+	ver := readSettingValue(db, auditNoisePurgeKey)
+	if ver == "3" {
 		return nil
 	}
-	res := db.Where("action IN ?", auditNoiseActions).Delete(&AuditLog{})
-	if res.Error != nil {
-		log.Printf("[audit] 历史噪音清理失败（下次启动重试）：%v", res.Error)
-		return nil // 非致命：检索质量优化，不影响正确性
+
+	var deleted int64
+	if ver == "" {
+		res := db.Where("action IN ?", auditNoiseActions).Delete(&AuditLog{})
+		if res.Error != nil {
+			log.Printf("[audit] 历史噪音清理失败（下次启动重试）：%v", res.Error)
+			return nil // 非致命：检索质量优化，不影响正确性
+		}
+		deleted += res.RowsAffected
+	} else {
+		// v3：补删之前遗漏的通知已读/清除已读 UI 状态行。
+		resNotif := db.Where("action IN ?", []string{
+			"notifications.read-all",
+			"notifications.clear-read",
+			"notifications.:key.read",
+		}).Delete(&AuditLog{})
+		if resNotif.Error != nil {
+			log.Printf("[audit] 历史通知状态噪音清理失败（下次启动重试）：%v", resNotif.Error)
+			return nil
+		}
+		deleted += resNotif.RowsAffected
 	}
-	deleted := res.RowsAffected
+
+	if ver == "" || ver == "1" {
+		// v2：清理历史只读服务器指令（get_status / get_logs）并回填 media* 分类归属。
+		resCmd := db.Where(
+			"action IN ? AND (detail LIKE ? OR detail LIKE ?)",
+			[]string{"servers.command", "servers.:id.command"},
+			`%"type":"get_status"%`,
+			`%"type":"get_logs"%`,
+		).Delete(&AuditLog{})
+		if resCmd.Error != nil {
+			log.Printf("[audit] 历史只读指令清理失败（下次启动重试）：%v", resCmd.Error)
+			return nil
+		}
+		deleted += resCmd.RowsAffected
+
+		if err := db.Model(&AuditLog{}).
+			Where("action LIKE ? AND (category = ? OR category = '' OR category IS NULL)", "media%", AuditCategoryOther).
+			Update("category", AuditCategorySettings).Error; err != nil {
+			log.Printf("[audit] 回填媒体库审计分类失败（下次启动重试）：%v", err)
+			return nil
+		}
+	}
 
 	// 只有真删了行才留自述行：全新库 / 已清过的库不该在审计列表里凭空多一条「清理了 0 条」。
 	if deleted > 0 {
@@ -67,7 +109,7 @@ func PurgeAuditNoise(db *gorm.DB) error {
 			"v":       2,
 			"message": "清理历史审计噪音",
 			"rows":    deleted,
-			"actions": auditNoiseActions,
+			"actions": append(append([]string{}, auditNoiseActions...), "servers.command(get_status/get_logs)"),
 		})
 		if err := db.Create(&AuditLog{
 			OperatorType: "system",
@@ -81,7 +123,7 @@ func PurgeAuditNoise(db *gorm.DB) error {
 			log.Printf("[audit] 写入清理记录失败：%v", err)
 		}
 	}
-	if err := upsertSetting(db, auditNoisePurgeKey, "1"); err != nil {
+	if err := upsertSetting(db, auditNoisePurgeKey, "3"); err != nil {
 		log.Printf("[audit] 写清理标记失败（下次启动会重试，幂等）：%v", err)
 		return nil
 	}

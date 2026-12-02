@@ -599,6 +599,21 @@ func itoa(n int) string {
 //
 // 这类条目光进不出、数量却会随管理员操作线性增长，把真正的配置变更埋掉。
 // **按 FullPath 精确匹配**：/plans/order 被跳过不影响 /plans/:id。
+// 跳过只读类服务器指令：/servers/command 与 /servers/:id/command 为复用端点，
+// 仅对 get_status / get_logs 跳过，push_config / restart_xray / upgrade_* 仍记录审计。
+func shouldSkipServerCommandAudit(fullPath string, body []byte) bool {
+	if fullPath != "/api/v1/admin/servers/command" && fullPath != "/api/v1/admin/servers/:id/command" {
+		return false
+	}
+	var payload struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return false
+	}
+	return payload.Type == "get_status" || payload.Type == "get_logs"
+}
+
 var auditSkipRoutes = map[string]bool{
 	// 只读预览
 	"/api/v1/admin/permission-groups/:id/preview-template": true,
@@ -609,8 +624,11 @@ var auditSkipRoutes = map[string]bool{
 	"/api/v1/admin/permission-groups/order": true,
 	// 拓扑画布布局（每次拖动保存）
 	"/api/v1/admin/topology-layout": true,
-	// 忽略提醒（每位管理员自己的 UI 状态）
-	"/api/v1/admin/notifications/:key": true,
+	// 忽略/已读提醒（每位管理员自己的 UI 状态）
+	"/api/v1/admin/notifications/read-all":  true,
+	"/api/v1/admin/notifications/clear-read": true,
+	"/api/v1/admin/notifications/:key/read": true,
+	"/api/v1/admin/notifications/:key":      true,
 }
 
 // Audit 自动审计中间件（J16，Xboard RequestLog 模式）：
@@ -633,6 +651,10 @@ func Audit(db *gorm.DB) gin.HandlerFunc {
 		// 读取并还原 body（供 handler 继续绑定）
 		body, _ := io.ReadAll(c.Request.Body)
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		if shouldSkipServerCommandAudit(c.FullPath(), body) {
+			c.Next()
+			return
+		}
 
 		// 执行前预读目标（删除类操作之后记录即不存在）
 		target := loadAuditTarget(db, c, body)

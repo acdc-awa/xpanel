@@ -224,7 +224,7 @@ async function handleDelete() {
               <CsInput
                 v-model="form.title"
                 class="notice-title-input"
-                placeholder="如：系统升级维护通知 / 节点新增上线"
+                placeholder="公告标题"
                 :maxlength="100"
               />
             </CsFormField>
@@ -254,7 +254,7 @@ async function handleDelete() {
           <MarkdownEditor
             v-model="form.content"
             :height="420"
-            placeholder="在此输入 Markdown 正文，支持 Ctrl+B 加粗、Ctrl+I 斜体、Ctrl+K 链接..."
+            placeholder="输入 Markdown 正文..."
             empty-preview-text="在「编辑」页签输入内容后，切回此处可查看 Markdown 渲染效果。"
           />
         </CsContainer>

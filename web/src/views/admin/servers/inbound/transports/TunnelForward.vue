@@ -206,7 +206,7 @@ const referenceHint = computed(() => {
             :model-value="modelValue.target_inbound_id || undefined"
             :options="targetInboundOptions"
             filterable
-            placeholder="选择要直通的目标入站"
+            placeholder="选择目标入站"
             style="width: 100%"
             @update:model-value="(v: any) => updateField('target_inbound_id', Number(v || 0))"
           />
@@ -225,7 +225,7 @@ const referenceHint = computed(() => {
         <CsFormItem label="目标地址">
           <CsInput
             :model-value="modelValue.target_address"
-            placeholder="远程 IP 或域名，如 1.2.3.4"
+            placeholder="目标 IP 或域名"
             class="mono"
             @update:model-value="(v: string) => updateField('target_address', v)"
           />

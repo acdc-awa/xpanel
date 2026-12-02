@@ -89,7 +89,7 @@ function onCertChange(val: any) {
             :options="certOptions"
             style="width: 100%"
             clearable
-            placeholder="不绑定（使用本地证书文件路径）"
+            placeholder="不绑定（使用本地证书）"
             @change="onCertChange"
           />
         </CsFormItem>
@@ -122,7 +122,7 @@ function onCertChange(val: any) {
         <CsFormItem label="证书文件路径 (Cert File)">
           <CsInput
             :model-value="modelValue.cert_file"
-            placeholder="如 /etc/xray/cert.pem（未绑定托管证书时必填）"
+            placeholder="/etc/xray/cert.pem"
             class="mono"
             @update:model-value="(v: string) => updateField('cert_file', v)"
           />
@@ -134,7 +134,7 @@ function onCertChange(val: any) {
         >
           <CsInput
             :model-value="modelValue.key_file"
-            placeholder="如 /etc/xray/key.pem（与证书路径成对填写）"
+            placeholder="/etc/xray/key.pem"
             class="mono"
             @update:model-value="(v: string) => updateField('key_file', v)"
           />
@@ -175,7 +175,7 @@ function onCertChange(val: any) {
             <CsFormItem label="加密套件 (Cipher Suites)">
               <CsInput
                 :model-value="modelValue.cipher_suites"
-                placeholder="留空使用标准套件；多个用逗号分隔"
+                placeholder="留空使用默认套件，逗号分隔"
                 class="mono"
                 @update:model-value="(v: string) => updateField('cipher_suites', v)"
               />

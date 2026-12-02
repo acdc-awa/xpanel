@@ -587,7 +587,7 @@ defineExpose({
             v-model="form.tag"
             :disabled="isSystemReserved"
             class="mono"
-            placeholder="如 proxy-out / via-japan"
+            placeholder="如 proxy-out"
           />
         </CsFormItem>
         <CsFormItem label="发送 IP (sendThrough)">
@@ -603,7 +603,7 @@ defineExpose({
           <template #info>
             <TipIcon content="仅面板内展示，不写入 Xray 配置。" />
           </template>
-          <CsInput v-model="form.remark" placeholder="如 默认直连出口 / 日本落地中转" />
+          <CsInput v-model="form.remark" placeholder="备注（选填）" />
         </CsFormItem>
       </div>
     </CsContainer>

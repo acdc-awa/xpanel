@@ -642,7 +642,7 @@ onBeforeUnmount(() => {
                 <CsInput
                   v-model="imageName"
                   :maxlength="120"
-                  placeholder="例如：节点导入示意图"
+                  placeholder="媒体名称（选填）"
                 />
               </CsFormField>
 
@@ -711,7 +711,7 @@ onBeforeUnmount(() => {
                 <CsInput
                   v-model="imageName"
                   :maxlength="120"
-                  placeholder="例如：节点导入示意图"
+                  placeholder="媒体名称（选填）"
                 />
               </CsFormField>
             </template>

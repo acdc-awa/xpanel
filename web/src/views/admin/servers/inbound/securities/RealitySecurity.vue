@@ -173,7 +173,7 @@ function copyText(txt: string, label = '内容') {
           <div class="inline-row">
             <CsInput
               :model-value="modelValue.private_key"
-              placeholder="x25519 私钥 (仅服务器持有)"
+              placeholder="x25519 私钥"
               class="mono"
               @update:model-value="(v: string) => updateField('private_key', v)"
             />
@@ -190,7 +190,7 @@ function copyText(txt: string, label = '内容') {
           <div class="inline-row">
             <CsInput
               :model-value="modelValue.public_key"
-              placeholder="x25519 公钥 (订阅自动注入)"
+              placeholder="x25519 公钥"
               class="mono"
               @update:model-value="(v: string) => updateField('public_key', v)"
             />

@@ -345,7 +345,7 @@ function closeEditor() {
                     :options="outboundTagOptions"
                     filterable
                     allow-create
-                    placeholder="请选择转发到的出站"
+                    placeholder="选择目标出站"
                   />
                 </CsFormItem>
 
@@ -359,7 +359,7 @@ function closeEditor() {
               </CsColumnLayout>
 
               <CsFormItem label="备注">
-                <CsInput v-model="form.remark" placeholder="如 大陆域名直连 / 屏蔽 BT 下载" />
+                <CsInput v-model="form.remark" placeholder="规则备注（选填）" />
               </CsFormItem>
             </CsSpaceBetween>
           </CsContainer>

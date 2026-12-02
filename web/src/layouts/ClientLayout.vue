@@ -54,11 +54,11 @@ function onNavFollow(detail: SideNavigationFollowDetail, event?: MouseEvent) {
 // 顶栏品牌与全局工具
 const topbarIdentity = computed<TopNavigationIdentity>(() => ({
   href: '/dashboard',
-  title: site.appName || 'XrayPanel',
+  title: site.appName || 'XPanel',
   logo: site.logo
     ? {
         src: site.logo,
-        alt: site.appName || 'XrayPanel',
+        alt: site.appName || 'XPanel',
       }
     : undefined,
 }))

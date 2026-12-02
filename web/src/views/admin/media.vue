@@ -443,7 +443,7 @@ onBeforeUnmount(() => {
           <CsInput
             v-model="renameDraft"
             :maxlength="120"
-            placeholder="例如：节点导入示意图（留空则清除）"
+            placeholder="媒体名称，留空则清除"
             @keydown.enter="confirmRename"
           />
         </CsFormField>

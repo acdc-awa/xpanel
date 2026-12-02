@@ -116,7 +116,7 @@ function submit() {
             :loading="loading"
             filterable
             allow-create
-            placeholder="选择或输入版本号，如 v26.10.21"
+            placeholder="选择或输入版本号"
           />
           <CsIconButton
             size="normal"

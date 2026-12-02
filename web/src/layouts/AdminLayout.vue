@@ -258,7 +258,7 @@ function onBreadcrumbFollow(detail: { href?: string }) {
 
 const topbarIdentity = computed<TopNavigationIdentity>(() => ({
   href: '/admin/dashboard',
-  title: site.appName || 'Xray 管理面板',
+  title: site.appName || 'XPanel',
   logo: site.logo ? { src: site.logo, alt: site.appName || '' } : undefined,
   mark: site.logo ? undefined : 'X',
 }))

@@ -116,7 +116,7 @@ function importMihomo() {
     toast.warning('暂无可用订阅地址')
     return
   }
-  const url = `clash://install-config?url=${encodeURIComponent(subscribeUrl.value)}&name=XrayPanel`
+  const url = `clash://install-config?url=${encodeURIComponent(subscribeUrl.value)}&name=XPanel`
   window.location.href = url
   toast.info('正在唤醒 Mihomo / Clash 客户端，若未响应请手动复制订阅地址…')
 }

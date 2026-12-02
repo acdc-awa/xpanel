@@ -325,7 +325,7 @@ defineExpose({ reload })
     >
       <template #cell-user="{ row }">
         <div class="online-user-cell">
-          <CsBadge :color="kindColor(row.kind)">{{ kindText(row.kind) }}</CsBadge>
+          <CsBadge class="online-kind-badge" :color="kindColor(row.kind)">{{ kindText(row.kind) }}</CsBadge>
           <CsTooltip :content="row.user_id ? `${row.email}（ID #${row.user_id}）` : row.email">
             <span class="online-email">{{ row.email }}</span>
           </CsTooltip>
@@ -394,8 +394,14 @@ defineExpose({ reload })
   min-inline-size: 0;
 }
 
+.online-kind-badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .online-email {
   display: inline-block;
+  min-inline-size: 0;
   max-inline-size: 200px;
   overflow: hidden;
   text-overflow: ellipsis;

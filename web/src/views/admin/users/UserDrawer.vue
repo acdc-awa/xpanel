@@ -589,7 +589,7 @@ watch(
               <CsDatePicker
                 v-model="createForm.expire_at"
                 type="datetime"
-                placeholder="留空表示永不过期"
+                placeholder="留空永不过期"
                 value-format="YYYY-MM-DDTHH:mm:ssZ"
               />
               <CsSpaceBetween direction="horizontal" size="xs">
@@ -609,7 +609,7 @@ watch(
               :rows="2"
               :maxlength="255"
               show-word-limit
-              placeholder="仅管理员可见，如渠道来源、联系信息等"
+              placeholder="管理员备注（选填）"
             />
           </CsFormField>
         </CsSpaceBetween>
@@ -709,7 +709,7 @@ watch(
                     v-model="editForm.remark"
                     :maxlength="255"
                     clearable
-                    placeholder="仅管理员可见，如渠道来源、联系信息等"
+                    placeholder="管理员备注（选填）"
                   />
                 </CsFormField>
               </CsSpaceBetween>
@@ -745,7 +745,7 @@ watch(
                     <CsDatePicker
                       v-model="editForm.expire_at"
                       type="datetime"
-                      placeholder="留空表示永不过期"
+                      placeholder="留空永不过期"
                       value-format="YYYY-MM-DDTHH:mm:ssZ"
                     />
                     <CsSpaceBetween direction="horizontal" size="xs">
@@ -838,7 +838,7 @@ watch(
           <CsInputNumber v-model="adjustForm.delta_yuan" :step="10" :precision="2" placeholder="输入金额" />
         </CsFormField>
         <CsFormField label="备注（选填）" stretch>
-          <CsInput v-model="adjustForm.remark" placeholder="如 线下充值 / 退款扣回" clearable />
+          <CsInput v-model="adjustForm.remark" placeholder="变更原因（选填）" clearable />
         </CsFormField>
       </CsSpaceBetween>
     </CsForm>

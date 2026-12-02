@@ -33,6 +33,8 @@ func TestAuditCategory(t *testing.T) {
 		"notice.toggle":                      AuditCategorySettings, // 旧版手动打点
 		"backup.create":                      AuditCategorySettings, // 备份服务内部 action
 		"backup.upload":                      AuditCategorySettings,
+		"media.upload":                       AuditCategorySettings,
+		"media.:filename":                    AuditCategorySettings,
 		"topology-layout":                    AuditCategorySettings,
 		"data.logs.cleanup":                  AuditCategorySettings,
 		"update.apply":                       AuditCategorySettings,

@@ -51,7 +51,7 @@ func TestPurgeAuditNoise(t *testing.T) {
 		assert.NotContains(t, mapKeys(noiseActionsMap()), a, "噪音 %q 应已删除", a)
 	}
 	assert.Contains(t, remained, "audit.noise_purge")
-	assert.Equal(t, "1", readSettingValue(db, auditNoisePurgeKey))
+	assert.Equal(t, "3", readSettingValue(db, auditNoisePurgeKey))
 
 	var ev AuditLog
 	assert.NoError(t, db.Where("action = ?", "audit.noise_purge").Take(&ev).Error)
@@ -80,7 +80,39 @@ func TestPurgeAuditNoiseNoRowWhenNothingDeleted(t *testing.T) {
 	var n int64
 	assert.NoError(t, db.Model(&AuditLog{}).Where("action = ?", "audit.noise_purge").Count(&n).Error)
 	assert.Equal(t, int64(0), n, "没删到行就不写自述行")
-	assert.Equal(t, "1", readSettingValue(db, auditNoisePurgeKey), "即使一行没删也要写标记，否则每次启动都扫一遍")
+	assert.Equal(t, "3", readSettingValue(db, auditNoisePurgeKey), "即使一行没删也要写标记，否则每次启动都扫一遍")
+}
+
+// TestPurgeAuditNoiseV2UpgradeAndMediaBackfill 已执行过 v1 的库升级到 v3 时，
+// 补删历史 get_status / get_logs 与通知 UI 状态行，并将旧 media.* 行分类回填为 settings。
+func TestPurgeAuditNoiseV2UpgradeAndMediaBackfill(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	assert.NoError(t, err)
+	assert.NoError(t, db.AutoMigrate(&AuditLog{}, &Setting{}))
+	assert.NoError(t, upsertSetting(db, auditNoisePurgeKey, "1"))
+
+	rows := []AuditLog{
+		{Action: "servers.:id.command", Detail: `{"v":2,"body":{"type":"get_status"}}`, Category: AuditCategoryServers},
+		{Action: "servers.command", Detail: `{"v":2,"body":{"type":"get_logs"}}`, Category: AuditCategoryServers},
+		{Action: "notifications.read-all", Detail: `{"v":2}`, Category: AuditCategoryOther},
+		{Action: "notifications.clear-read", Detail: `{"v":2}`, Category: AuditCategoryOther},
+		{Action: "notifications.:key.read", Detail: `{"v":2}`, Category: AuditCategoryOther},
+		{Action: "servers.:id.command", Detail: `{"v":2,"body":{"type":"restart_xray"}}`, Category: AuditCategoryServers},
+		{Action: "media.upload", Detail: `{"v":2}`, Category: AuditCategoryOther},
+	}
+	for _, r := range rows {
+		assert.NoError(t, db.Create(&r).Error)
+	}
+
+	assert.NoError(t, PurgeAuditNoise(db))
+
+	var remained []AuditLog
+	assert.NoError(t, db.Where("action != ?", "audit.noise_purge").Order("id ASC").Find(&remained).Error)
+	assert.Len(t, remained, 2)
+	assert.Equal(t, "servers.:id.command", remained[0].Action)
+	assert.Equal(t, "media.upload", remained[1].Action)
+	assert.Equal(t, AuditCategorySettings, remained[1].Category)
+	assert.Equal(t, "3", readSettingValue(db, auditNoisePurgeKey))
 }
 
 // noiseActionsMap 清单 → 集合（断言更方便）。
