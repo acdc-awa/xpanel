@@ -242,10 +242,15 @@ func TestL4RuleAccessPointMigration(t *testing.T) {
 	if err := db.Create(&hkSrv).Error; err != nil {
 		t.Fatalf("create hk server: %v", err)
 	}
-	layerID := uint64(7) // 入站挂的对外接入层（L4 链从未消费，应解挂）
-	inb := Inbound{ServerID: hkSrv.ID, Tag: "xhttp-web", Protocol: "vless", Port: 10086, LayerID: &layerID, Type: InboundTypeUser, Enabled: true}
+	if err := db.Exec("ALTER TABLE inbounds ADD COLUMN layer_id integer").Error; err != nil {
+		t.Fatalf("add legacy layer_id column: %v", err)
+	}
+	inb := Inbound{ServerID: hkSrv.ID, Tag: "xhttp-web", Protocol: "vless", Port: 10086, Type: InboundTypeUser, Enabled: true}
 	if err := db.Create(&inb).Error; err != nil {
 		t.Fatalf("create inbound: %v", err)
+	}
+	if err := db.Exec("UPDATE inbounds SET layer_id = 7 WHERE id = ?", inb.ID).Error; err != nil {
+		t.Fatalf("seed legacy layer_id: %v", err)
 	}
 	relay := Server{ServerType: "l4_relay", Name: "广州中转", Host: "gz.relay.com", NodeID: "node-l4", Secret: "s"}
 	if err := db.Create(&relay).Error; err != nil {
@@ -304,13 +309,9 @@ func TestL4RuleAccessPointMigration(t *testing.T) {
 	if afterCust.CustomHost != "my.edge.com" || afterCust.CustomPort != 8443 {
 		t.Fatalf("已有覆写应保留, got host=%q port=%d", afterCust.CustomHost, afterCust.CustomPort)
 	}
-	// 4. 选项 A：L4 目标入站挂层解挂
-	var inbAfter Inbound
-	if err := db.First(&inbAfter, inb.ID).Error; err != nil {
-		t.Fatalf("load inbound: %v", err)
-	}
-	if inbAfter.LayerID != nil {
-		t.Fatal("曾被 L4 指向的挂层入站应解挂层（层从未沿四层链路生效）")
+	// 4. 选项 A + v10：旧 layer_id 列已被解挂并随 v10 迁移删除
+	if db.Migrator().HasColumn("inbounds", "layer_id") {
+		t.Fatal("v10 迁移后 inbounds.layer_id 列应已删除")
 	}
 	// 5. l4_relay 服务器退役删除，l4_port_rules 表整体 Drop
 	var relayN int64

@@ -60,17 +60,15 @@ func TestAdminDeleteInboundBlockedByRoutingRule(t *testing.T) {
 	assert.Zero(t, n)
 }
 
-// 删除完整性回归：删服务器必须级联删对外接入层（层无宿主后成孤儿记录）。
-func TestAdminDeleteServerCascadesAccessLayer(t *testing.T) {
+// 删除完整性回归：删服务器走软删除（保留归档行），并级联清理附属配置。
+func TestAdminDeleteServerSoftDeletes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.Server{}, &models.Inbound{}, &models.AccessLayer{}, &models.ServerOutbound{}, &models.ServerRoutingRule{}, &models.PendingConfig{}, &models.PendingCert{}, &models.NodeReport{}, &models.ServerNICTrafficDaily{}, &models.UserAccessPoint{}))
+	require.NoError(t, db.AutoMigrate(&models.Server{}, &models.Inbound{}, &models.ServerOutbound{}, &models.ServerRoutingRule{}, &models.PendingConfig{}, &models.PendingCert{}, &models.NodeReport{}, &models.ServerNICTrafficDaily{}, &models.UserAccessPoint{}))
 
 	srv := models.Server{Name: "s1", Host: "1.2.3.4", NodeID: "n1", Secret: "s1"}
 	require.NoError(t, db.Create(&srv).Error)
-	layer := models.AccessLayer{ServerID: srv.ID, Name: "反代层", Host: "cdn.example.com", Port: 443, Security: "tls"}
-	require.NoError(t, db.Create(&layer).Error)
 
 	deps := &api.Deps{DB: db}
 	w := httptest.NewRecorder()
@@ -80,9 +78,6 @@ func TestAdminDeleteServerCascadesAccessLayer(t *testing.T) {
 	deps.AdminDeleteServer(c)
 	assert.Equal(t, http.StatusOK, w.Code, "删除服务器失败: %s", w.Body.String())
 
-	var n int64
-	require.NoError(t, db.Model(&models.AccessLayer{}).Where("server_id = ?", srv.ID).Count(&n).Error)
-	assert.Zero(t, n, "对外接入层应随服务器级联删除")
 	// 2026-10-25：servers 行改为软删除——常规查询不可见，但物理行必须保留，
 	// 否则历史 traffic_logs 失去服务器归集锚点、SQLite 还可能复用旧主键。
 	var srvN int64
@@ -98,7 +93,7 @@ func TestAdminDeleteServer_ProtectedByTunnel(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.Server{}, &models.Inbound{}, &models.AccessLayer{}, &models.ServerOutbound{}, &models.ServerRoutingRule{}, &models.PendingConfig{}, &models.PendingCert{}, &models.NodeReport{}, &models.ServerNICTrafficDaily{}, &models.UserAccessPoint{}))
+	require.NoError(t, db.AutoMigrate(&models.Server{}, &models.Inbound{}, &models.ServerOutbound{}, &models.ServerRoutingRule{}, &models.PendingConfig{}, &models.PendingCert{}, &models.NodeReport{}, &models.ServerNICTrafficDaily{}, &models.UserAccessPoint{}))
 
 	srv1 := models.Server{Name: "landing-srv", Host: "1.2.3.4", NodeID: "n1", Secret: "s1"}
 	require.NoError(t, db.Create(&srv1).Error)

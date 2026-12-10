@@ -2,22 +2,54 @@ package contracts
 
 import (
 	"github.com/acdc-awa/xpanel-node/pkg/protocol"
+	"github.com/acdc-awa/xpanel/internal/models"
 )
 
-// ShareOverride 客户端可见参数覆写（入站 share_* 字段的纯数据快照）。
-// 只管「客户端连上来时要不要额外声明」：SNI 与跳过证书校验。
-// 地址/端口/安全层由接入层或入站自身决议，传输 path/host 取自 streamSettings，
-// 因此这里不再有 Security / Host / Path。
-type ShareOverride struct {
-	SNI           string
-	AllowInsecure bool
+// ClientTLSOverride 接入点客户端安全层（TLS）覆写参数（仅 RoleSubscription 消费）。
+// 零值字段表示沿用入站自身配置或默认回退链；RolePeer 节点间互联完全忽略本结构。
+type ClientTLSOverride struct {
+	Security             string   // ""=继承入站 | "tls" | "none"
+	SNI                  string
+	ALPN                 []string
+	Fingerprint          string
+	AllowInsecure        bool
+	PinnedPeerCertSha256 string
+	VerifyPeerCertByName string
+	ECH                  *ECHClientOptions
+}
+
+// ClientTLSOverrideFromModel 将落库模型 models.AccessPointClientTLS 转为契约覆写结构；
+// nil 或全零值时返回 nil。
+func ClientTLSOverrideFromModel(cfg *models.AccessPointClientTLS) *ClientTLSOverride {
+	if cfg == nil || cfg.IsZero() {
+		return nil
+	}
+	out := &ClientTLSOverride{
+		Security:             cfg.Security,
+		SNI:                  cfg.SNI,
+		Fingerprint:          cfg.Fingerprint,
+		AllowInsecure:        cfg.AllowInsecure,
+		PinnedPeerCertSha256: cfg.PinnedPeerCertSha256,
+		VerifyPeerCertByName: cfg.VerifyPeerCertByName,
+	}
+	if len(cfg.ALPN) > 0 {
+		out.ALPN = append([]string(nil), cfg.ALPN...)
+	}
+	if cfg.ECHEnabled {
+		out.ECH = &ECHClientOptions{
+			Enabled:         true,
+			Config:          cfg.ECHConfig,
+			QueryServerName: cfg.ECHQueryServerName,
+		}
+	}
+	return out
 }
 
 // EndpointRole 区分客户端投影语义。
 type EndpointRole string
 
 const (
-	RoleSubscription EndpointRole = "subscription" // 用户客户端订阅（消费 share_* 门面覆写）
+	RoleSubscription EndpointRole = "subscription" // 用户客户端订阅（消费接入点客户端 TLS 覆写）
 	RolePeer         EndpointRole = "peer"         // 节点间互联（消费 RefTarget 内部真实地址与 InternalUUID）
 )
 
@@ -71,16 +103,13 @@ type ClientProjectionInput struct {
 	Role EndpointRole // subscription | peer
 
 	// 订阅视角（RoleSubscription）：节点名/对外地址/端口已由订阅服务决议
-	Name  string
-	Host  string
-	Port  int
-	Spec  *InboundSpec  // 入站统一解码结果
-	Share ShareOverride // 客户端可见参数覆写（SNI / 跳过证书校验）
-	// EntrySecurity 对外入口的生效安全层（来自接入层）；"" = 跟随 Spec.Security。
-	// 它不是用户可填的覆写：不挂层时对外安全层就是入站自身的传输安全层。
-	EntrySecurity string
-	InboundFlow   string // 入站级 Flow
-	UserUUID      string // 用户凭证原料
+	Name        string
+	Host        string
+	Port        int
+	Spec        *InboundSpec       // 入站统一解码结果
+	ClientTLS   *ClientTLSOverride // 接入点客户端安全层覆写（nil = 完全继承入站）
+	InboundFlow string             // 入站级 Flow
+	UserUUID    string             // 用户凭证原料
 
 	// 节点互联视角（RolePeer）：中转出站引用的真实目标节点信息
 	RefTarget *RefTarget

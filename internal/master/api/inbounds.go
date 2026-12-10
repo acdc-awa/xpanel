@@ -39,47 +39,35 @@ type inboundView struct {
 	TargetInboundID    *uint64    `json:"target_inbound_id,omitempty"` // 四层直通目标落地入站 ID
 	TargetAddress      string     `json:"target_address,omitempty"`    // 手动指定的外部目标地址
 	TargetPort         int        `json:"target_port,omitempty"`       // 手动指定的外部目标端口
-	CertID             *uint64    `json:"cert_id,omitempty"`           // 绑定的证书
-	Flow               string     `json:"flow"`                        // 入站级流控（空=无流控 / xtls-rprx-vision；none 为存量别名）
-	ShareAddrStrategy  string     `json:"share_addr_strategy"`         // node / custom（订阅专用）
-	ShareAddr          string     `json:"share_addr"`                  // 自定义分享地址（订阅专用，域名/IP）
-	SharePort          int        `json:"share_port"`                  // 自定义分享端口（0 = 使用入站端口）
-	ShareSNI           string     `json:"share_sni"`                   // 订阅 SNI 覆写
-	ShareAllowInsecure bool       `json:"share_allow_insecure"`        // 订阅跳过证书校验
-	LayerID            *uint64    `json:"layer_id,omitempty"`          // 所属对外接入层（空/0 = 直连自持端点）
-	Remark             string     `json:"remark,omitempty"`            // 入站备注/通道名称
-	TrafficReset       string     `json:"traffic_reset,omitempty"`     // 重置周期
-	CreatedAt          time.Time  `json:"created_at"`
+	CertID          *uint64    `json:"cert_id,omitempty"`       // 绑定的证书
+	Flow            string     `json:"flow"`                    // 入站级流控（空=无流控 / xtls-rprx-vision；none 为存量别名）
+	Remark          string     `json:"remark,omitempty"`        // 入站备注/通道名称
+	TrafficReset    string     `json:"traffic_reset,omitempty"` // 重置周期
+	CreatedAt       time.Time  `json:"created_at"`
 }
 
 // inboundForm 入站创建/更新表单（透传 JSON）。
 type inboundForm struct {
-	ID                 uint64     `json:"id"` // 预览编辑已存在入站时透传（AP 授权解析用；创建时忽略）
-	ServerID           uint64     `json:"server_id" binding:"required"`
-	Tag                string     `json:"tag" binding:"required,max=64"`
-	Protocol           string     `json:"protocol" binding:"required"`
-	Port               int        `json:"port" binding:"required,min=1,max=65535"`
-	Listen             string     `json:"listen"`
-	Remark             string     `json:"remark"`          // 入站备注/通道名称
-	TrafficReset       string     `json:"traffic_reset"`   // 重置周期 (never / daily / weekly / monthly)
-	SettingsJSON       string     `json:"settings_json"`   // 协议 settings（透传）
-	StreamSettings     string     `json:"stream_settings"` // 传输 streamSettings（透传）
-	Sniffing           string     `json:"sniffing"`        // 嗅探（透传）
-	Ratio              float64    `json:"ratio"`
-	TotalGB            int64      `json:"total_gb"`              // J9：入站总流量上限（GB，0=不限）
-	ExpiryTime         *time.Time `json:"expiry_time,omitempty"` // J9：入站到期时间
-	Type               string     `json:"type"`                  // user / tunnel（forward 仅存量）
-	TargetInboundID    *uint64    `json:"target_inbound_id"`     // 四层直通目标落地入站 ID
-	TargetAddress      string     `json:"target_address"`        // 手动指定的外部目标地址
-	TargetPort         int        `json:"target_port"`           // 手动指定的外部目标端口
-	CertID             *uint64    `json:"cert_id"`               // 绑定证书（T5 校验存在性）
-	Flow               string     `json:"flow"`                  // 入站级流控（空=无流控 / xtls-rprx-vision；none 为存量别名）
-	ShareAddrStrategy  string     `json:"share_addr_strategy"`   // node / custom（订阅专用，listen 已退役）
-	ShareAddr          string     `json:"share_addr"`            // 自定义分享地址（订阅专用，域名/IP）
-	SharePort          int        `json:"share_port"`            // 自定义分享端口（0 = 使用入站端口）
-	ShareSNI           string     `json:"share_sni"`
-	ShareAllowInsecure bool       `json:"share_allow_insecure"`
-	LayerID            *uint64    `json:"layer_id"` // 所属对外接入层（nil/0 = 直连；仅同一服务器的层有效）
+	ID              uint64     `json:"id"` // 预览编辑已存在入站时透传（AP 授权解析用；创建时忽略）
+	ServerID        uint64     `json:"server_id" binding:"required"`
+	Tag             string     `json:"tag" binding:"required,max=64"`
+	Protocol        string     `json:"protocol" binding:"required"`
+	Port            int        `json:"port"` // IP:Port 监听时要求 1-65535；UDS 监听时归一化为 0
+	Listen          string     `json:"listen"`
+	Remark          string     `json:"remark"`                // 入站备注/通道名称
+	TrafficReset    string     `json:"traffic_reset"`         // 重置周期 (never / daily / weekly / monthly)
+	SettingsJSON    string     `json:"settings_json"`         // 协议 settings（透传）
+	StreamSettings  string     `json:"stream_settings"`       // 传输 streamSettings（透传）
+	Sniffing        string     `json:"sniffing"`              // 嗅探（透传）
+	Ratio           float64    `json:"ratio"`
+	TotalGB         int64      `json:"total_gb"`              // J9：入站总流量上限（GB，0=不限）
+	ExpiryTime      *time.Time `json:"expiry_time,omitempty"` // J9：入站到期时间
+	Type            string     `json:"type"`                  // user / tunnel（forward 仅存量）
+	TargetInboundID *uint64    `json:"target_inbound_id"`     // 四层直通目标落地入站 ID
+	TargetAddress   string     `json:"target_address"`        // 手动指定的外部目标地址
+	TargetPort      int        `json:"target_port"`           // 手动指定的外部目标端口
+	CertID          *uint64    `json:"cert_id"`               // 绑定证书（T5 校验存在性）
+	Flow            string     `json:"flow"`                  // 入站级流控（空=无流控 / xtls-rprx-vision；none 为存量别名）
 }
 
 func normalizeInboundType(protocol, currentType string) string {
@@ -102,11 +90,8 @@ func toInboundView(i *models.Inbound, serverName string) inboundView {
 		Enabled: i.Enabled, CreatedAt: i.CreatedAt,
 		Type:            i.Type,
 		TargetInboundID: i.TargetInboundID, TargetAddress: i.TargetAddress, TargetPort: i.TargetPort,
-		CertID: i.CertID, Flow: i.Flow, ShareAddrStrategy: i.ShareAddrStrategy, ShareAddr: i.ShareAddr,
-		SharePort: i.SharePort,
-		ShareSNI:  i.ShareSNI, ShareAllowInsecure: i.ShareAllowInsecure,
-		LayerID: i.LayerID,
-		Remark:  i.Remark, TrafficReset: i.TrafficReset,
+		CertID: i.CertID, Flow: i.Flow,
+		Remark: i.Remark, TrafficReset: i.TrafficReset,
 	}
 }
 
@@ -219,14 +204,6 @@ func (d *Deps) AdminCreateInbound(c *gin.Context) {
 		util.BadRequest(c, "入站流控仅支持空（无流控）/ xtls-rprx-vision")
 		return
 	}
-	if req.ShareAddrStrategy != "" && !validShareAddrStrategy(req.ShareAddrStrategy) {
-		util.BadRequest(c, "分享地址策略仅支持 node / custom")
-		return
-	}
-	if req.SharePort < 0 || req.SharePort > 65535 {
-		util.BadRequest(c, "分享端口需在 0-65535 之间（0=使用入站端口）")
-		return
-	}
 	if req.Ratio < 0 {
 		util.BadRequest(c, "流量倍率不能为负数")
 		return
@@ -242,26 +219,12 @@ func (d *Deps) AdminCreateInbound(c *gin.Context) {
 			return
 		}
 	} else if req.CertID != nil {
-		req.CertID = nil // 显式 0 = 未绑定，落库保持 NULL（与 layer_id 一致）
+		req.CertID = nil // 显式 0 = 未绑定，落库保持 NULL
 	}
-	if req.LayerID != nil && *req.LayerID != 0 {
-		var layer models.AccessLayer
-		if err := d.DB.First(&layer, *req.LayerID).Error; err != nil {
-			util.BadRequest(c, "所属对外层不存在")
-			return
-		}
-		if layer.ServerID != req.ServerID {
-			util.BadRequest(c, "所属对外层必须与入站同属一台服务器")
-			return
-		}
-	} else if req.LayerID != nil {
-		req.LayerID = nil // 显式 0 = 直连，与空一致
-	}
-	// 同服务器端口冲突
-	var cnt int64
-	d.DB.Model(&models.Inbound{}).Where("server_id = ? AND port = ?", req.ServerID, req.Port).Count(&cnt)
-	if cnt > 0 {
-		util.BadRequest(c, "该服务器上端口已被占用")
+	// 监听地址与端口校验（含 UDS 路径合法性、同机 UDS 归一化判重、普通端口范围与判重）
+	normListen, normPort, listenErr := d.validateInboundListenAndPort(req.ServerID, 0, req.Protocol, req.Listen, req.Port, req.StreamSettings)
+	if listenErr != "" {
+		util.BadRequest(c, listenErr)
 		return
 	}
 	resetPolicy := strings.ToLower(strings.TrimSpace(req.TrafficReset))
@@ -270,7 +233,7 @@ func (d *Deps) AdminCreateInbound(c *gin.Context) {
 	}
 	inb := models.Inbound{
 		ServerID: req.ServerID, Tag: req.Tag, Protocol: req.Protocol,
-		Port: req.Port, Listen: req.Listen,
+		Port: normPort, Listen: normListen,
 		Remark:       strings.TrimSpace(req.Remark),
 		TrafficReset: resetPolicy,
 		SettingsJSON: req.SettingsJSON, StreamSettings: req.StreamSettings,
@@ -279,18 +242,11 @@ func (d *Deps) AdminCreateInbound(c *gin.Context) {
 		Type:            req.Type,
 		TargetInboundID: req.TargetInboundID, TargetAddress: req.TargetAddress, TargetPort: req.TargetPort,
 		CertID: req.CertID,
-		Flow:   req.Flow, ShareAddrStrategy: req.ShareAddrStrategy, ShareAddr: req.ShareAddr,
-		SharePort:          req.SharePort,
-		ShareSNI:           req.ShareSNI,
-		ShareAllowInsecure: req.ShareAllowInsecure, LayerID: req.LayerID,
+		Flow:   req.Flow,
 	}
 	// Type 空 = user（与模型默认一致）
 	if inb.Type == "" {
 		inb.Type = models.InboundTypeUser
-	}
-	// ShareAddrStrategy 空 = node（与模型默认一致）
-	if inb.ShareAddrStrategy == "" {
-		inb.ShareAddrStrategy = "node"
 	}
 	// 字段声明交叉规则（S4）：协议强约束与安全层互斥，返回结构化问题便于前端定位。
 	if issues := protocols.ValidateInboundFields(&inb); len(issues) > 0 {
@@ -386,14 +342,8 @@ func (d *Deps) AdminUpdateInbound(c *gin.Context) {
 		TargetInboundID    *uint64         `json:"target_inbound_id"` // nil 不更新；显式传 0 解绑
 		TargetAddress      *string         `json:"target_address"`
 		TargetPort         *int            `json:"target_port"`
-		CertID             *uint64         `json:"cert_id"`             // nil 不更新；显式传 0 解绑
-		Flow               *string         `json:"flow"`                // 入站级流控（nil 不更新；空串=自动）
-		ShareAddrStrategy  *string         `json:"share_addr_strategy"` //
-		ShareAddr          *string         `json:"share_addr"`          //
-		SharePort          *int            `json:"share_port"`          // 0 = 使用入站端口
-		ShareSNI           *string         `json:"share_sni"`
-		ShareAllowInsecure *bool           `json:"share_allow_insecure"`
-		LayerID            *uint64         `json:"layer_id"` // nil 不更新；显式传 0 解绑回原生
+		CertID          *uint64 `json:"cert_id"` // nil 不更新；显式传 0 解绑
+		Flow            *string `json:"flow"`    // 入站级流控（nil 不更新；空串=无流控）
 	}
 	if !util.BindJSON(c, &req) {
 		return
@@ -475,25 +425,13 @@ func (d *Deps) AdminUpdateInbound(c *gin.Context) {
 			return
 		}
 	}
-	// ISSUE-13：更新接口补充端口范围 / type / flow / 分享端口等语义校验。
-	if req.Port != nil && (*req.Port < 1 || *req.Port > 65535) {
-		util.BadRequest(c, "端口需在 1-65535 之间")
-		return
-	}
+	// ISSUE-13：更新接口补充监听/端口范围 / type / flow 等语义校验。
 	if req.Type != nil && !validInboundType(*req.Type) {
 		util.BadRequest(c, "入站类型仅支持 user / tunnel")
 		return
 	}
 	if req.Flow != nil && *req.Flow != "" && !validInboundFlow(*req.Flow) {
 		util.BadRequest(c, "入站流控仅支持空（无流控）/ xtls-rprx-vision")
-		return
-	}
-	if req.ShareAddrStrategy != nil && *req.ShareAddrStrategy != "" && !validShareAddrStrategy(*req.ShareAddrStrategy) {
-		util.BadRequest(c, "分享地址策略仅支持 node / custom")
-		return
-	}
-	if req.SharePort != nil && (*req.SharePort < 0 || *req.SharePort > 65535) {
-		util.BadRequest(c, "分享端口需在 0-65535 之间（0=使用入站端口）")
 		return
 	}
 	if req.Ratio != nil && *req.Ratio < 0 {
@@ -511,26 +449,36 @@ func (d *Deps) AdminUpdateInbound(c *gin.Context) {
 			return
 		}
 	}
-	if req.LayerID != nil && *req.LayerID != 0 {
-		var layer models.AccessLayer
-		if err := d.DB.First(&layer, *req.LayerID).Error; err != nil {
-			util.BadRequest(c, "所属对外层不存在")
-			return
-		}
-		if layer.ServerID != inb.ServerID {
-			util.BadRequest(c, "所属对外层必须与入站同属一台服务器")
-			return
-		}
+	effListen := inb.Listen
+	if req.Listen != nil {
+		effListen = *req.Listen
 	}
-	// 端口冲突（排除自己）
-	port := inb.Port
+	effPort := inb.Port
 	if req.Port != nil {
-		port = *req.Port
+		effPort = *req.Port
 	}
-	var cnt int64
-	d.DB.Model(&models.Inbound{}).Where("server_id = ? AND port = ? AND id != ?", inb.ServerID, port, id).Count(&cnt)
-	if cnt > 0 {
-		util.BadRequest(c, "该服务器上端口已被占用")
+	// 被出站或直通管道引用的入站禁止切换为 UDS 监听
+	if !origInbound.IsUDS() && models.IsUDSListen(effListen) {
+		var refOutCnt int64
+		d.DB.Model(&models.ServerOutbound{}).Where("inbound_ref = ?", id).Count(&refOutCnt)
+		if refOutCnt > 0 {
+			util.BadRequest(c, "该入站已被 "+strconv.FormatInt(refOutCnt, 10)+" 个中转出站引用，不能切换为 Unix Domain Socket 监听，请先解除引用")
+			return
+		}
+		var refTunCnt int64
+		d.DB.Model(&models.Inbound{}).Where("(type IN ? OR protocol = ?) AND target_inbound_id = ?", []string{models.InboundTypeTunnel, models.InboundTypeForward}, models.ProtocolTunnel, id).Count(&refTunCnt)
+		if refTunCnt > 0 {
+			util.BadRequest(c, "该入站已被 "+strconv.FormatInt(refTunCnt, 10)+" 个四层直通管道引用为落地目标，不能切换为 Unix Domain Socket 监听，请先解除连线")
+			return
+		}
+	}
+	effProtoForListen := effProto
+	if effType == models.InboundTypeTunnel {
+		effProtoForListen = models.ProtocolTunnel
+	}
+	normListen, normPort, listenErr := d.validateInboundListenAndPort(inb.ServerID, id, effProtoForListen, effListen, effPort, ss)
+	if listenErr != "" {
+		util.BadRequest(c, listenErr)
 		return
 	}
 
@@ -541,11 +489,11 @@ func (d *Deps) AdminUpdateInbound(c *gin.Context) {
 	if req.Protocol != nil {
 		updates["protocol"] = *req.Protocol
 	}
-	if req.Port != nil {
-		updates["port"] = *req.Port
+	if req.Listen != nil || models.IsUDSListen(normListen) {
+		updates["listen"] = normListen
 	}
-	if req.Listen != nil {
-		updates["listen"] = *req.Listen
+	if req.Port != nil || models.IsUDSListen(normListen) {
+		updates["port"] = normPort
 	}
 	if req.SettingsJSON != nil {
 		updates["settings_json"] = sj
@@ -639,28 +587,6 @@ func (d *Deps) AdminUpdateInbound(c *gin.Context) {
 	if req.Flow != nil {
 		updates["flow"] = *req.Flow
 	}
-	if req.ShareAddrStrategy != nil {
-		updates["share_addr_strategy"] = *req.ShareAddrStrategy
-	}
-	if req.ShareAddr != nil {
-		updates["share_addr"] = *req.ShareAddr
-	}
-	if req.SharePort != nil {
-		updates["share_port"] = *req.SharePort
-	}
-	if req.ShareSNI != nil {
-		updates["share_sni"] = *req.ShareSNI
-	}
-	if req.ShareAllowInsecure != nil {
-		updates["share_allow_insecure"] = *req.ShareAllowInsecure
-	}
-	if req.LayerID != nil {
-		if *req.LayerID == 0 {
-			updates["layer_id"] = nil
-		} else {
-			updates["layer_id"] = *req.LayerID
-		}
-	}
 	if req.Remark != nil {
 		updates["remark"] = strings.TrimSpace(*req.Remark)
 		inb.Remark = strings.TrimSpace(*req.Remark)
@@ -682,12 +608,8 @@ func (d *Deps) AdminUpdateInbound(c *gin.Context) {
 	if req.Protocol != nil {
 		candidate.Protocol = *req.Protocol
 	}
-	if req.Port != nil {
-		candidate.Port = *req.Port
-	}
-	if req.Listen != nil {
-		candidate.Listen = *req.Listen
-	}
+	candidate.Port = normPort
+	candidate.Listen = normListen
 	if req.SettingsJSON != nil {
 		candidate.SettingsJSON = sj
 	}
@@ -1012,6 +934,9 @@ func validateTunnelPPAndTarget(inb *models.Inbound, target *models.Inbound) stri
 	if target == nil {
 		return ""
 	}
+	if target.IsUDS() {
+		return "四层直通目标不能为 Unix Domain Socket 入站"
+	}
 	srcTCP, srcUDP := xray.InboundNetworks(inb)
 	dstTCP, dstUDP := xray.InboundNetworks(target)
 	if !(srcTCP && dstTCP) && !(srcUDP && dstUDP) {
@@ -1184,12 +1109,51 @@ func validInboundFlow(f string) bool {
 	return f == "xtls-rprx-vision" || f == "none"
 }
 
-func validShareAddrStrategy(s string) bool {
-	switch s {
-	case "node", "custom":
-		return true
+// validateInboundListenAndPort 统一校验并归一化入站监听地址与端口（支持普通 IP:Port 与 VLESS UDS）。
+// excludeInboundID > 0 时排除自身（更新路径）。返回归一化后的 listen / port 与中文错误消息。
+func (d *Deps) validateInboundListenAndPort(serverID, excludeInboundID uint64, protocol, listen string, port int, streamSettings string) (string, int, string) {
+	normListen := strings.TrimSpace(listen)
+	if models.IsUDSListen(normListen) {
+		if protocol != models.ProtocolVless {
+			return "", 0, "Unix Domain Socket 监听仅支持 VLESS 入站"
+		}
+		if err := models.ValidateUDSListen(normListen); err != nil {
+			return "", 0, err.Error()
+		}
+		if err := xray.ValidateUDSInboundStream(normListen, streamSettings); err != nil {
+			return "", 0, err.Error()
+		}
+		// 同服务器 UDS 路径判重（剥离 ",perm" 并 path.Clean，如 /dev/shm/a.sock 与 /dev/shm/a.sock,0666 判重）
+		wantKey := models.NormalizeUDSListen(normListen)
+		q := d.DB.Model(&models.Inbound{}).Select("id, listen").
+			Where("server_id = ? AND (listen LIKE '/%' OR listen LIKE '@%')", serverID)
+		if excludeInboundID > 0 {
+			q = q.Where("id != ?", excludeInboundID)
+		}
+		var existing []models.Inbound
+		if err := q.Find(&existing).Error; err == nil {
+			for _, item := range existing {
+				if models.NormalizeUDSListen(item.Listen) == wantKey {
+					return "", 0, "该服务器上已存在相同路径的 Unix Domain Socket 监听"
+				}
+			}
+		}
+		return normListen, 0, ""
 	}
-	return false
+
+	if port < 1 || port > 65535 {
+		return "", 0, "端口需在 1-65535 之间"
+	}
+	q := d.DB.Model(&models.Inbound{}).Where("server_id = ? AND port = ?", serverID, port)
+	if excludeInboundID > 0 {
+		q = q.Where("id != ?", excludeInboundID)
+	}
+	var cnt int64
+	q.Count(&cnt)
+	if cnt > 0 {
+		return "", 0, "该服务器上端口已被占用"
+	}
+	return normListen, port, ""
 }
 
 // pushFail 配置生成/待推送失败时向客户端上抛（U19：不再静默打日志返回成功——

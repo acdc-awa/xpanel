@@ -111,7 +111,7 @@ type Inbound struct {
 	Tag            string  `gorm:"size:64;not null" json:"tag"`
 	Protocol       string  `gorm:"size:16;not null" json:"protocol"` // vless / vmess / trojan / shadowsocks
 	Port           int     `gorm:"not null" json:"port"`
-	Listen         string  `gorm:"size:64" json:"listen"`            // 监听地址，空 = 0.0.0.0
+	Listen         string  `gorm:"size:128" json:"listen"`           // 监听地址，空 = 0.0.0.0；支持 UDS（/...[,0666] 或 @abstract）
 	SettingsJSON   string  `gorm:"type:text" json:"settings_json"`   // 协议 settings（透传，clients 由后端注入）
 	StreamSettings string  `gorm:"type:text" json:"stream_settings"` // 传输 streamSettings（透传）
 	Sniffing       string  `gorm:"type:text" json:"sniffing"`        // 嗅探配置（透传）
@@ -123,17 +123,8 @@ type Inbound struct {
 	TrafficReset  string     `gorm:"size:16;default:never" json:"traffic_reset"` // never / daily / weekly / monthly
 	LastResetDate string     `gorm:"size:10" json:"-"`                           // ISSUE-05：上次清零周期键（YYYY-MM-DD / YYYY-MM），防止同周期重复清零
 	ExpiryTime    *time.Time `json:"expiry_time,omitempty"`                      // 入站自身到期时间
-	// 分享地址（订阅专用，与节点监听解耦：四层转发场景监听为内网，订阅给用户的是转发端点）
-	ShareAddrStrategy string `gorm:"size:16;default:node" json:"share_addr_strategy"` // node（服务器 Host）/ custom（自定义地址）
-	ShareAddr         string `gorm:"size:255" json:"share_addr"`                      // 自定义分享地址（域名/IP，不带端口）
-	SharePort         int    `gorm:"default:0" json:"share_port"`                     // 自定义分享端口（0 = 使用入站端口）
-	// 订阅覆写字段（与本地物理监听解耦，支持 Caddy/CDN TLS 卸载模式）
-	// 对外安全层由接入层决议；Host / path 取 streamSettings.xhttpSettings（v7 已删除
-	// share_security / share_host / share_path 三列）。
-	ShareSNI           string  `gorm:"size:255" json:"share_sni"`                 // 订阅 SNI 覆写（如反代域名）
-	ShareAllowInsecure bool    `gorm:"default:false" json:"share_allow_insecure"` // 订阅是否跳过证书检查
-	LayerID            *uint64 `gorm:"index" json:"layer_id,omitempty"`           // 所属对外接入层（空/0 = 直连自持端点；见 AccessLayer）
-	// 入站物理类型形态：user / tunnel（relay / forward 均已退役，仅存量数据保留）
+	// 入站物理类型形态：user / tunnel（relay / forward 均已退役，仅存量数据保留）。
+	// v10 起入站只表达 Xray 物理监听，订阅对外连接地址与客户端 TLS 全部收口到 UserAccessPoint。
 	Type            string  `gorm:"size:16;default:user" json:"type"`         // user（用户入站）/ tunnel（四层直通管道）；relay 仅存量
 	InternalUUID    string  `gorm:"size:36" json:"internal_uuid,omitempty"`   // 历史列（relay 模型已退役），仅老库兜底
 	TargetInboundID *uint64 `gorm:"index" json:"target_inbound_id,omitempty"` // 四层直通目标落地入站 ID（空=待拓扑连线）

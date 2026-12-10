@@ -93,13 +93,6 @@ func (d *Deps) Subscribe(c *gin.Context) {
 		inbMap[i.ID] = i
 	}
 
-	var allLayers []models.AccessLayer
-	_ = d.DB.Find(&allLayers).Error
-	layerMap := make(map[uint64]models.AccessLayer)
-	for _, l := range allLayers {
-		layerMap[l.ID] = l
-	}
-
 	// 2. 用户接入点（订阅的唯一入口；严格白名单：未绑定权限组 = 全员不可见）
 	// 2026-09-03 组内排序：沿用户生效组在绑定表（permission_group_access_points）的
 	// sort_order 遍历——同一接入点绑定多组时可在各组内排不同顺位；同序值回退绑定 ID 稳定序。
@@ -124,8 +117,8 @@ func (d *Deps) Subscribe(c *gin.Context) {
 				if !ok {
 					continue // 已禁用/已删除的接入点不产出节点
 				}
-				// 订阅管道（与画布预览同源）：目标入站 DTO（节点自有地址/挂层端点）→ AP 消费（命名/可选覆写）
-				dto := subscribe.ResolveAPSubscription(&ap, srvMap, inbMap, layerMap, user.UUID)
+				// 订阅管道（与画布预览同源）：目标入站 DTO → AP 消费（命名/端点/客户端 TLS 覆写）
+				dto := subscribe.ResolveAPSubscription(&ap, srvMap, inbMap, user.UUID)
 				if dto == nil {
 					continue
 				}

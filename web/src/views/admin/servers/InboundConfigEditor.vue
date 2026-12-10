@@ -7,32 +7,23 @@ import {
   CsCheckboxGroup,
   CsContainer,
   CsDatePicker,
-  CsForm,
   CsFormItem,
   CsIcon,
   CsInput,
   CsInputNumber,
-  CsModal,
   CsProgressBar,
   CsSegmentedControl,
   CsSelect,
   CsTabs,
   CsToggle,
   toast,
-  messageBox,
 } from '@acdc-awa/cloudscape-vue'
 import type { CheckboxGroupOption, SegmentedOption, TabItem } from '@acdc-awa/cloudscape-vue'
-import {
-  getLayers,
-  createLayer,
-  deleteLayer,
-  getXrayKeys,
-} from '@/api/admin'
-import { errMsg } from '@/api/http'
+import { getXrayKeys } from '@/api/admin'
 import { formatBytes } from '@/utils/format'
 import CodeEditor from '@/components/CodeEditor.vue'
 import TipIcon from '@/components/base/TipIcon.vue'
-import type { AccessLayer } from '@/api/types'
+import { isUdsListen } from '@/components/topology/model'
 
 // 子组件与类型导入
 import type {
@@ -57,7 +48,6 @@ import TlsSecurity from './inbound/securities/TlsSecurity.vue'
 import VlessSettings from './inbound/protocols/VlessSettings.vue'
 import TunnelForward from './inbound/transports/TunnelForward.vue'
 import HysteriaSettings from './inbound/protocols/HysteriaSettings.vue'
-import BusinessSettings from './inbound/common/BusinessSettings.vue'
 import { validateHysteriaFinalMask, validateHysteriaSettings, validateXhttp } from './inbound/validate'
 
 export interface InboundEditorChangePayload {
@@ -75,16 +65,10 @@ export interface InboundEditorChangePayload {
   ratio: number
   total_gb: number
   expiry_time: string | null
-  shareAddrStrategy: string
-  shareAddr: string
-  sharePort: number
-  shareSni: string
-  shareAllowInsecure: boolean
-  layerId: number
   targetInboundId?: number
   targetAddress?: string
   targetPort?: number
-  /** 表单级校验错误（如 xhttp 区间非法、xmux 互斥冲突）；父组件保存前须拦截。 */
+  /** 表单级校验错误（如 xhttp 区间非法、xmux 互斥冲突、UDS 路径非法）；父组件保存前须拦截。 */
   validationError?: string
 }
 
@@ -111,9 +95,6 @@ const props = withDefaults(
     targetPort?: number
     certId?: number
     serverId?: number
-    layerId?: number
-    shareSni?: string
-    shareAllowInsecure?: boolean
   }>(),
   {
     modelValue: '{}',
@@ -132,9 +113,6 @@ const props = withDefaults(
     targetPort: 0,
     certId: 0,
     serverId: 0,
-    layerId: 0,
-    shareSni: '',
-    shareAllowInsecure: false,
   },
 )
 
@@ -155,11 +133,70 @@ const localNetwork = ref<InboundNetwork>((props.network as InboundNetwork) || 't
 const localTlsType = ref<InboundSecurity>((props.tlsType as InboundSecurity) || 'reality')
 
 // 基础网络字段
-const localPort = ref(props.port || 443)
+const listenMode = ref<'tcp' | 'uds'>(isUdsListen(props.listen) ? 'uds' : 'tcp')
+const localPort = ref(isUdsListen(props.listen) ? 0 : (props.port || 443))
 const localTag = ref(props.tag || '')
 const localListen = ref(props.listen || '0.0.0.0')
 const localRemark = ref(props.remark || '')
 const localTrafficReset = ref(props.trafficReset || 'never')
+let lastTcpListen = isUdsListen(props.listen) ? '0.0.0.0' : (props.listen || '0.0.0.0')
+let lastTcpPort = isUdsListen(props.listen) ? 443 : (props.port || 443)
+let lastUdsListen = isUdsListen(props.listen) ? (props.listen || '') : '/dev/shm/xray-xhttp.sock,0666'
+
+const listenModeOptions: SegmentedOption[] = [
+  { id: 'tcp', text: 'IP : 端口' },
+  { id: 'uds', text: 'Unix Domain Socket' },
+]
+
+function onListenModeChange(detail: { selectedId: string | number }) {
+  const next = detail?.selectedId === 'uds' ? 'uds' : 'tcp'
+  if (next === listenMode.value) return
+  if (next === 'uds') {
+    if (!isUdsListen(localListen.value)) {
+      lastTcpListen = localListen.value || '0.0.0.0'
+      lastTcpPort = localPort.value || 443
+    }
+    listenMode.value = 'uds'
+    localListen.value = lastUdsListen || '/dev/shm/xray-xhttp.sock,0666'
+    localPort.value = 0
+  } else {
+    if (isUdsListen(localListen.value)) {
+      lastUdsListen = localListen.value
+    }
+    listenMode.value = 'tcp'
+    localListen.value = lastTcpListen || '0.0.0.0'
+    localPort.value = lastTcpPort || 443
+  }
+  syncFormToJson()
+}
+
+function validateUdsListenClient(raw: string): string {
+  const s = (raw || '').trim()
+  if (!s) return '请填写 Unix Domain Socket 监听路径'
+  if (/[\s\x00-\x1f\x7f]/.test(s)) return 'Unix Domain Socket 监听路径不能包含空白或控制字符'
+  if (s.startsWith('/')) {
+    const parts = s.split(',')
+    if (parts.length > 2) return 'Unix Domain Socket 路径最多包含一个权限后缀（示例：/dev/shm/xray-xhttp.sock,0666）'
+    const sockPath = parts[0]
+    if (sockPath === '/' || sockPath.endsWith('/')) return 'Unix Domain Socket 路径必须指向具体的 socket 文件，不能以 / 结尾'
+    if (new TextEncoder().encode(sockPath).length > 104) return 'Unix Domain Socket 路径长度不能超过 104 字节'
+    if (sockPath.split('/').includes('..')) return 'Unix Domain Socket 路径不能包含相对跳级段 ..'
+    if (parts.length === 2) {
+      const perm = parts[1]
+      if (!/^[0-7]{3,4}$/.test(perm) || parseInt(perm, 8) > 0o777) {
+        return 'Unix Domain Socket 权限后缀格式无效（需为 3-4 位八进制数，如 0666 或 0660）'
+      }
+    }
+    return ''
+  }
+  if (s.startsWith('@')) {
+    if (s.length < 2) return '抽象 Unix Domain Socket 名称不能为空（示例：@xray-xhttp）'
+    if (new TextEncoder().encode(s).length > 104) return '抽象 Unix Domain Socket 名称长度不能超过 104 字节'
+    if (!/^@[A-Za-z0-9._\-/@]+$/.test(s)) return '抽象 Unix Domain Socket 名称仅允许字母、数字及 . _ - / @ 字符'
+    return ''
+  }
+  return 'Unix Domain Socket 路径必须以 /（文件路径）或 @（抽象命名空间）开头'
+}
 
 // 计费与配额
 const localRatio = ref(1)
@@ -173,14 +210,6 @@ const localQuotaPercent = computed(() => {
   if (quota <= 0) return 0
   return Math.min(100, Math.round((localUsedBytes.value / quota) * 100))
 })
-
-// 订阅分享与外部层
-const localShareStrategy = ref('node')
-const localShareAddr = ref('')
-const localSharePort = ref(0)
-const localShareSni = ref(props.shareSni || '')
-const localShareAllowInsecure = ref(props.shareAllowInsecure || false)
-const localLayerId = ref(props.layerId || 0)
 
 // 协议层状态对象（使用 ref 保证双向绑定更新）
 const vlessForm = ref<VlessConfig>({
@@ -344,13 +373,6 @@ const topExtra = ref<Record<string, any>>({})
 // settings 里未建模的协议键（clients 由后端注入，不参与保留）。
 const settingsExtra = ref<Record<string, any>>({})
 
-// 对外接入层列表
-const layers = ref<AccessLayer[]>([])
-const layerDeleting = ref(false)
-const layerQuickOpen = ref(false)
-const layerQuickSaving = ref(false)
-const layerQuickForm = reactive({ name: '', host: '', port: 443, security: 'tls' })
-
 // JSON 编辑状态
 const rawJsonText = ref('')
 const jsonError = ref('')
@@ -375,26 +397,24 @@ const allowedSecurities = computed<InboundSecurity[]>(() => {
 })
 
 // Tab 顺序严格对应入站 JSON 的结构：
-// 顶层四字段 + 面板计费字段（基础设置）→ settings 里各协议独有的键（协议专属字段）
+// 顶层字段 + 面板计费字段（基础设置）→ settings 里各协议独有的键（协议专属字段）
 // → streamSettings(传输 + finalmask + sockopt) → streamSettings(security)
-// → sniffing → 面板订阅字段（不属于 xray 配置）→ 原始 JSON。
+// → sniffing → 原始 JSON。订阅对外地址与客户端 TLS 统一在「接入点」中配置。
 const TAB_LABELS: Record<string, string> = {
   settings: '基础设置',
   protocol: '协议专属字段',
   transport: '传输设置',
   security: '安全',
   sniffing: '嗅探',
-  business: '业务与订阅',
   advanced: '原始 JSON',
 }
 
-// 直通没有安全层、没有业务订阅页（tunnel 恒为 type=tunnel），
-// 目标/转发网络/Proxy Protocol 全部并入传输页，页签只留四页。
+// 直通没有安全层（tunnel 恒为 type=tunnel），目标/转发网络/Proxy Protocol 全部并入传输页。
 const visibleTabIds = computed<string[]>(() => {
   if (localProtocol.value === 'tunnel') {
     return ['settings', 'transport', 'sniffing', 'advanced']
   }
-  return ['settings', 'protocol', 'transport', 'security', 'sniffing', 'business', 'advanced']
+  return ['settings', 'protocol', 'transport', 'security', 'sniffing', 'advanced']
 })
 
 const visibleTabs = computed<TabItem[]>(() => {
@@ -413,6 +433,24 @@ const validationIssues = computed<{ tab: string; message: string }[]>(() => {
   const push = (tab: string, messages: string[]) => {
     for (const message of messages) {
       if (message) issues.push({ tab, message })
+    }
+  }
+
+  // UDS 监听路径校验及 UDS + TLS + 仅 h3 ALPN 冲突拦截
+  if (listenMode.value === 'uds') {
+    if (localProtocol.value !== 'vless') {
+      push('settings', ['Unix Domain Socket 监听仅支持 VLESS 入站'])
+    } else {
+      push('settings', [validateUdsListenClient(localListen.value)])
+      if (localTlsType.value === 'tls') {
+        const alpns = (tlsForm.value.alpn || '')
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean)
+        if (alpns.length > 0 && alpns.every((a) => a === 'h3')) {
+          push('security', ['Unix Domain Socket 不支持服务端仅设 h3（QUIC）；请改用明文由前置反代终结 TLS'])
+        }
+      }
     }
   }
 
@@ -463,11 +501,6 @@ const trafficResetOptions = [
   { label: '每日重置 (daily)', value: 'daily' },
   { label: '每周重置 (weekly)', value: 'weekly' },
   { label: '每月重置 (monthly)', value: 'monthly' },
-]
-
-const layerSecurityOptions = [
-  { label: 'TLS (默认)', value: 'tls' },
-  { label: '明文 (none)', value: 'none' },
 ]
 
 const sniffingTargetOptions: CheckboxGroupOption[] = [
@@ -564,6 +597,12 @@ function onProtocolChange(proto: any) {
     localInboundType.value = 'tunnel'
   } else if (p === 'vless' && (localInboundType.value === 'tunnel' || localInboundType.value === 'forward')) {
     localInboundType.value = 'user'
+  }
+  if (p !== 'vless' && listenMode.value === 'uds') {
+    // 非 VLESS 不支持 UDS：切协议时自动回退为 IP:端口监听
+    listenMode.value = 'tcp'
+    localListen.value = lastTcpListen || '0.0.0.0'
+    localPort.value = lastTcpPort || 443
   }
   enforceCapabilityMatrix()
   syncFormToJson()
@@ -1065,11 +1104,15 @@ function syncFormToJson() {
   const streamJson = buildStreamSettingsJSON()
   const sniffJson = buildSniffingJSON()
 
+  const isUds = listenMode.value === 'uds' && localProtocol.value === 'vless'
+  const effectiveListen = isUds ? localListen.value.trim() : (localListen.value || '0.0.0.0')
+  const effectivePort = isUds ? 0 : localPort.value
+
   rawJsonText.value = JSON.stringify({
     ...(topExtra.value || {}),
     tag: localTag.value,
-    port: localPort.value,
-    listen: localListen.value || '0.0.0.0',
+    ...(isUds ? {} : { port: effectivePort }),
+    listen: effectiveListen,
     protocol: localProtocol.value,
     settings: JSON.parse(settingsJson),
     streamSettings: JSON.parse(streamJson),
@@ -1087,14 +1130,15 @@ function formValidationError(): string {
 }
 
 function emitChange(settingsJson?: string, streamJson?: string, sniffJson?: string) {
+  const isUds = listenMode.value === 'uds' && localProtocol.value === 'vless'
   emit('change', {
     settingsJson: typeof settingsJson === 'string' ? settingsJson : buildSettingsJSON(),
     streamSettings: typeof streamJson === 'string' ? streamJson : buildStreamSettingsJSON(),
     sniffing: typeof sniffJson === 'string' ? sniffJson : buildSniffingJSON(),
     protocol: localProtocol.value,
-    port: localPort.value,
+    port: isUds ? 0 : localPort.value,
     tag: localTag.value,
-    listen: localListen.value || '0.0.0.0',
+    listen: isUds ? localListen.value.trim() : (localListen.value || '0.0.0.0'),
     remark: localRemark.value,
     traffic_reset: localTrafficReset.value,
     type: localInboundType.value,
@@ -1103,12 +1147,6 @@ function emitChange(settingsJson?: string, streamJson?: string, sniffJson?: stri
     ratio: localRatio.value,
     total_gb: localTotalGB.value,
     expiry_time: localExpiryTime.value,
-    shareAddrStrategy: localShareStrategy.value,
-    shareAddr: localShareAddr.value,
-    sharePort: localSharePort.value,
-    shareSni: localShareSni.value,
-    shareAllowInsecure: localShareAllowInsecure.value,
-    layerId: localLayerId.value,
     targetInboundId: tunnelForm.value.target_inbound_id,
     targetAddress: tunnelForm.value.target_address,
     targetPort: tunnelForm.value.target_port,
@@ -1209,9 +1247,25 @@ function parseJsonToForm(str: string) {
       localTlsType.value = 'none'
     }
 
-    if (typeof parsed.port === 'number') localPort.value = parsed.port
     if (parsed.tag && typeof parsed.tag === 'string') localTag.value = parsed.tag
-    if (typeof parsed.listen === 'string') localListen.value = parsed.listen
+    if (typeof parsed.listen === 'string') {
+      localListen.value = parsed.listen
+      if (isUdsListen(parsed.listen)) {
+        listenMode.value = 'uds'
+        lastUdsListen = parsed.listen
+        localPort.value = 0
+      } else {
+        listenMode.value = 'tcp'
+        lastTcpListen = parsed.listen || '0.0.0.0'
+        if (typeof parsed.port === 'number' && parsed.port > 0) {
+          localPort.value = parsed.port
+          lastTcpPort = parsed.port
+        }
+      }
+    } else if (typeof parsed.port === 'number') {
+      localPort.value = parsed.port
+      if (parsed.port > 0) lastTcpPort = parsed.port
+    }
     if (typeof panel.remark === 'string') localRemark.value = panel.remark
     if (typeof panel.traffic_reset === 'string') localTrafficReset.value = panel.traffic_reset
 
@@ -1221,18 +1275,6 @@ function parseJsonToForm(str: string) {
     localUsedBytes.value =
       (typeof panel.up === 'number' ? panel.up : 0) + (typeof panel.down === 'number' ? panel.down : 0)
     if (typeof panel.expiry_time === 'string' && panel.expiry_time) localExpiryTime.value = panel.expiry_time
-    if (typeof panel.share_addr_strategy === 'string') localShareStrategy.value = panel.share_addr_strategy
-    if (typeof panel.share_addr === 'string') localShareAddr.value = panel.share_addr
-    if (typeof panel.share_port === 'number') localSharePort.value = panel.share_port
-    if (typeof panel.share_sni === 'string') localShareSni.value = panel.share_sni
-    if (typeof panel.share_allow_insecure === 'boolean') {
-      localShareAllowInsecure.value = panel.share_allow_insecure
-    } else if (tlsSettings?.allowInsecure === true) {
-      // 旧配置把 skip-cert-verify 存在 tlsSettings.allowInsecure（服务端生成时本就剥离），
-      // 统一归到订阅字段，避免同一语义两个来源。
-      localShareAllowInsecure.value = true
-    }
-    if (typeof panel.layer_id === 'number') localLayerId.value = panel.layer_id
 
     if (parsed.protocol === 'hysteria' || localProtocol.value === 'hysteria') {
       localProtocol.value = 'hysteria'
@@ -1638,7 +1680,7 @@ function parseJsonToForm(str: string) {
       '_panel', 'tag', 'port', 'listen', 'protocol',
       'settings', 'settings_json', 'streamSettings', 'stream_settings', 'sniffing',
       // 旧形态平铺在顶层的面板字段，不参与回写
-      // （share_security / share_host / share_path 已随后端 schema v7 删列下线）
+      // （share_* 与 layer_id 已随后端 schema v7/v10 删列下线）
       'network', 'tls_type', 'remark', 'traffic_reset', 'flow', 'ratio', 'total_gb',
       'expiry_time', 'share_addr_strategy', 'share_addr', 'share_port',
       'share_sni', 'share_allow_insecure', 'layer_id', 'cert_id',
@@ -1707,139 +1749,6 @@ function formatRawJson() {
 }
 
 // -----------------------------------------------------------------------------
-// 对外层与 Caddy 反代
-// -----------------------------------------------------------------------------
-const activeLayer = computed(() => layers.value.find((l) => l.id === localLayerId.value) || null)
-
-// 前置反代卸载只对 vless + xhttp + 明文监听成立；REALITY/TCP/Hysteria 下这段 Caddyfile 是错的。
-const caddyOffloadActive = computed(
-  () => localProtocol.value === 'vless' && localNetwork.value === 'xhttp' && localTlsType.value === 'none',
-)
-
-const caddySnippet = computed(() => {
-  if (!caddyOffloadActive.value) return ''
-  const domain = activeLayer.value ? activeLayer.value.host : localShareSni.value || localShareAddr.value || 'node.example.com'
-  // 反代匹配路径与入站 xhttp 路径必须同值（xray 按 HasPrefix 校验），只有这一个来源。
-  const path = xhttpForm.value.path || '/xhttp-stream'
-  const port = localPort.value || 10086
-  return `${domain} {\n    # 前置 TLS 解密并反代到本地明文 Xray xhttp 入站\n    reverse_proxy ${path} 127.0.0.1:${port}\n}`
-})
-
-async function loadLayers() {
-  if (!props.serverId) {
-    layers.value = []
-    return
-  }
-  try {
-    const { data } = await getLayers(props.serverId)
-    if (data.code === 0) layers.value = data.data.items
-  } catch {
-    layers.value = []
-  }
-}
-
-watch(() => props.serverId, loadLayers, { immediate: true })
-
-async function deleteLayerFromEditor() {
-  const l = activeLayer.value
-  if (!l || !props.serverId) return
-  const count = l.inbound_count ?? 1
-  try {
-    await messageBox.confirm(
-      `删除对外接入层「${l.name}」？该层当前挂载 ${count} 个入站，删除后均回退为直连端点。`,
-      '删除对外接入层',
-      { type: 'warning', confirmButtonText: '确定删除', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  layerDeleting.value = true
-  try {
-    const { data } = await deleteLayer(props.serverId, l.id)
-    if (data.code === 0) {
-      layers.value = layers.value.filter((x) => x.id !== l.id)
-      localLayerId.value = 0
-      toast.success('对外层已删除')
-    } else {
-      toast.error(data.message)
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '删除失败'))
-  } finally {
-    layerDeleting.value = false
-  }
-}
-
-function openLayerQuick() {
-  layerQuickForm.name = ''
-  layerQuickForm.host = ''
-  layerQuickForm.port = 443
-  layerQuickForm.security = 'tls'
-  layerQuickOpen.value = true
-}
-
-async function saveLayerQuick() {
-  if (!props.serverId) return
-  if (!layerQuickForm.name.trim() || !layerQuickForm.host.trim()) {
-    toast.warning('请填写层名称与对外 Host')
-    return
-  }
-  layerQuickSaving.value = true
-  try {
-    const { data } = await createLayer(props.serverId, {
-      name: layerQuickForm.name.trim(),
-      host: layerQuickForm.host.trim(),
-      port: layerQuickForm.port || 443,
-      security: layerQuickForm.security,
-    })
-    if (data.code === 0) {
-      layers.value = [...layers.value, data.data.layer]
-      localLayerId.value = data.data.layer.id
-      layerQuickOpen.value = false
-      toast.success('对外层已创建并绑定')
-    } else {
-      toast.error(data.message)
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '创建失败'))
-  } finally {
-    layerQuickSaving.value = false
-  }
-}
-
-function applyCaddyOffloadPreset() {
-  // 对外 TLS 只能由接入层声明：不挂层时订阅会跟随入站传输层（这里是 none），必错。
-  if (!props.serverId) {
-    toast.warning('请先选择服务器：前置反代需要一个接入层来声明对外 TLS')
-    return
-  }
-  localNetwork.value = 'xhttp'
-  localTlsType.value = 'none'
-  localListen.value = '127.0.0.1'
-  if (localPort.value === 443) {
-    localPort.value = 10086
-  }
-  if (!xhttpForm.value.path) {
-    xhttpForm.value.path = '/xhttp-stream'
-  }
-  xhttpForm.value.mode = 'auto'
-  tcpForm.value.acceptProxyProtocol = false
-
-  const domain = localShareSni.value || localShareAddr.value || 'node.example.com'
-  createLayer(props.serverId, { name: '反代层', host: domain, port: 443, security: 'tls' })
-    .then(({ data }) => {
-      if (data.code === 0) {
-        layers.value = [...layers.value, data.data.layer]
-        localLayerId.value = data.data.layer.id
-        toast.success('已创建对外层「反代层」并绑定（TLS 卸载 + xhttp 传输）')
-      } else {
-        toast.error(data.message)
-      }
-    })
-    .catch((e) => toast.error(errMsg(e, '创建对外层失败')))
-}
-
-// -----------------------------------------------------------------------------
 // 深度监听所有表单变动并同步
 // -----------------------------------------------------------------------------
 watch(
@@ -1847,6 +1756,7 @@ watch(
     localProtocol,
     localNetwork,
     localTlsType,
+    listenMode,
     localPort,
     localTag,
     localListen,
@@ -1856,12 +1766,6 @@ watch(
     localRatio,
     localTotalGB,
     localExpiryTime,
-    localShareStrategy,
-    localShareAddr,
-    localSharePort,
-    localShareSni,
-    localShareAllowInsecure,
-    localLayerId,
     vlessForm,
     tunnelForm,
     hysteriaForm,
@@ -1929,13 +1833,42 @@ watch(
         <div v-show="activeTab === 'settings'" class="tab-pane">
           <CsContainer header="入站顶层字段">
             <div class="form-grid-2">
-              <CsFormItem label="监听地址 (listen)">
-                <CsInput v-model="localListen" placeholder="默认 0.0.0.0" class="mono" />
+              <CsFormItem
+                v-if="localProtocol === 'vless'"
+                label="监听方式"
+                style="grid-column: 1 / -1"
+              >
+                <CsSegmentedControl
+                  :model-value="listenMode"
+                  :options="listenModeOptions"
+                  label="监听方式"
+                  @change="onListenModeChange"
+                />
               </CsFormItem>
 
-              <CsFormItem label="端口 (port)">
-                <CsInputNumber v-model="localPort" :min="1" :max="65535" style="width: 100%" class="mono" />
-              </CsFormItem>
+              <template v-if="localProtocol === 'vless' && listenMode === 'uds'">
+                <CsFormItem
+                  label="Socket 路径 (listen)"
+                  required
+                  style="grid-column: 1 / -1"
+                  constraint-text="支持文件路径（/ 开头，末尾可加 ,0666 放开权限供非 root 的 Caddy 访问）或 Linux 抽象命名空间（@ 开头，如 @xray-xhttp）；无需填写端口。"
+                >
+                  <CsInput
+                    v-model="localListen"
+                    placeholder="/dev/shm/xray-xhttp.sock,0666 或 @xray-xhttp"
+                    class="mono"
+                  />
+                </CsFormItem>
+              </template>
+              <template v-else>
+                <CsFormItem label="监听地址 (listen)">
+                  <CsInput v-model="localListen" placeholder="默认 0.0.0.0" class="mono" />
+                </CsFormItem>
+
+                <CsFormItem label="端口 (port)">
+                  <CsInputNumber v-model="localPort" :min="1" :max="65535" style="width: 100%" class="mono" />
+                </CsFormItem>
+              </template>
 
               <CsFormItem label="唯一标识 (tag)">
                 <CsInput v-model="localTag" placeholder="入站标识，如 Tokyo-VLESS" />
@@ -2105,9 +2038,7 @@ watch(
             v-model="tlsForm"
             :alpn-fixed="localProtocol === 'hysteria' ? 'h3' : ''"
             :quic="localProtocol === 'hysteria'"
-            :allow-insecure="localShareAllowInsecure"
             @update:cert-id="(id) => emit('update:certId', id)"
-            @update:allow-insecure="(v) => localShareAllowInsecure = v"
           />
           <RealitySecurity
             v-else-if="localTlsType === 'reality'"
@@ -2145,33 +2076,7 @@ watch(
           </CsContainer>
         </div>
 
-        <!-- ==================== 6. 业务与订阅 Tab（面板字段，不写入 xray 配置） ==================== -->
-        <div v-show="activeTab === 'business'" class="tab-pane">
-          <BusinessSettings
-            v-if="localInboundType === 'user'"
-            :can-offload="localProtocol === 'vless'"
-            :layer-id="localLayerId"
-            :layers="layers"
-            :server-id="props.serverId"
-            :share-strategy="localShareStrategy"
-            :share-addr="localShareAddr"
-            :share-port="localSharePort"
-            :share-sni="localShareSni"
-            :transport-security="localTlsType"
-            :caddy-snippet="caddySnippet"
-            :layer-deleting="layerDeleting"
-            @update:layer-id="(v) => localLayerId = v"
-            @update:share-strategy="(v) => localShareStrategy = v"
-            @update:share-addr="(v) => localShareAddr = v"
-            @update:share-port="(v) => localSharePort = v"
-            @update:share-sni="(v) => localShareSni = v"
-            @open-layer-quick="openLayerQuick"
-            @delete-layer="deleteLayerFromEditor"
-            @apply-caddy-preset="applyCaddyOffloadPreset"
-          />
-        </div>
-
-        <!-- ==================== 7. 原始 JSON Tab ==================== -->
+        <!-- ==================== 6. 原始 JSON Tab ==================== -->
         <div v-show="activeTab === 'advanced'" class="tab-pane">
           <CsContainer header="入站底层配置 (Config JSON)">
             <template #info>
@@ -2203,38 +2108,6 @@ watch(
       </div>
     </CsTabs>
   </div>
-
-  <!-- 快捷新建对外接入层弹窗 -->
-  <CsModal
-    v-model:visible="layerQuickOpen"
-    header="新建对外接入层"
-    size="medium"
-    :close-on-click-overlay="false"
-  >
-    <CsForm label-position="top">
-      <div class="card-note layer-form-alert">
-        对外接入层定义订阅对外 Host / 端口 / 安全层，创建后将绑定至当前入站。
-      </div>
-      <CsFormItem label="层名称" required>
-        <CsInput v-model="layerQuickForm.name" placeholder="对外层名称" />
-      </CsFormItem>
-      <div class="layer-host-grid">
-        <CsFormItem label="对外 Host" required>
-          <CsInput v-model="layerQuickForm.host" placeholder="域名或 IP" />
-        </CsFormItem>
-        <CsFormItem label="对外端口">
-          <CsInputNumber v-model="layerQuickForm.port" :min="1" :max="65535" style="width: 100%" class="mono" />
-        </CsFormItem>
-      </div>
-      <CsFormItem label="对外安全层">
-        <CsSelect v-model="layerQuickForm.security" :options="layerSecurityOptions" style="width: 100%" />
-      </CsFormItem>
-    </CsForm>
-    <template #footer>
-      <CsButton @click="layerQuickOpen = false">取消</CsButton>
-      <CsButton variant="primary" :loading="layerQuickSaving" @click="saveLayerQuick">创建并绑定</CsButton>
-    </template>
-  </CsModal>
 </template>
 
 <style scoped lang="scss">
@@ -2312,21 +2185,5 @@ watch(
 
 .json-editor-wrap {
   margin-top: 12px;
-}
-
-.layer-form-alert {
-  margin-bottom: 16px;
-}
-
-.layer-host-grid {
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 0 16px;
-}
-
-@media (max-width: $bp-tablet-max) {
-  .layer-host-grid {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

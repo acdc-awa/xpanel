@@ -387,43 +387,42 @@ export interface InboundItem {
   cert_id?: number // 绑定的证书
   enabled: boolean
   flow?: string // 入站级流控：空=无流控 / xtls-rprx-vision
-  share_addr_strategy?: string // node / custom（订阅专用，listen 已退役）
-  share_addr?: string // 自定义分享地址
-  share_port?: number // 自定义分享端口（0 = 用入站端口）
-  share_sni?: string // 订阅 SNI 覆写
-  share_allow_insecure?: boolean // 订阅跳过证书检查
-  layer_id?: number // 所属对外接入层（挂层后订阅端点由层决议）
   created_at: string
 }
 
-// 对外接入层（订阅端点语义的显式分组：对外 host/port/security 自定义，内部实现不可见）
-export interface AccessLayer {
-  id: number
-  server_id: number
-  name: string
-  host: string
-  port: number
-  security: string // tls / none
-  remark?: string
-  inbound_count?: number
-  created_at?: string
-  updated_at?: string
+// 接入点客户端安全层（TLS）配置（订阅下发真源，全空即继承入站）
+export interface AccessPointClientTLS {
+  security?: '' | 'tls' | 'none'
+  sni?: string
+  alpn?: string[]
+  fingerprint?: string
+  allow_insecure?: boolean
+  pinned_peer_cert_sha256?: string
+  verify_peer_cert_by_name?: string
+  ech_enabled?: boolean
+  ech_config?: string
+  ech_query_server_name?: string
 }
 
-// 用户接入点（消费者模型：命名 + 权限组白名单 + 可选对外端点覆写，数据沿管道自适应继承）
+// 用户接入点（订阅与客户端对外配置的唯一真源）
 export interface UserAccessPoint {
   id: number
   name: string
   custom_host?: string
   custom_port?: number
+  client_tls?: AccessPointClientTLS | null
   target_type: 'inbound' | ''
   target_inbound_id?: number
   resolved_host?: string
   resolved_port?: number
   resolved_protocol?: string
+  resolved_security?: string
+  resolved_alpn?: string[]
   resolved_target_desc?: string
   target_server_name?: string
   target_inbound_tag?: string
+  target_inbound_is_uds?: boolean
+  target_inbound_listen?: string
   is_tunnel?: boolean
   tunnel_landing_desc?: string
   enabled: boolean

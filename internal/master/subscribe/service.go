@@ -83,6 +83,70 @@ func sanitizeNodeName(s string) string {
 	return strings.Join(strings.Fields(cleaned), " ")
 }
 
+// isPureBase64ECH 判断 ECH Config 是否为合法纯 base64。
+// mihomo 的 ech-opts.config 会直接 base64.StdEncoding.DecodeString，若写入 Xray 的
+// "domain+https://..." 形态会导致整个代理加载失败；同时标准 base64 字符集本身含 '+'，
+// 因此不能粗暴禁用 '+'，而是排除含 '.' / ':' / "://" / 空白 / "+system" 等非 base64 形态并做实际解码校验。
+func isPureBase64ECH(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.Contains(s, "://") || strings.ContainsAny(s, ".: \t\r\n") {
+		return false
+	}
+	if idx := strings.IndexByte(s, '+'); idx >= 0 {
+		rhs := strings.ToLower(s[idx+1:])
+		if rhs == "system" || rhs == "local" || rhs == "dhcp" {
+			return false
+		}
+	}
+	dec, err := base64.StdEncoding.DecodeString(s)
+	return err == nil && len(dec) > 0
+}
+
+// formatClashALPN 将 ALPN 列表格式化为单行 YAML 流数组（如 [h3]、[h2, http/1.1]）。
+func formatClashALPN(alpn []string) string {
+	if len(alpn) == 0 {
+		return ""
+	}
+	items := make([]string, 0, len(alpn))
+	for _, raw := range alpn {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			continue
+		}
+		if strings.ContainsAny(v, ",'\":[]{} ") {
+			items = append(items, yamlQuote(v))
+		} else {
+			items = append(items, v)
+		}
+	}
+	if len(items) == 0 {
+		return ""
+	}
+	return "[" + strings.Join(items, ", ") + "]"
+}
+
+// formatClashECHOpts 按 mihomo adapter/outbound/ech.go 语义渲染 ech-opts 内部键值。
+// 仅当 config 为纯 base64 时才输出 config；其余形态（空或 Xray domain+dns）走 DNS 自动查询模式。
+func formatClashECHOpts(ech *contracts.ECHClientOptions) string {
+	if ech == nil || !ech.Enabled {
+		return ""
+	}
+	cfg := strings.TrimSpace(ech.Config)
+	if isPureBase64ECH(cfg) {
+		return fmt.Sprintf("enable: true, config: %s", yamlQuote(cfg))
+	}
+	qsn := strings.TrimSpace(ech.QueryServerName)
+	if qsn == "" {
+		if idx := strings.IndexByte(cfg, '+'); idx > 0 {
+			qsn = strings.TrimSpace(cfg[:idx])
+		}
+	}
+	if qsn != "" {
+		return fmt.Sprintf("enable: true, query-server-name: %s", yamlQuote(qsn))
+	}
+	return "enable: true"
+}
+
 // formatClashNode 生成单行紧凑 Flow 映射的 VLESS 节点 YAML（遵循 mihomo/Clash 官方规范，移除冗余字段）。
 // 导出器为哑渲染器：flow 等协议语义已由插件决议进 DTO，此处只做格式映射；
 // 新协议的 Clash 分支在此按 dto.Protocol 扩展。
@@ -145,14 +209,29 @@ func formatClashNode(dto *contracts.ProxyNodeDTO) string {
 			if dto.Security.SNI != "" {
 				parts = append(parts, fmt.Sprintf("servername: %s", dto.Security.SNI))
 			}
+			alpnList := dto.Security.ALPN
+			if len(alpnList) == 0 && network == "xhttp" {
+				alpnList = []string{"h2"}
+			}
+			if alpn := formatClashALPN(alpnList); alpn != "" {
+				parts = append(parts, fmt.Sprintf("alpn: %s", alpn))
+			}
 			parts = append(parts, fmt.Sprintf("client-fingerprint: %s", fp))
+			if dto.Security.PinnedPeerCertSha256 != "" {
+				parts = append(parts, fmt.Sprintf("fingerprint: %s", yamlQuote(dto.Security.PinnedPeerCertSha256)))
+			}
+			if dto.Security.VerifyPeerCertByName != "" {
+				parts = append(parts, fmt.Sprintf("name-cert-verify: %s", yamlQuote(dto.Security.VerifyPeerCertByName)))
+			}
+			if echOpts := formatClashECHOpts(dto.Security.ECH); echOpts != "" {
+				parts = append(parts, fmt.Sprintf("ech-opts: { %s }", echOpts))
+			}
 		default:
 			parts = append(parts, "tls: false")
 		}
 
 		if network == "xhttp" {
 			parts = append(parts, "network: xhttp")
-			parts = append(parts, "alpn: [h2]")
 			if opts := renderXHTTPOpts(dto.Transport); opts != "" {
 				parts = append(parts, fmt.Sprintf("xhttp-opts: { %s }", opts))
 			}
@@ -520,59 +599,24 @@ func NodeName(server *models.Server, inb *models.Inbound) string {
 	return fmt.Sprintf("%s%s", server.Name, ratioStr)
 }
 
-// ShareAddrOf 计算订阅对外地址与端口（订阅专用，与 xray 物理监听解耦）。
-// ShareAddrOf 解析入站「节点自有地址」：策略仅 node（服务器 Host）与 custom（ShareAddr）；
-// 订阅对外地址与物理监听解耦，监听地址（Listen）不参与对外分享（中转端点由接入点 CustomHost/Port 覆写）。
-// 这是订阅管道的第一层；直连入站且接入点未覆写时本值是最终地址。
-func ShareAddrOf(srv *models.Server, inb *models.Inbound) (string, int) {
-	port := inb.Port
-	if inb.SharePort > 0 {
-		port = inb.SharePort
-	}
-	switch inb.ShareAddrStrategy {
-	case "custom":
-		if inb.ShareAddr != "" {
-			return inb.ShareAddr, port
-		}
-	}
-	return srv.Host, port
-}
-
-// BuildNodeDTO 将 Inbound 模型与 Server 模型转换为订阅导出用的 ProxyNodeDTO。
-// 协议知识（传输/安全/flow/凭证派生）由协议插件承担；未注册协议或参数不足返回 nil，
-// 调用方记日志跳过（替代历史上 switch 静默 continue）。
-// layer 非空表示入站挂对外接入层：对外 host/port/security 由层决议（内部实现——直连 TLS /
-// 反代 / CDN——对订阅不可见），SNI 缺省回落层 Host；未挂层（layer=nil）沿用 ShareAddrStrategy
-// 直连端点语义，对外安全层就是入站自身的传输安全层。
-func BuildNodeDTO(srv *models.Server, inb *models.Inbound, userUUID string, layer *models.AccessLayer) *contracts.ProxyNodeDTO {
+// projectInboundDTO 统一的订阅节点投影入口：按已决议的对外 host/port/name 与客户端 TLS 覆写生成 DTO。
+func projectInboundDTO(inb *models.Inbound, host string, port int, name string, userUUID string, clientTLS *contracts.ClientTLSOverride) *contracts.ProxyNodeDTO {
 	plugin := protocols.Find(inb.Protocol)
 	if plugin == nil {
 		log.Printf("[subscribe] 入站 %s 协议 %q 未注册导出插件，跳过", inb.Tag, inb.Protocol)
 		return nil
 	}
-	host, port := ShareAddrOf(srv, inb)
-	// 对外安全层只由接入层决议；不挂层 = 直连入站，安全层跟随 streamSettings。
-	sec := ""
-	sni := inb.ShareSNI
-	if layer != nil {
-		host = layer.Host
-		port = layer.Port
-		sec = layer.Security
-		if sni == "" {
-			sni = layer.Host
-		}
+	if strings.TrimSpace(host) == "" || port <= 0 {
+		log.Printf("[subscribe] 入站 %s 解析出的对外地址或端口无效（host=%q, port=%d），跳过", inb.Tag, host, port)
+		return nil
 	}
 	dto, err := plugin.ProjectClient(&contracts.ClientProjectionInput{
-		Role:          contracts.RoleSubscription,
-		Name:          NodeName(srv, inb),
-		Host:          host,
-		Port:          port,
-		Spec:          contracts.DecodeInbound(inb),
-		EntrySecurity: sec,
-		Share: contracts.ShareOverride{
-			SNI:           sni,
-			AllowInsecure: inb.ShareAllowInsecure,
-		},
+		Role:        contracts.RoleSubscription,
+		Name:        name,
+		Host:        host,
+		Port:        port,
+		Spec:        contracts.DecodeInbound(inb),
+		ClientTLS:   clientTLS,
 		InboundFlow: inb.Flow,
 		UserUUID:    userUUID,
 	})
@@ -586,15 +630,24 @@ func BuildNodeDTO(srv *models.Server, inb *models.Inbound, userUUID string, laye
 	return dto
 }
 
+// BuildNodeDTO 将 Inbound 模型与 Server 模型直接转换为订阅导出用的 ProxyNodeDTO（直连场景）。
+// clientTLS 为可选的客户端安全层覆写；nil 表示完全继承入站自身安全层。
+func BuildNodeDTO(srv *models.Server, inb *models.Inbound, userUUID string, clientTLS *contracts.ClientTLSOverride) *contracts.ProxyNodeDTO {
+	if srv == nil || inb == nil {
+		return nil
+	}
+	return projectInboundDTO(inb, srv.Host, inb.Port, NodeName(srv, inb), userUUID, clientTLS)
+}
+
 // ResolveAPSubscription 沿订阅管道解析用户接入点（AP）产出的订阅节点（/sub 实时订阅与画布预览同源）：
-//  1. 入站自有地址：BuildNodeDTO 按入站 ShareAddrStrategy（node/custom）解析节点 IP/端口；
-//     挂对外接入层（layer_id）时，对外 host/port/security 由层决议（见 BuildNodeDTO）；
-//  2. AP 消费层：命名 + 可选 CustomHost/CustomPort 覆写（最高优先；L4 中转建模退役后，
-//     中转端点由 CustomHost/Port 直接表达——原链路 L4 决议的 (中转机 Host, 监听端口) 即此覆写的缺省值）。
+//  1. 寻路：若目标入站为 tunnel，防环递归追踪至落地承载协议入站；
+//  2. 连接端点：默认基值取首跳（经 tunnel）或落地（直连）的 (Server.Host, Inbound.Port)，
+//     AP 上的 CustomHost / CustomPort 覆写最高优先；最终 host 空或 port <= 0（如 UDS 未填对外端口）兜底跳过；
+//  3. 客户端安全层：消费 AP 的 ClientTLSJSON（SNI / ALPN / uTLS / Pin / VCN / ECH）交协议插件决议。
 //
 // 目标缺失 / 权限组过滤由调用方负责；此处仅解析，解析失败返回 nil。
-func ResolveAPSubscription(ap *models.UserAccessPoint, srvMap map[uint64]models.Server, inbMap map[uint64]models.Inbound, layerMap map[uint64]models.AccessLayer, userUUID string) *contracts.ProxyNodeDTO {
-	if ap.TargetType != "inbound" || ap.TargetInboundID == nil {
+func ResolveAPSubscription(ap *models.UserAccessPoint, srvMap map[uint64]models.Server, inbMap map[uint64]models.Inbound, userUUID string) *contracts.ProxyNodeDTO {
+	if ap == nil || ap.TargetType != "inbound" || ap.TargetInboundID == nil {
 		return nil
 	}
 	targetInb, ok := inbMap[*ap.TargetInboundID]
@@ -609,7 +662,7 @@ func ResolveAPSubscription(ap *models.UserAccessPoint, srvMap map[uint64]models.
 	firstHopSrv := targetSrv
 	firstHopInb := targetInb
 
-	// 四层直通管道寻路：若目标入站为 tunnel，沿 target_inbound_id 递归追溯终结承载协议的入站（VLESS）
+	// 四层直通管道寻路：若目标入站为 tunnel，沿 target_inbound_id 递归追溯终结承载协议的入站（VLESS / Hysteria 2）
 	visited := make(map[uint64]bool)
 	for targetInb.Type == models.InboundTypeTunnel || (targetInb.Type == models.InboundTypeForward && targetInb.Protocol == models.ProtocolTunnel) {
 		visited[targetInb.ID] = true
@@ -630,35 +683,23 @@ func ResolveAPSubscription(ap *models.UserAccessPoint, srvMap map[uint64]models.
 		targetSrv = nextSrv
 	}
 
-	// 挂层解析：目标入站 layer_id → 对外接入层（直连路径的对外暴露面）
-	var layer *models.AccessLayer
-	if targetInb.LayerID != nil {
-		if l, ok := layerMap[*targetInb.LayerID]; ok {
-			layer = &l
-		}
-	}
-	dto := BuildNodeDTO(&targetSrv, &targetInb, userUUID, layer)
-	if dto == nil {
-		return nil
-	}
-
-	// 若经过了四层直通管道，将连接 IP 与端口覆写为【首跳前置机】的对外分享地址与监听端口
+	// 连接地址与端口基值：经 tunnel 取首跳，直连取落地；AP CustomHost/CustomPort 最高优先
+	host := targetSrv.Host
+	port := targetInb.Port
 	if firstHopInb.Type == models.InboundTypeTunnel || (firstHopInb.Type == models.InboundTypeForward && firstHopInb.Protocol == models.ProtocolTunnel) {
-		entryHost, entryPort := ShareAddrOf(&firstHopSrv, &firstHopInb)
-		dto.ServerHost = entryHost
-		dto.ServerPort = entryPort
+		host = firstHopSrv.Host
+		port = firstHopInb.Port
 	}
-
-	if name := sanitizeNodeName(ap.Name); name != "" {
-		dto.Name = name
-	} else {
-		dto.Name = "未命名节点"
-	}
-	if ap.CustomHost != "" {
-		dto.ServerHost = ap.CustomHost
+	if h := strings.TrimSpace(ap.CustomHost); h != "" {
+		host = h
 	}
 	if ap.CustomPort > 0 {
-		dto.ServerPort = ap.CustomPort
+		port = ap.CustomPort
 	}
-	return dto
+
+	name := sanitizeNodeName(ap.Name)
+	if name == "" {
+		name = "未命名节点"
+	}
+	return projectInboundDTO(&targetInb, host, port, name, userUUID, contracts.ClientTLSOverrideFromModel(ap.DecodeClientTLS()))
 }

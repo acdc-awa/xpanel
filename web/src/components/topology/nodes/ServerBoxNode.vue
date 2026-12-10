@@ -3,16 +3,15 @@ import { Handle, Position } from '@vue-flow/core'
 import { ref } from 'vue'
 import { CsIcon } from '@acdc-awa/cloudscape-vue'
 import type { TopologyData } from '@/api/admin'
-import type { AccessLayer, InboundItem } from '@/api/types'
+import type { InboundItem } from '@/api/types'
 import {
   DEFAULT_BOX_W,
   inboundSummary,
   isOutboundDraft,
-  xhttpPathOf,
+  isUdsListen,
   typeInfo,
   type BoxData,
   type BoxOutbound,
-  type LayerGroup,
 } from '../model'
 import { useGridHeight } from '../useGridHeight'
 
@@ -20,8 +19,7 @@ defineProps<{
   data: BoxData
   selected: boolean
   editable: boolean
-  layerGroups: LayerGroup[]
-  nativeInbounds: TopologyData['inbounds']
+  inbounds: TopologyData['inbounds']
 }>()
 
 const emit = defineEmits<{
@@ -30,12 +28,6 @@ const emit = defineEmits<{
   (e: 'create-inbound', serverId: number): void
   (e: 'edit-outbound', out: BoxOutbound): void
   (e: 'create-outbound', serverId: number): void
-  (e: 'create-layer', serverId: number): void
-  (e: 'edit-layer', layer: AccessLayer): void
-  (e: 'delete-layer', layer: AccessLayer): void
-  (e: 'bind-layer', layer: AccessLayer): void
-  (e: 'unbind-inbound', inb: InboundItem): void
-  (e: 'copy-caddyfile', layer: AccessLayer): void
   (e: 'move-inbound-order', serverId: number, inboundId: number, dir: 'up' | 'down'): void
   (e: 'move-outbound-order', serverId: number, outboundId: string, dir: 'up' | 'down'): void
   (e: 'auto-align', serverId: number): void
@@ -96,20 +88,11 @@ useGridHeight(boxEl)
     </div>
 
     <div class="sb-cols">
-      <!-- 入站列：包含 Caddy 认知层容器与常规入站 -->
+      <!-- 入站列：平铺全部物理监听入站（IP:Port 或 UDS） -->
       <div class="sb-col">
         <div class="sb-col-head">
-          <span class="sb-title">入站 <span class="sb-count">{{ data.inbounds.length }}</span></span>
+          <span class="sb-title">入站 <span class="sb-count">{{ inbounds.length }}</span></span>
           <div class="sb-head-actions">
-            <button
-              v-if="editable"
-              class="sb-add-btn layer-add-btn nodrag"
-              title="新建对外接入层（订阅地址分组：内部实现对外不可见）"
-              @click.stop="emit('create-layer', data.server.id)"
-              @dblclick.stop
-            >
-              <CsIcon name="add-plus" size="x-small" />&nbsp;层
-            </button>
             <button
               v-if="editable"
               class="sb-add-btn nodrag"
@@ -122,143 +105,12 @@ useGridHeight(boxEl)
           </div>
         </div>
 
-        <template v-if="data.inbounds.length > 0">
-          <!-- 1. 对外接入层胶囊（显式端点点位；挂载入站行，端点语义全由层决议） -->
+        <template v-if="inbounds.length > 0">
           <div
-            v-for="g in layerGroups"
-            :key="`layer-${g.layer.id}`"
-            class="layer-capsule"
-          >
-            <div class="layer-capsule-head">
-              <div class="layer-head-top">
-                <div class="layer-title">
-                  <CsIcon name="globe" size="x-small" class="layer-icon" />
-                  <span class="layer-name" :title="g.layer.name">{{ g.layer.name }}</span>
-                  <span class="layer-sec" :class="g.layer.security">
-                    {{ g.layer.security === 'tls' ? 'TLS' : '明文' }}
-                  </span>
-                </div>
-                <div class="layer-actions">
-                  <button
-                    class="layer-act-btn nodrag"
-                    title="一键复制该层的 Caddyfile 反代配置片段"
-                    @click.stop="emit('copy-caddyfile', g.layer)"
-                    @dblclick.stop
-                  >
-                    <CsIcon name="copy" size="x-small" />
-                  </button>
-                  <button
-                    v-if="editable"
-                    class="layer-act-btn nodrag"
-                    title="将本机未挂层入站挂载到该层"
-                    @click.stop="emit('bind-layer', g.layer)"
-                    @dblclick.stop
-                  >
-                    <CsIcon name="add-plus" size="x-small" />
-                  </button>
-                  <button
-                    v-if="editable"
-                    class="layer-act-btn nodrag"
-                    title="编辑对外层"
-                    @click.stop="emit('edit-layer', g.layer)"
-                    @dblclick.stop
-                  >
-                    <CsIcon name="settings" size="x-small" />
-                  </button>
-                  <button
-                    v-if="editable"
-                    class="layer-act-btn danger nodrag"
-                    title="删除对外层（挂载入站回退原生行）"
-                    @click.stop="emit('delete-layer', g.layer)"
-                    @dblclick.stop
-                  >
-                    <CsIcon name="remove" size="x-small" />
-                  </button>
-                </div>
-              </div>
-              <div class="layer-head-sub">
-                <span class="layer-endpoint" :title="`${g.layer.host}:${g.layer.port}`">
-                  {{ g.layer.host }}:{{ g.layer.port }}
-                </span>
-              </div>
-            </div>
-            <div class="layer-capsule-body">
-              <div v-if="g.inbounds.length === 0" class="sb-empty layer-empty">暂无挂载入站</div>
-              <div
-                v-for="(inb, inbIdx) in g.inbounds"
-                :key="inb.id"
-                class="sb-row layer-subrow clickable"
-                title="点击编辑入站"
-                @click="emit('edit-inbound', inb)"
-              >
-                <Handle
-                  type="target"
-                  :id="`inb-tgt-${inb.id}`"
-                  :position="Position.Left"
-                  :connectable="editable"
-                  class="ep ext-tgt"
-                />
-                <span
-                  v-if="typeInfo(inb.type).text && inb.type !== 'tunnel'"
-                  class="type-tag"
-                  :class="typeInfo(inb.type).cls"
-                  :title="`类型：${typeInfo(inb.type).text}`"
-                >
-                  {{ typeInfo(inb.type).text }}
-                </span>
-                <span
-                  v-if="xhttpPathOf(inb)"
-                  class="path-badge"
-                  :title="`反代至 127.0.0.1:${inb.port}（路径须与入站 xhttp 设置同值）`"
-                >
-                  {{ xhttpPathOf(inb) }}
-                </span>
-                <span class="port-badge">:{{ inb.port }}</span>
-                <span class="tag clickable" :title="`编辑入站「${inb.tag}」`">{{ inb.tag }}</span>
-                <span class="proto-badge" :class="inboundSummary(inb).cls">{{ inboundSummary(inb).proto }}</span>
-                <div v-if="editable" class="row-hover-actions" @click.stop>
-                  <button
-                    class="layer-unbind-btn nodrag"
-                    title="移出对外层（回退直连端点）"
-                    @click.stop="emit('unbind-inbound', inb)"
-                    @dblclick.stop
-                  >
-                    ×
-                  </button>
-                  <div v-if="g.inbounds.length > 1" class="tag-order-actions">
-                    <button
-                      class="order-btn nodrag"
-                      :disabled="inbIdx === 0"
-                      title="上移入站"
-                      @click.stop="emit('move-inbound-order', data.server.id, inb.id, 'up')"
-                      @dblclick.stop
-                    >▲</button>
-                    <button
-                      class="order-btn nodrag"
-                      :disabled="inbIdx === g.inbounds.length - 1"
-                      title="下移入站"
-                      @click.stop="emit('move-inbound-order', data.server.id, inb.id, 'down')"
-                      @dblclick.stop
-                    >▼</button>
-                  </div>
-                </div>
-                <Handle
-                  type="source"
-                  :id="`inb-src-${inb.id}`"
-                  :position="Position.Right"
-                  :connectable="editable"
-                  class="ep in-ep"
-                />
-              </div>
-            </div>
-          </div>
-
-          <!-- 2. 未挂层原生入站行（直连端点，ShareAddrStrategy 决定对外地址） -->
-          <div
-            v-for="(inb, inbIdx) in nativeInbounds"
+            v-for="(inb, inbIdx) in inbounds"
             :key="inb.id"
             class="sb-row clickable"
-            title="点击编辑入站"
+            :title="isUdsListen(inb.listen) ? `点击编辑入站（UDS：${inb.listen}）` : '点击编辑入站'"
             @click="emit('edit-inbound', inb)"
           >
             <Handle
@@ -276,11 +128,18 @@ useGridHeight(boxEl)
             >
               {{ typeInfo(inb.type).text }}
             </span>
-            <span class="port-badge">:{{ inb.port }}</span>
+            <span
+              v-if="isUdsListen(inb.listen)"
+              class="uds-badge"
+              :title="inb.listen"
+            >
+              UDS
+            </span>
+            <span v-else class="port-badge">:{{ inb.port }}</span>
             <span class="tag clickable" :title="`编辑入站「${inb.tag}」`">{{ inb.tag }}</span>
             <span class="proto-badge" :class="inboundSummary(inb).cls">{{ inboundSummary(inb).proto }}</span>
 
-            <div v-if="editable && nativeInbounds.length > 1" class="row-hover-actions" @click.stop>
+            <div v-if="editable && inbounds.length > 1" class="row-hover-actions" @click.stop>
               <div class="tag-order-actions">
                 <button
                   class="order-btn nodrag"
@@ -291,7 +150,7 @@ useGridHeight(boxEl)
                 >▲</button>
                 <button
                   class="order-btn nodrag"
-                  :disabled="inbIdx === nativeInbounds.length - 1"
+                  :disabled="inbIdx === inbounds.length - 1"
                   title="下移入站"
                   @click.stop="emit('move-inbound-order', data.server.id, inb.id, 'down')"
                   @dblclick.stop
@@ -604,178 +463,16 @@ useGridHeight(boxEl)
     }
   }
 
-  /* 对外接入层胶囊（显式订阅端点分组；挂载入站行） */
   .sb-head-actions {
     display: flex;
     align-items: center;
     gap: 6px;
     flex: none;
   }
-  .layer-add-btn {
-    color: var(--topo-teal);
-    &:hover {
-      background: var(--topo-teal-soft);
-      border-color: var(--topo-teal);
-    }
-  }
-  .layer-capsule {
-    width: 100%;
-    background: var(--topo-surface);
-    border: 1px solid var(--topo-surface-border);
-    border-left: 2px solid var(--topo-teal);
-    border-radius: 8px;
-    padding: 8px;
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
 
-    .layer-capsule-head {
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: 2px;
-      height: 40px;
-      box-sizing: border-box;
-      padding: 0 2px 3px;
-      border-bottom: 1px solid var(--topo-divider);
-
-      .layer-head-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 6px;
-        height: 20px;
-        min-width: 0;
-      }
-
-      .layer-title {
-        display: flex;
-        align-items: center;
-        gap: 5px;
-        min-width: 0;
-        flex: 1;
-      }
-      .layer-icon {
-        flex: none;
-        color: var(--topo-teal);
-      }
-      .layer-name {
-        font-size: 12px;
-        font-weight: 600;
-        color: var(--topo-text-1);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        min-width: 0;
-      }
-      .layer-sec {
-        font-size: 9px;
-        line-height: 12px;
-        padding: 1px 5px;
-        border-radius: 4px;
-        font-weight: 600;
-        flex: none;
-        &.tls {
-          background: var(--topo-teal-soft);
-          color: var(--topo-teal);
-          border: 1px solid var(--topo-teal-border);
-        }
-        &.none {
-          background: var(--topo-row-bg);
-          color: var(--topo-text-2);
-          border: 1px solid var(--topo-row-border);
-        }
-      }
-      .layer-actions {
-        display: flex;
-        align-items: center;
-        gap: 2px;
-        flex: none;
-      }
-      .layer-act-btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 20px;
-        height: 20px;
-        padding: 0;
-        background: transparent;
-        border: 1px solid transparent;
-        border-radius: 4px;
-        color: var(--topo-text-3);
-        cursor: pointer;
-        transition: background-color 0.15s, border-color 0.15s, color 0.15s;
-        &:hover {
-          background: var(--topo-accent-soft);
-          border-color: var(--topo-accent-border);
-          color: var(--topo-accent);
-        }
-      }
-      .layer-act-btn.danger:hover {
-        background: var(--topo-danger-soft);
-        border-color: var(--topo-danger-border);
-        color: var(--topo-danger);
-      }
-
-      .layer-head-sub {
-        display: flex;
-        align-items: center;
-        min-width: 0;
-      }
-      .layer-endpoint {
-        font-size: 11px;
-        line-height: 14px;
-        font-variant-numeric: tabular-nums;
-        color: var(--topo-text-2);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-    }
-
-    .layer-capsule-body {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .layer-subrow {
-      background: var(--topo-card-bg);
-      border-color: var(--topo-row-border);
-      &:hover {
-        background: var(--topo-row-hover);
-        border-color: var(--topo-accent-border);
-      }
-    }
-    .layer-unbind-btn {
-      flex: none;
-      width: 18px;
-      height: 18px;
-      line-height: 16px;
-      text-align: center;
-      border-radius: 50%;
-      font-size: 12px;
-      color: var(--topo-text-3);
-      background: var(--topo-card-bg);
-      border: 1px solid var(--topo-card-border);
-      cursor: pointer;
-      padding: 0;
-      transition: background-color 0.15s, border-color 0.15s, color 0.15s;
-      &:hover {
-        color: var(--topo-danger);
-        background: var(--topo-danger-soft);
-        border-color: var(--topo-danger);
-      }
-    }
-    .layer-empty {
-      font-style: italic;
-    }
-  }
-
-  .path-badge {
+  .uds-badge {
     font-size: 10px;
-    font-variant-numeric: tabular-nums;
+    font-weight: 600;
     color: var(--topo-teal);
     background: var(--topo-teal-soft);
     padding: 1px 5px;

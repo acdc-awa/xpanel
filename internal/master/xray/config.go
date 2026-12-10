@@ -190,6 +190,43 @@ func ValidateOutbound(settingsJSON, streamSettings string) error {
 	return ValidateRealityStream(streamSettings)
 }
 
+// ValidateUDSInboundStream 校验 UDS 入站与安全层/ALPN 的组合约束。
+// UDS 仅支持面向流（SOCK_STREAM）的本机传输，不支持基于 UDP/QUIC 的 HTTP/3 服务端监听；
+// 若 UDS 入站开启 TLS 且 ALPN 仅含 h3，保存期拦截并提示由前置反代终结 TLS。
+func ValidateUDSInboundStream(listen, streamSettings string) error {
+	if !models.IsUDSListen(listen) || strings.TrimSpace(streamSettings) == "" {
+		return nil
+	}
+	var s struct {
+		Security string `json:"security"`
+		TLS      *struct {
+			ALPN []string `json:"alpn"`
+		} `json:"tlsSettings"`
+	}
+	if err := json.Unmarshal([]byte(streamSettings), &s); err != nil {
+		return nil // JSON 语法错误交由 ValidateInbound 统一报错
+	}
+	if strings.EqualFold(strings.TrimSpace(s.Security), "tls") && s.TLS != nil && len(s.TLS.ALPN) > 0 {
+		onlyH3 := true
+		hasAny := false
+		for _, a := range s.TLS.ALPN {
+			v := strings.ToLower(strings.TrimSpace(a))
+			if v == "" {
+				continue
+			}
+			hasAny = true
+			if v != "h3" {
+				onlyH3 = false
+				break
+			}
+		}
+		if hasAny && onlyH3 {
+			return fmt.Errorf("Unix Domain Socket 仅支持流式传输，服务端不能将 ALPN 仅设为 h3（QUIC）；如需 HTTP/3 请将入站设为明文（none）由前置反代终结 TLS 并在接入点配置 alpn=h3")
+		}
+	}
+	return nil
+}
+
 // ValidateTLSCertSource 保存期校验：TLS 入站必须有可用的服务端证书来源。
 // 来源二选一：绑定面板托管证书（certID），或 certificates 里成对的证书/私钥。
 // 否则节点加载配置时直接失败（xray -test 不校验这一点，只有真正握手才暴露）。
@@ -1023,11 +1060,17 @@ func buildInbound(inb *models.Inbound, usersByTag map[string][]protocol.User, ct
 	item := map[string]any{
 		"tag":      spec.Tag,
 		"protocol": spec.Protocol,
-		"port":     spec.Port,
 		"settings": settings,
 	}
-	if spec.Listen != "" && spec.Listen != "0.0.0.0" {
-		item["listen"] = spec.Listen
+	if models.IsUDSListen(spec.Listen) {
+		// UDS 入站（文件路径 /...[,perm] 或抽象命名空间 @...）必须写入 listen 并省略 port，
+		// 与 Xray InboundDetourConfig 的 listenDS 分支完全对齐。
+		item["listen"] = strings.TrimSpace(spec.Listen)
+	} else {
+		item["port"] = spec.Port
+		if spec.Listen != "" && spec.Listen != "0.0.0.0" {
+			item["listen"] = spec.Listen
+		}
 	}
 	if stream != nil {
 		// 证书路径动态注入（Phase T）：当关联了 CertID 且为 TLS 入站时，注入托管证书路径并保留已有 CA 证书

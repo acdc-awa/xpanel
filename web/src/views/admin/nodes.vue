@@ -35,6 +35,7 @@ import { errMsg } from '@/api/http'
 import { formatBytes } from '@/utils/format'
 import { formatDateOnly } from '@/utils/timezone'
 import { useServerScope } from '@/composables/useServerScope'
+import { isUdsListen } from '@/components/topology/model'
 
 const route = useRoute()
 const router = useRouter()
@@ -100,7 +101,8 @@ const filteredInbounds = computed(() => {
       const hitTag = (r.tag || '').toLowerCase().includes(kw)
       const hitRemark = (r.remark || '').toLowerCase().includes(kw)
       const hitPort = String(r.port ?? '').includes(kw)
-      if (!hitTag && !hitRemark && !hitPort) return false
+      const hitListen = (r.listen || '').toLowerCase().includes(kw)
+      if (!hitTag && !hitRemark && !hitPort && !hitListen) return false
     }
     return true
   })
@@ -310,6 +312,7 @@ const apColumns: TableColumn[] = [
   { id: 'groups', header: '开放权限组' },
   { id: 'target', header: '目标绑定' },
   { id: 'endpoint', header: '连接地址' },
+  { id: 'security', header: '安全层' },
   { id: 'status', header: '状态' },
   { id: 'actions', header: '操作', width: '1%' },
 ]
@@ -349,6 +352,33 @@ function apTargetColor(ap: any): BadgeColor {
   return 'blue'
 }
 
+function apSecurityText(ap: UserAccessPoint): string {
+  const sec = (ap.resolved_security || '').toLowerCase()
+  if (!sec) return '—'
+  if (sec === 'reality') return 'REALITY'
+  if (sec === 'tls') {
+    const alpn = (ap.resolved_alpn || []).filter(Boolean)
+    return alpn.length > 0 ? `TLS ｜ ${alpn.join(',')}` : 'TLS'
+  }
+  return '明文'
+}
+
+function apSecurityColor(ap: UserAccessPoint): BadgeColor {
+  const sec = (ap.resolved_security || '').toLowerCase()
+  if (sec === 'tls') return 'green'
+  if (sec === 'reality') return 'blue'
+  return 'grey'
+}
+
+function apEndpointText(ap: UserAccessPoint): string {
+  if (ap.custom_host || ap.custom_port) {
+    const h = ap.custom_host || ap.resolved_host || '自动'
+    const p = ap.custom_port ? String(ap.custom_port) : (ap.resolved_port ? String(ap.resolved_port) : '自动')
+    return `${h}:${p}`
+  }
+  return ''
+}
+
 async function loadAccessPoints() {
   apLoading.value = true
   try {
@@ -383,6 +413,7 @@ async function toggleAccessPoint(ap: any) {
       enabled: !ap.enabled,
       custom_host: ap.custom_host,
       custom_port: ap.custom_port || 0,
+      client_tls: ap.client_tls ?? null,
       remark: ap.remark || '',
       target_type: ap.target_type,
       target_inbound_id: ap.target_inbound_id,
@@ -576,7 +607,17 @@ function inboundTrafficTitle(row: InboundItem): string {
             <template #cell-protocol="{ row }">
               <div class="proto-cell">
                 <CsBadge class="nowrap-badge" :color="inboundChipColor(row)">{{ inboundChipText(row) }}</CsBadge>
-                <span class="cell-mono" :class="{ 'cell-muted': !row.enabled }">:{{ row.port }}</span>
+                <template v-if="isUdsListen(row.listen)">
+                  <CsBadge class="nowrap-badge" color="grey">UDS</CsBadge>
+                  <span
+                    class="cell-mono uds-path-cell"
+                    :class="{ 'cell-muted': !row.enabled }"
+                    :title="row.listen"
+                  >
+                    {{ row.listen }}
+                  </span>
+                </template>
+                <span v-else class="cell-mono" :class="{ 'cell-muted': !row.enabled }">:{{ row.port }}</span>
               </div>
             </template>
 
@@ -713,10 +754,21 @@ function inboundTrafficTitle(row: InboundItem): string {
             </template>
 
             <template #cell-endpoint="{ row }">
-              <span v-if="row.custom_host" class="cell-mono" :class="{ 'cell-muted': !row.enabled }">
-                {{ row.custom_host }}:{{ row.custom_port || '自动' }}
+              <span v-if="apEndpointText(row)" class="cell-mono" :class="{ 'cell-muted': !row.enabled }">
+                {{ apEndpointText(row) }}
               </span>
               <span v-else class="cell-muted">自动继承</span>
+            </template>
+
+            <template #cell-security="{ row }">
+              <CsBadge
+                v-if="row.resolved_security"
+                class="nowrap-badge"
+                :color="apSecurityColor(row)"
+              >
+                {{ apSecurityText(row) }}
+              </CsBadge>
+              <span v-else class="cell-muted">—</span>
             </template>
 
             <template #cell-groups="{ row }">
@@ -876,6 +928,14 @@ function inboundTrafficTitle(row: InboundItem): string {
   align-items: center;
   gap: 6px;
   vertical-align: middle;
+}
+
+.uds-path-cell {
+  display: inline-block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .traffic-cell {

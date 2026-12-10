@@ -37,12 +37,6 @@ export function serializeInboundForEditor(inb: InboundItem | null | undefined): 
       target_address: inb.target_address,
       target_port: inb.target_port,
       cert_id: inb.cert_id || 0,
-      share_addr_strategy: inb.share_addr_strategy,
-      share_addr: inb.share_addr,
-      share_port: inb.share_port,
-      share_sni: inb.share_sni,
-      share_allow_insecure: inb.share_allow_insecure,
-      layer_id: inb.layer_id || 0,
     },
   })
 }
@@ -74,11 +68,5 @@ export function buildInboundPayload(
     target_port: c.targetPort ?? 0,
     cert_id: certId,
     flow: c.flow,
-    share_addr_strategy: c.shareAddrStrategy || 'node',
-    share_addr: c.shareAddr ?? '',
-    share_port: c.sharePort ?? 0,
-    share_sni: c.shareSni ?? '',
-    share_allow_insecure: c.shareAllowInsecure,
-    layer_id: c.layerId ?? 0,
   }
 }

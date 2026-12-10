@@ -26,7 +26,6 @@ import {
 import {
   deleteServerOutbound,
   deleteServerRoutingRule,
-  deleteLayer,
   getTopologyLayout,
   saveTopologyLayout,
   updateInbound,
@@ -35,7 +34,7 @@ import {
   getPermissionGroups,
   type TopologyData,
 } from '@/api/admin'
-import type { InboundItem, ServerOutbound, PermissionGroup, UserAccessPoint, AccessLayer } from '@/api/types'
+import type { InboundItem, ServerOutbound, PermissionGroup, UserAccessPoint } from '@/api/types'
 import { errMsg } from '@/api/http'
 import { useThemeStore } from '@/stores/theme'
 import {
@@ -53,7 +52,6 @@ import {
   AP_EST_H,
   AP_W,
   BOTTOM_PAD,
-  CAP_HED,
   CARD_GAP_X,
   CARD_GAP_Y,
   COL_HED,
@@ -71,15 +69,12 @@ import {
   snapToGrid,
   boxRulePath,
   refEdgePath,
-  xhttpPathOf,
   type BoxData,
   type BoxOutbound,
 } from './model'
 import { findFreeSlot, rectsOverlap, type Rect } from './placement'
 import { useFillViewportHeight } from './useFillViewportHeight'
 
-import LayerDialog from './dialogs/LayerDialog.vue'
-import BindInboundDialog from './dialogs/BindInboundDialog.vue'
 import RuleDialog from './dialogs/RuleDialog.vue'
 import InboundDialog from './dialogs/InboundDialog.vue'
 
@@ -367,29 +362,10 @@ function nodePosOf(s: TopologyData['servers'][number], idx: number) {
   return boxPositions.get(`server-${s.id}`) ?? snapPoint({ x: 40 + idx * (DEFAULT_BOX_W + CARD_GAP_X), y: 24 })
 }
 
-// 对外接入层：入站列先渲染层胶囊（显式端点点位），后渲染未挂层原生行。
-// 行号/盒高估算必须与显示顺序同源（见 inboundColumnRows / estBoxHeight）。
-function layerGroupsOf(serverId: number): { layer: AccessLayer; inbounds: TopologyData['inbounds'] }[] {
+function orderedInboundsOf(serverId: number): TopologyData['inbounds'] {
   const data = props.topology
   if (!data) return []
-  const groups: { layer: AccessLayer; inbounds: TopologyData['inbounds'] }[] = []
-  const order = boxTagOrders.get(`server-${serverId}`)?.inbounds
-  const rank = order && order.length > 0 ? new Map(order.map((id, idx) => [id, idx])) : null
-  for (const l of data.layers ?? []) {
-    if (l.server_id !== serverId) continue
-    const rawInbs = data.inbounds.filter((i) => i.server_id === serverId && i.layer_id === l.id && i.type !== 'channel')
-    const inbounds = rank
-      ? [...rawInbs].sort((a, b) => (rank.has(a.id) ? rank.get(a.id)! : 9999) - (rank.has(b.id) ? rank.get(b.id)! : 9999))
-      : rawInbs
-    groups.push({ layer: l, inbounds })
-  }
-  return groups
-}
-
-function nativeInboundsOf(serverId: number): TopologyData['inbounds'] {
-  const data = props.topology
-  if (!data) return []
-  const list = data.inbounds.filter((i) => i.server_id === serverId && !i.layer_id && i.type !== 'channel')
+  const list = data.inbounds.filter((i) => i.server_id === serverId && i.type !== 'channel')
   const order = boxTagOrders.get(`server-${serverId}`)?.inbounds
   if (!order || order.length === 0) return list
   const rank = new Map(order.map((id, idx) => [id, idx]))
@@ -401,50 +377,17 @@ function nativeInboundsOf(serverId: number): TopologyData['inbounds'] {
 }
 
 // 入站列显示布局：返回每行中心 Y（相对盒顶，含 HEADER_H）与列总高（顶到底含底部内边距）。
-// 列内元素以 8px 间距依次排列：层胶囊 = 内边距 8 + 头 32 + 间距 8 + 行；普通行 = 32。
 function inboundColumnRows(serverId: number): { rows: { id: number; centerY: number }[]; colH: number } {
   const data = props.topology
   const rows: { id: number; centerY: number }[] = []
   if (!data) return { rows, colH: HEADER_H + COL_HED + GAP + ROW_BOX_H + BOTTOM_PAD }
   let y = HEADER_H + COL_HED
-  for (const g of layerGroupsOf(serverId)) {
-    y += GAP // 列内元素间距
-    y += CAP_HED // 胶囊上内边距 + 头 + 头下间距
-    if (g.inbounds.length === 0) {
-      rows.push({ id: -g.layer.id, centerY: y + ROW_BOX_H / 2 })
-      y += ROW_BOX_H + GAP // 空层仍占一行「暂无挂载」
-      continue
-    }
-    for (const inb of g.inbounds) {
-      rows.push({ id: inb.id, centerY: y + ROW_BOX_H / 2 })
-      y += ROW_BOX_H + GAP
-    }
-  }
-  for (const inb of nativeInboundsOf(serverId)) {
+  for (const inb of orderedInboundsOf(serverId)) {
     y += GAP
     rows.push({ id: inb.id, centerY: y + ROW_BOX_H / 2 })
     y += ROW_BOX_H
   }
   return { rows, colH: y + BOTTOM_PAD }
-}
-
-// 复制层级 Caddyfile 反代片段（domain = 层 Host；每个挂载入站一个 path → 本地 xray 端口）
-function copyLayerCaddyfile(layer: AccessLayer) {
-  const inbs = layerGroupsOf(layer.server_id).find((g) => g.layer.id === layer.id)?.inbounds ?? []
-  const lines = [`# === Caddyfile 示例 (${layer.host}) ===`, `${layer.host} {`]
-  for (const inb of inbs) {
-    // 路径只取 xhttpSettings.path：xray 按 HasPrefix 校验，反代匹配必须与它同值。
-    const path = xhttpPathOf(inb)
-    lines.push(`    # 入站 [${inb.tag}] 转发至本地 Xray 端口 ${inb.port}`)
-    if (path) {
-      lines.push(`    reverse_proxy ${path} 127.0.0.1:${inb.port}`)
-    } else {
-      lines.push('    # 非 xhttp 入站无法按路径分流：请为它使用独立端口或独立域名')
-    }
-  }
-  lines.push(`}`)
-  navigator.clipboard.writeText(lines.join('\n'))
-  toast.success(`已复制 ${layer.host} 的 Caddyfile 配置片段`)
 }
 
 // 按 tag_orders 排序列出服务器出站项
@@ -524,38 +467,15 @@ function setServerTagOrder(serverId: number, patch: { inbounds?: number[]; outbo
 
 function moveInboundOrder(serverId: number, inboundId: number, direction: 'up' | 'down') {
   if (!props.topology) return
-  const inb = props.topology.inbounds.find((i) => i.id === inboundId)
-  if (!inb) return
-  const list = inb.layer_id
-    ? (layerGroupsOf(serverId).find((g) => g.layer.id === inb.layer_id)?.inbounds ?? []).map((i) => i.id)
-    : nativeInboundsOf(serverId).map((i) => i.id)
+  const list = orderedInboundsOf(serverId).map((i) => i.id)
   const idx = list.indexOf(inboundId)
   if (idx === -1) return
   const targetIdx = direction === 'up' ? idx - 1 : idx + 1
   if (targetIdx < 0 || targetIdx >= list.length) return
-  const swapped = list[targetIdx]
   const tmp = list[idx]
   list[idx] = list[targetIdx]
   list[targetIdx] = tmp
-
-  const existingOrder = boxTagOrders.get(`server-${serverId}`)?.inbounds ?? allInboundsOf(serverId)
-  const nextOrder = [...existingOrder]
-  const posA = nextOrder.indexOf(inboundId)
-  const posB = nextOrder.indexOf(swapped)
-  if (posA !== -1 && posB !== -1) {
-    const t = nextOrder[posA]
-    nextOrder[posA] = nextOrder[posB]
-    nextOrder[posB] = t
-    setServerTagOrder(serverId, { inbounds: nextOrder })
-  } else {
-    // 兜底：existingOrder 缺本组成员（旧数据只播种过部分入站）时按占位合并而非整组替换，
-    // 他组成员保留原相对序，避免抹掉另一组的自定义顺序
-    const groupSet = new Set(list)
-    const queue = [...list]
-    const merged = existingOrder.map((id) => (groupSet.has(id) ? (queue.shift() ?? id) : id))
-    while (queue.length > 0) merged.push(queue.shift()!)
-    setServerTagOrder(serverId, { inbounds: merged })
-  }
+  setServerTagOrder(serverId, { inbounds: list })
 }
 
 function moveOutboundOrder(serverId: number, outboundId: string, direction: 'up' | 'down') {
@@ -575,7 +495,7 @@ function moveOutboundOrder(serverId: number, outboundId: string, direction: 'up'
 // 根据当前入站顺序与路由规则，自动重排出站顺序，消除盒内走线交叉
 function autoAlignServerTags(serverId: number) {
   if (!props.topology) return
-  const inbs = nativeInboundsOf(serverId)
+  const inbs = orderedInboundsOf(serverId)
   const rules = (props.topology.routing_rules || []).filter((r) => r.server_id === serverId && r.enabled)
   const srvNode = (nodes.value as any[]).find((n) => n.id === `server-${serverId}`)
   const outbounds: BoxOutbound[] = (srvNode?.data as BoxData)?.outbounds ?? []
@@ -888,7 +808,6 @@ function buildGraph(data: TopologyData): string | null {
       server: s,
       inbounds: inbByServer.get(s.id) || [],
       outbounds: getOrderedOutbounds(s.id, outByServer.get(s.id) || []),
-      layers: (data.layers ?? []).filter((l) => l.server_id === s.id),
       boxWidth: getBoxWidth(s.id),
     } as BoxData,
   }))
@@ -1321,87 +1240,6 @@ function openEditAccessPoint(ap: UserAccessPoint) {
 
 // 目标落地服务器候选（全部 Xray 托管节点；l4_relay 已于 2026-08-24 退役）
 const availableXrayServers = computed(() => props.topology?.servers || [])
-
-// ---- 对外接入层弹窗（组件与表单在 dialogs/LayerDialog.vue）----
-const layerDialogOpen = ref(false)
-const layerEditing = ref<AccessLayer | null>(null)
-const layerServerId = ref(0)
-
-function openCreateLayer(serverId: number) {
-  layerServerId.value = serverId
-  layerEditing.value = null
-  layerDialogOpen.value = true
-}
-
-function openEditLayer(layer: AccessLayer) {
-  layerServerId.value = layer.server_id
-  layerEditing.value = layer
-  layerDialogOpen.value = true
-}
-
-// 画布胶囊上的「删除」快捷入口与弹窗底部按钮共用这一个删除流程
-async function handleDeleteLayer(layer: AccessLayer) {
-  try {
-    await messageBox.confirm(
-      `删除对外层「${layer.name}」？挂载的入站将回退为直连端点（原生行），订阅地址改为入站自身分享地址。`,
-      '删除对外层',
-      { type: 'warning', confirmButtonText: '确定删除', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  try {
-    const { data } = await deleteLayer(layer.server_id, layer.id)
-    if (data.code === 0) {
-      toast.success('已删除对外层')
-      layerDialogOpen.value = false
-      emit('changed')
-    } else {
-      toast.error(data.message)
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '删除失败'))
-  }
-}
-
-// ---- 入站挂载对外层（组件在 dialogs/BindInboundDialog.vue）----
-const bindDialogOpen = ref(false)
-const bindServerId = ref(0)
-const bindLayerId = ref(0)
-
-const availableBindInbounds = computed(() => {
-  if (!props.topology) return []
-  return props.topology.inbounds.filter((i) => i.server_id === bindServerId.value && !i.layer_id)
-})
-
-function openBindInbound(layer: AccessLayer) {
-  bindServerId.value = layer.server_id
-  bindLayerId.value = layer.id
-  if (availableBindInbounds.value.length === 0) {
-    toast.info('该服务器暂无可挂载的入站（已全部挂层）')
-    return
-  }
-  bindDialogOpen.value = true
-}
-
-async function unbindInbound(inb: InboundItem) {
-  try {
-    await messageBox.confirm(`将入站「${inb.tag}」移出对外层，恢复为直连端点？`, '移出对外层', { type: 'warning' })
-  } catch {
-    return
-  }
-  try {
-    const { data } = await updateInbound(inb.id, { layer_id: 0 })
-    if (data.code === 0) {
-      toast.success('已移出对外层')
-      emit('changed')
-    } else {
-      toast.error(data.message)
-    }
-  } catch (e) {
-    toast.error(errMsg(e, '操作失败'))
-  }
-}
 
 // ---- 出站编辑器弹窗 ----
 const outboundEditorOpen = ref(false)
@@ -2072,19 +1910,12 @@ function handleMobileAction(id: string | number) {
           :data="nodeProps.data"
           :selected="!!nodeProps.selected"
           :editable="!!editable"
-          :layer-groups="layerGroupsOf(nodeProps.data.server.id)"
-          :native-inbounds="nativeInboundsOf(nodeProps.data.server.id)"
+          :inbounds="orderedInboundsOf(nodeProps.data.server.id)"
           @open-server="emit('open-server', $event)"
           @edit-inbound="openEditInbound"
           @create-inbound="openCreateInbound"
           @edit-outbound="openEditOutbound"
           @create-outbound="openCreateOutbound"
-          @create-layer="openCreateLayer"
-          @edit-layer="openEditLayer"
-          @delete-layer="handleDeleteLayer"
-          @bind-layer="openBindInbound"
-          @unbind-inbound="unbindInbound"
-          @copy-caddyfile="copyLayerCaddyfile"
           @move-inbound-order="moveInboundOrder"
           @move-outbound-order="moveOutboundOrder"
           @auto-align="autoAlignServerTags"
@@ -2140,23 +1971,6 @@ function handleMobileAction(id: string | number) {
       :server-id="ruleServerId"
       :inbound-tag="ruleInboundTag"
       :outbound-tag="ruleOutboundTag"
-      @changed="emit('changed')"
-    />
-
-    <!-- 对外接入层新建/编辑弹窗 -->
-    <LayerDialog
-      v-model:visible="layerDialogOpen"
-      :server-id="layerServerId"
-      :layer="layerEditing"
-      @changed="emit('changed')"
-      @delete="handleDeleteLayer"
-    />
-
-    <!-- 入站挂载对外层弹窗 -->
-    <BindInboundDialog
-      v-model:visible="bindDialogOpen"
-      :layer-id="bindLayerId"
-      :candidates="availableBindInbounds"
       @changed="emit('changed')"
     />
   </div>

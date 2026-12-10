@@ -22,7 +22,6 @@ import type {
   AdminNotificationsResult,
   ServerOutbound,
   ServerRoutingRule,
-  AccessLayer,
 } from './types'
 
 export type {
@@ -36,13 +35,13 @@ export type {
   CACertItem,
   InboundItem,
   UserAccessPoint,
+  AccessPointClientTLS,
   Invitation,
   Order,
   PermissionGroup,
   Plan,
   ServerOutbound,
   ServerRoutingRule,
-  AccessLayer,
 } from './types'
 
 /** 仪表盘流量口径：今日 / 近 7 天 / 本月（驱动排行榜与服务器流量分布，三者同源）。 */
@@ -749,12 +748,6 @@ export interface InboundPayload {
   target_port?: number
   cert_id?: number
   flow?: string // 入站级流控：空=无流控 / xtls-rprx-vision
-  share_addr_strategy?: string // node / custom（订阅专用，listen 已退役）
-  share_addr?: string // 自定义分享地址
-  share_port?: number // 自定义分享端口（0 = 用入站端口）
-  share_sni?: string
-  share_allow_insecure?: boolean
-  layer_id?: number // 所属对外接入层（0/undefined = 直连；仅同一服务器的层有效）
 }
 
 export function getInbounds(serverId?: number) {
@@ -1066,7 +1059,6 @@ export interface TopologyData {
   access_points?: UserAccessPoint[]
   outbounds: TopologyOutbound[]
   routing_rules: TopologyRule[]
-  layers?: AccessLayer[]
 }
 
 export function getTopology() {
@@ -1091,23 +1083,6 @@ export function setAccessPointTarget(id: number, payload: { target_type: string;
 
 export function deleteAccessPoint(id: number) {
   return http.delete<ApiResp<{ deleted: number }>>(`/admin/access-points/${id}`)
-}
-
-// 对外接入层（订阅端点语义的显式分组：对外 host/port/security 自定义，内部实现不可见）
-export function getLayers(serverId: number) {
-  return http.get<ApiResp<{ items: AccessLayer[] }>>(`/admin/servers/${serverId}/layers`)
-}
-
-export function createLayer(serverId: number, payload: Partial<AccessLayer>) {
-  return http.post<ApiResp<{ layer: AccessLayer }>>(`/admin/servers/${serverId}/layers`, payload)
-}
-
-export function updateLayer(serverId: number, layerId: number, payload: Partial<AccessLayer>) {
-  return http.put<ApiResp<{ layer: AccessLayer }>>(`/admin/servers/${serverId}/layers/${layerId}`, payload)
-}
-
-export function deleteLayer(serverId: number, layerId: number) {
-  return http.delete<ApiResp<{ deleted: boolean }>>(`/admin/servers/${serverId}/layers/${layerId}`)
 }
 
 // 画布布局云端同步（盒子位置/宽度 + 内容哈希去重，跨浏览器/设备统一；settings 表存 JSON）

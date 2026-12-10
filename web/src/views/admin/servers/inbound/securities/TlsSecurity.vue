@@ -18,14 +18,11 @@ const props = defineProps<{
   alpnFixed?: string
   /** QUIC 传输（Hysteria 2）：只支持 TLS 1.3，版本范围与加密套件无意义。 */
   quic?: boolean
-  /** 订阅是否跳过证书校验（面板字段 share_allow_insecure，唯一真源）。 */
-  allowInsecure?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: TlsConfig): void
   (e: 'update:certId', value: number): void
-  (e: 'update:allowInsecure', value: boolean): void
 }>()
 
 const certs = ref<CertItem[]>([])
@@ -188,26 +185,6 @@ function onCertChange(val: any) {
                 :model-value="modelValue.reject_unknown_sni"
                 label="rejectUnknownSni"
                 @update:model-value="(v: boolean) => updateField('reject_unknown_sni', v)"
-              />
-            </div>
-          </CsFormItem>
-        </div>
-      </CsExpandableSection>
-    </CsContainer>
-
-    <!-- 微卡片 3: 订阅透传（仅影响用户订阅，服务端不生效） -->
-    <CsContainer class="section-gap" :disable-content-paddings="true">
-      <CsExpandableSection header="订阅透传（仅影响用户订阅）" variant="container">
-        <div class="form-grid-2">
-          <CsFormItem label="跳过客户端证书校验 (allowInsecure)">
-            <template #info>
-              <TipIcon content="写入面板字段 share_allow_insecure，仅影响用户订阅；机间出站的证书校验由落地方自动决定（托管 CA → CA 验签，自签 → 指纹 Pin），不读取本开关。" />
-            </template>
-            <div class="control-cell">
-              <CsToggle
-                :model-value="Boolean(allowInsecure)"
-                label="订阅下发 skip-cert-verify"
-                @update:model-value="(v: boolean) => emit('update:allowInsecure', v)"
               />
             </div>
           </CsFormItem>

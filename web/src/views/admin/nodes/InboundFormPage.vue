@@ -32,6 +32,7 @@ import { useAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
 import { usePageBack } from '@/composables/usePageBack'
 import PageBackButton from '@/components/base/PageBackButton.vue'
 import { buildInboundPayload, serializeInboundForEditor } from './inboundSerializer'
+import { isUdsListen } from '@/components/topology/model'
 
 const route = useRoute()
 
@@ -150,8 +151,12 @@ async function handleSave() {
     toast.warning('请选择所属服务器')
     return
   }
-  if (!c.tag.trim() || !c.port) {
-    toast.warning('请填写标签与端口')
+  if (!c.tag.trim()) {
+    toast.warning('请填写标签')
+    return
+  }
+  if (!isUdsListen(c.listen) && !c.port) {
+    toast.warning('请填写监听端口')
     return
   }
   if (c.validationError) {
@@ -242,7 +247,7 @@ async function handleDelete() {
         <CsContainer v-if="!isEdit" header="所属服务器">
           <CsFormField
             label="目标服务器"
-            description="选择要承载该入站监听的服务器，对外接入层与证书列表将随之联动。"
+            description="选择要承载该入站监听的服务器，托管证书列表将随之联动。"
           >
             <CsSelect
               v-model="formServerId"
@@ -262,7 +267,6 @@ async function handleDelete() {
           :inbound-id="inbound?.id || 0"
           :cert-id="formCertId"
           :server-id="formServerId"
-          :layer-id="inbound?.layer_id || 0"
           :target-inbound-id="inbound?.target_inbound_id"
           :target-address="inbound?.target_address || ''"
           :target-port="inbound?.target_port || 0"

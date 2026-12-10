@@ -1,5 +1,20 @@
 import type { TopologyData } from '@/api/admin'
-import type { AccessLayer } from '@/api/types'
+
+/** 判断监听地址是否为 Unix Domain Socket（/... 或 @abstract）。 */
+export function isUdsListen(listen?: string): boolean {
+  const s = (listen || '').trim()
+  return s.startsWith('/') || s.startsWith('@')
+}
+
+/** 剥离文件路径 UDS 末尾的权限后缀（如 /dev/shm/a.sock,0666 → /dev/shm/a.sock）。 */
+export function stripUdsPerm(listen?: string): string {
+  const s = (listen || '').trim()
+  if (s.startsWith('/')) {
+    const idx = s.indexOf(',')
+    return idx >= 0 ? s.slice(0, idx) : s
+  }
+  return s
+}
 
 /** 画布内一个出站行（DB 行 + 生成期派生/虚拟行统一成这个形状）。 */
 export interface BoxOutbound {
@@ -20,14 +35,8 @@ export interface BoxData {
   server: TopologyData['servers'][number]
   inbounds: TopologyData['inbounds']
   outbounds: BoxOutbound[]
-  layers: AccessLayer[]
   /** 用户拉伸后的盒子宽度（未拉伸 = 默认 440）。 */
   boxWidth?: number
-}
-
-export interface LayerGroup {
-  layer: AccessLayer
-  inbounds: TopologyData['inbounds']
 }
 
 /**
@@ -45,8 +54,6 @@ export const ROW_H = ROW_BOX_H + GAP
 export const HEADER_H = 56
 /** 卡片底部内边距。 */
 export const BOTTOM_PAD = 16
-/** 层胶囊头部开销（容器内边距 8 + 头 40 + 头下间距 8），与 CSS 对齐。 */
-export const CAP_HED = 56
 /** 列头盒高（不含列内首个间距）。 */
 export const COL_HED = 32
 /** 卡片之间的默认留白，同时用于自动排版与空位搜索。 */

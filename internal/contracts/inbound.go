@@ -38,6 +38,7 @@ type InboundSpec struct {
 // TLSSpec TLS 安全层（订阅/生成消费的字段集；其余经 InboundSpec.Stream 兜底）。
 type TLSSpec struct {
 	ServerName           string
+	ALPN                 []string
 	AllowInsecure        bool
 	DisableSystemRoot    bool
 	PinnedPeerCertSha256 string
@@ -173,6 +174,7 @@ func decodeStreamInto(spec *InboundSpec, raw string, strict bool) error {
 	if tls, ok := m["tlsSettings"].(map[string]any); ok {
 		spec.TLS = &TLSSpec{
 			ServerName:           strOf(tls, "serverName"),
+			ALPN:                 strListOf(tls, "alpn"),
 			AllowInsecure:        boolOf(tls, "allowInsecure"),
 			DisableSystemRoot:    boolOf(tls, "disableSystemRoot"),
 			PinnedPeerCertSha256: strOf(tls, "pinnedPeerCertSha256"),

@@ -496,30 +496,12 @@ func (d *Deps) AdminTopology(c *gin.Context) {
 		apViews = append(apViews, buildAccessPointView(ap, apGroupMap[ap.ID], srvMap, inbMap))
 	}
 
-	// 对外接入层（显式端点分组：layers + 各层挂载入站数）
-	var layers []models.AccessLayer
-	if err := d.DB.Order("server_id ASC, id ASC").Find(&layers).Error; err != nil {
-		util.ServerError(c, "查询失败")
-		return
-	}
-	layerInbCount := make(map[uint64]int, len(layers))
-	for i := range inbounds {
-		if inbounds[i].LayerID != nil {
-			layerInbCount[*inbounds[i].LayerID]++
-		}
-	}
-	layerViews := make([]accessLayerView, 0, len(layers))
-	for i := range layers {
-		layerViews = append(layerViews, toAccessLayerView(layers[i], layerInbCount[layers[i].ID]))
-	}
-
 	util.OK(c, gin.H{
 		"servers":       srvViews,
 		"inbounds":      inbViews,
 		"access_points": apViews,
 		"outbounds":     outViews,
 		"routing_rules": ruleViews,
-		"layers":        layerViews,
 	})
 }
 
@@ -631,7 +613,7 @@ func (d *Deps) AdminSaveTopologyLayout(c *gin.Context) {
 }
 
 // previewAccessPointNodes 按权限组可见的启用接入点生成预览节点（groupID = 0 时取全部启用接入点作样例）。
-// 管道解析与订阅同源：直连入站继承节点地址/端口（挂层走接入层决议）；AP CustomHost/Port 覆写优先。
+// 管道解析与订阅同源：直连入站继承节点地址/端口；AP CustomHost/Port 与客户端 TLS 覆写优先。
 func (d *Deps) previewAccessPointNodes(groupID uint64, mockUUID string) []contracts.ProxyNodeDTO {
 	var aps []models.UserAccessPoint
 	_ = d.DB.Where("enabled = ?", true).Order("id ASC").Find(&aps).Error
@@ -657,12 +639,6 @@ func (d *Deps) previewAccessPointNodes(groupID uint64, mockUUID string) []contra
 	for _, inb := range inbs {
 		inbMap[inb.ID] = inb
 	}
-	var layers []models.AccessLayer
-	_ = d.DB.Find(&layers).Error
-	layerMap := make(map[uint64]models.AccessLayer, len(layers))
-	for _, l := range layers {
-		layerMap[l.ID] = l
-	}
 
 	dtos := make([]contracts.ProxyNodeDTO, 0, len(aps))
 	for _, ap := range aps {
@@ -679,7 +655,7 @@ func (d *Deps) previewAccessPointNodes(groupID uint64, mockUUID string) []contra
 			}
 		}
 
-		dto := subscribe.ResolveAPSubscription(&ap, srvMap, inbMap, layerMap, mockUUID)
+		dto := subscribe.ResolveAPSubscription(&ap, srvMap, inbMap, mockUUID)
 		if dto == nil {
 			continue
 		}

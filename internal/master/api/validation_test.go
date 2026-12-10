@@ -85,7 +85,8 @@ func TestAdminCreateInboundSemanticValidation(t *testing.T) {
 		`{"server_id":` + sid + `,"tag":"bad-port","protocol":"vless","port":70000}`,
 		`{"server_id":` + sid + `,"tag":"bad-type","protocol":"vless","port":443,"type":"magic"}`,
 		`{"server_id":` + sid + `,"tag":"bad-flow","protocol":"vless","port":443,"flow":"magic"}`,
-		`{"server_id":` + sid + `,"tag":"bad-share-port","protocol":"vless","port":443,"share_port":70000}`,
+		`{"server_id":` + sid + `,"tag":"bad-uds-non-vless","protocol":"hysteria","port":0,"listen":"/dev/shm/hy2.sock"}`,
+		`{"server_id":` + sid + `,"tag":"bad-uds-path","protocol":"vless","port":0,"listen":"/dev/shm/a.sock,0999"}`,
 	}
 	for _, body := range bad {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/inbounds", strings.NewReader(body))

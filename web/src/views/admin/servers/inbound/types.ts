@@ -132,8 +132,8 @@ export interface TlsConfig {
   cipher_suites: string
   min_version: string
   max_version: string
-  // 「跳过客户端证书校验」是订阅字段（share_allow_insecure），不放在 TLS 配置里：
-  // 安全层只负责调度它，值由编辑器统一持有，避免同一个语义出现两个开关。
+  // 「跳过客户端证书校验」（allow_insecure）等客户端 TLS 参数已统一迁至接入点 client_tls，
+  // 入站服务端 TLS 配置不再持有客户端校验项。
   reject_unknown_sni: boolean
   // 历史遗留：入站曾允许配置 usage=verify 的 CA 证书（服务端不消费）。
   // 控件已移除，仅原样回写，避免存量配置在保存时丢字段。

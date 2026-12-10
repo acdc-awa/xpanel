@@ -14,8 +14,8 @@ import (
 type ProxyNodeDTO struct {
 	ID         uint64
 	Name       string
-	ServerHost string // 客户端连接的主机名/IP（已由 share_addr 决策）
-	ServerPort int    // 客户端连接的端口（已由 share_port 决策）
+	ServerHost string // 客户端连接的主机名/IP（由接入点或服务器 Host 决议）
+	ServerPort int    // 客户端连接的端口（由接入点或入站端口决议）
 	Protocol   string // vless / vmess / trojan / ss / hysteria2 ...
 
 	Transport *TransportOptions    // 传输层能力（tcp/xhttp/ws/grpc/quic...）
@@ -35,17 +35,26 @@ type TransportOptions struct {
 	// 后续新传输扩展字段追加到这里，不污染 ProxyNodeDTO 公共结构。
 }
 
+// ECHClientOptions 客户端 ECH（Encrypted Client Hello）参数。
+type ECHClientOptions struct {
+	Enabled         bool
+	Config          string // 纯 base64 ECHConfigList 或 Xray "domain+dns"
+	QueryServerName string // mihomo ech-opts.query-server-name（DNS 查询域名）
+}
+
 // SecurityOptions 安全层通用扩展点。
 type SecurityOptions struct {
-	Type                 string // none, tls, reality, ech ...
-	SNI                  string // 已由 share_sni 或安全设置决策
-	AllowInsecure        bool   // 是否跳过证书校验
-	Fingerprint          string // 客户端 utls 指纹（streamSettings.fingerprint；空视为 chrome）
-	PinnedPeerCertSha256 string // 证书指纹固定（hex SHA-256，逗号分隔）
-	DisableSystemRoot    bool   // 禁用系统根证书
-	VerifyPeerCertByName string // 校验使用的 SNI
-	CACertFile           string // 自定义 CA 证书路径
-	CACert               string // 自定义 CA 证书 PEM 内容
+	Type                 string            // none, tls, reality
+	SNI                  string            // 客户端 SNI（接入点覆写 → 入站 serverName → 生效 Host）
+	ALPN                 []string          // 显式 ALPN 列表（如 ["h3"] / ["h2"] / ["http/1.1"]）
+	AllowInsecure        bool              // 是否跳过证书校验
+	Fingerprint          string            // 客户端 utls 指纹（client-fingerprint / fp；空视为 chrome）
+	PinnedPeerCertSha256 string            // 证书指纹固定（hex SHA-256，逗号分隔；mihomo fingerprint / 链接 pcs）
+	DisableSystemRoot    bool              // 禁用系统根证书
+	VerifyPeerCertByName string            // 按名验签（mihomo name-cert-verify / 链接 vcn）
+	CACertFile           string            // 自定义 CA 证书路径
+	CACert               string            // 自定义 CA 证书 PEM 内容
+	ECH                  *ECHClientOptions // ECH 客户端配置
 	Reality              *RealityOptions
 }
 

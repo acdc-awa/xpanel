@@ -104,7 +104,13 @@ const (
 	// v9（2026-12-01，用户端通知收件箱）：纯增量，不提升 Min——
 	// 新增 user_notifications 表承载账务/订阅/管理调账等事件类通知（已读满 30 天自动清理）；
 	// 派生提醒与系统公告复用 notification_dismissals 表，并新增 hidden 列支持已读项手动隐藏。
-	DBSchemaVersion = 9
+	//
+	// v10（2026-12-10，接入点客户端 TLS 配置收口与 UDS 监听）：向后不兼容，提升 Min=10——
+	//  ① user_access_points 新增 client_tls_json 列承载结构化客户端 TLS 配置（SNI/ALPN/uTLS/Pin/VCN/ECH）；
+	//  ② 退役 access_layers 表与 inbounds 上 6 个订阅/分享列（layer_id / share_addr_strategy /
+	//     share_addr / share_port / share_sni / share_allow_insecure）：启动迁移先将旧生效值幂等回填至
+	//     关联接入点，再删除表、索引与列（详见 migrate_v10_access_points.go）。
+	DBSchemaVersion = 10
 
 	// DBMinCompatibleVersion 能安全读取当前 schema 的最老面板 schema 版本。
 	// 注意：做了不向后兼容的迁移时才与 DBSchemaVersion 同步提升。
@@ -146,7 +152,12 @@ const (
 	// share_security / share_host / share_path / previous_type 四列，v6 面板的入站保存
 	// （GORM 整结构 UPDATE）与列表查询（SELECT *）都会因缺列直接报错——不是「读错但能跑」，
 	// 而是入站页与配置下发全链不可用。出路：前进到 v7，或停服用升级前备份恢复。
-	DBMinCompatibleVersion = 7
+	//
+	// v10 与 DBSchemaVersion 同步提升，依据同样是**硬故障**：v10 删掉了 access_layers 表与
+	// inbounds 上 layer_id / share_addr_strategy / share_addr / share_port / share_sni /
+	// share_allow_insecure 六列，v9 面板对 inbounds / access_layers 的读写都会报 "no such table /
+	// no such column"。出路：前进到 v10，或停服用升级前备份恢复。
+	DBMinCompatibleVersion = 10
 )
 
 // settings 键（复用既有 settings 键值表，避免新表）。

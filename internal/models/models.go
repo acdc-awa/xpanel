@@ -69,7 +69,6 @@ func All() []any {
 		&ServerNICTrafficDaily{},
 		&AuditLog{}, &Setting{},
 		&PermissionGroup{},
-		&AccessLayer{},
 		&UserAccessPoint{}, &PermissionGroupAccessPoint{},
 		&Notice{},
 		&SubTemplate{},
@@ -112,6 +111,11 @@ func AutoMigrate(db *gorm.DB) error {
 	// v7：删掉 inbounds 上四个纯残留列（share_security / share_host / share_path / previous_type）。
 	// 同样必须早于 AutoMigrate：模型里已无这些字段，AutoMigrate 不会替我们删列。
 	if err := dropLegacyInboundColumns(db); err != nil {
+		return err
+	}
+	// v10：接入点客户端 TLS 配置收口——先将旧 access_layers 与 inbounds 6 个分享列平滑回填到
+	// user_access_points，再删除 access_layers 表、layer_id 索引与 6 列。同样须早于 AutoMigrate。
+	if err := migrateV10AccessLayerAndShareToAP(db); err != nil {
 		return err
 	}
 	if err := db.AutoMigrate(All()...); err != nil {
@@ -1067,9 +1071,9 @@ func migrateL4RuleAccessPoints(db *gorm.DB) error {
 		if err := db.Table("user_access_points").Where("id = ?", ap.ID).Updates(updates).Error; err != nil {
 			return fmt.Errorf("折转接入点 %d 失败: %w", ap.ID, err)
 		}
-		// 选项 A：解挂被 L4 指向的入站所挂接入层
-		if inb.LayerID != nil {
-			if err := db.Model(&Inbound{}).Where("id = ?", inb.ID).Update("layer_id", nil).Error; err != nil {
+		// 选项 A：若旧列 layer_id 仍在，解挂被 L4 指向的入站所挂接入层（v10 删列前兼容路径）
+		if db.Migrator().HasColumn("inbounds", "layer_id") {
+			if err := db.Table("inbounds").Where("id = ? AND layer_id IS NOT NULL", inb.ID).Update("layer_id", nil).Error; err != nil {
 				return fmt.Errorf("解挂入站 %d 接入层失败: %w", inb.ID, err)
 			}
 		}
@@ -1090,8 +1094,13 @@ func retireL4RelayServers(db *gorm.DB) error {
 	}
 	for _, r := range relays {
 		id := r.ID
+		if db.Migrator().HasTable("access_layers") {
+			if err := db.Exec("DELETE FROM `access_layers` WHERE `server_id` = ?", id).Error; err != nil {
+				return fmt.Errorf("清理 l4_relay 服务器 %d 旧接入层失败: %w", id, err)
+			}
+		}
 		for _, m := range []any{
-			&AccessLayer{}, &PendingConfig{}, &PendingCert{}, &NodeReport{},
+			&PendingConfig{}, &PendingCert{}, &NodeReport{},
 			&ServerOutbound{}, &ServerRoutingRule{}, &Inbound{},
 		} {
 			if !db.Migrator().HasTable(m) {

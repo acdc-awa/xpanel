@@ -161,7 +161,7 @@ func (p HysteriaPlugin) projectBase(spec *contracts.InboundSpec) *contracts.Prox
 		ID:        spec.ID,
 		Protocol:  "hysteria",
 		Transport: &contracts.TransportOptions{Network: "hysteria"},
-		Security:  &contracts.SecurityOptions{Type: "tls"},
+		Security:  &contracts.SecurityOptions{Type: "tls", ALPN: []string{"h3"}},
 	}
 	if spec.TLS != nil {
 		dto.Security.SNI = spec.TLS.ServerName
@@ -193,11 +193,12 @@ func (p HysteriaPlugin) projectSubscription(in *contracts.ClientProjectionInput)
 	if spec.TLS != nil && spec.TLS.ServerName != "" {
 		sni = spec.TLS.ServerName
 	}
-	if in.Share.SNI != "" {
-		sni = in.Share.SNI
+	if in.ClientTLS != nil && in.ClientTLS.SNI != "" {
+		sni = in.ClientTLS.SNI
 	}
 	dto.Security.SNI = sni
-	dto.Security.AllowInsecure = in.Share.AllowInsecure || dto.Security.AllowInsecure
+	dto.Security.ALPN = []string{"h3"}
+	dto.Security.AllowInsecure = (in.ClientTLS != nil && in.ClientTLS.AllowInsecure) || dto.Security.AllowInsecure
 
 	return dto
 }

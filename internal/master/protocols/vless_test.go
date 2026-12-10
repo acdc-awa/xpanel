@@ -119,23 +119,52 @@ func TestVLESSProjectClientSubscription(t *testing.T) {
 		t.Errorf("reality 缺 SNI 应返回 nil，got %+v", dto)
 	}
 
-	// 入口安全层由接入层传入（EntrySecurity）；客户端只覆写 SNI。
+	// 接入点客户端 TLS 覆写（Caddy 终结 TLS + HTTP/3 ALPN）；
 	// xhttp 的 path/host 全部来自传输设置，没有第二来源。
 	caddy := decodeStream(`{"network":"xhttp","security":"none","xhttpSettings":{"mode":"auto","path":"/my-vless-xhttp","host":"caddy.example.com"}}`)
 	dto = project(&contracts.ClientProjectionInput{
 		Name: "n3", Host: "caddy.example.com", Port: 443, Spec: caddy,
-		EntrySecurity: "tls",
-		Share:         contracts.ShareOverride{SNI: "caddy.example.com"},
-		UserUUID:      "uuid-3",
+		ClientTLS: &contracts.ClientTLSOverride{
+			Security:             "tls",
+			SNI:                  "caddy.example.com",
+			ALPN:                 []string{"h3"},
+			Fingerprint:          "firefox",
+			PinnedPeerCertSha256: "aabbcc",
+			VerifyPeerCertByName: "cert.example.com",
+			ECH: &contracts.ECHClientOptions{
+				Enabled: true,
+				Config:  "cloudflare-ech.com+https://1.1.1.1/dns-query",
+			},
+		},
+		UserUUID: "uuid-3",
 	})
 	if dto == nil {
-		t.Fatal("接入层安全层应产出 DTO")
+		t.Fatal("接入点客户端 TLS 覆写应产出 DTO")
 	}
-	if dto.Security.Type != "tls" || dto.Security.SNI != "caddy.example.com" {
-		t.Errorf("接入层安全层/SNI 未生效: %+v", dto.Security)
+	if dto.Security.Type != "tls" || dto.Security.SNI != "caddy.example.com" || dto.Security.Fingerprint != "firefox" {
+		t.Errorf("接入点安全层/SNI/指纹未生效: %+v", dto.Security)
+	}
+	if len(dto.Security.ALPN) != 1 || dto.Security.ALPN[0] != "h3" {
+		t.Errorf("ALPN 未生效: %+v", dto.Security.ALPN)
+	}
+	if dto.Security.PinnedPeerCertSha256 != "aabbcc" || dto.Security.VerifyPeerCertByName != "cert.example.com" {
+		t.Errorf("Pin/VCN 未生效: %+v", dto.Security)
+	}
+	if dto.Security.ECH == nil || !dto.Security.ECH.Enabled {
+		t.Errorf("ECH 未生效: %+v", dto.Security.ECH)
 	}
 	if dto.Transport.Path != "/my-vless-xhttp" || dto.Transport.Host != "caddy.example.com" || dto.Transport.Mode != "auto" {
 		t.Errorf("xhttp 传输参数未生效: %+v", dto.Transport)
+	}
+
+	// REALITY 入站不允许被接入点 ClientTLS 改成 tls 或 none
+	dtoReality := project(&contracts.ClientProjectionInput{
+		Name: "n4", Host: "h1", Port: 443, Spec: spec,
+		ClientTLS: &contracts.ClientTLSOverride{Security: "tls", SNI: "hijack.example.com"},
+		UserUUID:  "uuid-4",
+	})
+	if dtoReality == nil || dtoReality.Security.Type != "reality" || dtoReality.Security.SNI != "www.example.com" {
+		t.Fatalf("REALITY 入站必须强制继承，忽略 AP TLS 覆写: %+v", dtoReality)
 	}
 }
 

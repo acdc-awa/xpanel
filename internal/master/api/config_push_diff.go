@@ -14,7 +14,7 @@ import (
 // 一次纯计费编辑就是一次冷更——节点侧 RestartWithConfig 没有内容短路，每次都 Stop+Start。
 //
 // old 必须是**写入前**的库内快照（updates 里的值来自请求/归一化后的终态）。
-// 纯计费与门面字段（ratio / total / expiry_time / remark / traffic_reset / share_*）不在判断内。
+// 纯计费字段（ratio / total / expiry_time / remark / traffic_reset）不在判断内。
 func xrayConfigChanged(old models.Inbound, updates map[string]any) bool {
 	str := func(v any) (string, bool) {
 		s, ok := v.(string)
@@ -83,10 +83,6 @@ func xrayConfigChanged(old models.Inbound, updates map[string]any) bool {
 			}
 		case "flow":
 			if s, ok := str(v); !ok || s != old.Flow {
-				return true
-			}
-		case "layer_id":
-			if !sameOptionalID(old.LayerID, v) {
 				return true
 			}
 		}

@@ -173,6 +173,12 @@ func (p VLESSPlugin) projectBase(spec *contracts.InboundSpec, sec string) *contr
 		if spec.TLS != nil {
 			dto.Security.SNI = spec.TLS.ServerName
 			dto.Security.AllowInsecure = spec.TLS.AllowInsecure
+			if len(spec.TLS.ALPN) > 0 {
+				dto.Security.ALPN = append([]string(nil), spec.TLS.ALPN...)
+			}
+		}
+		if len(dto.Security.ALPN) == 0 && spec.Network == "xhttp" {
+			dto.Security.ALPN = []string{"h2"}
 		}
 		dto.Security.Fingerprint = fp
 	case "reality":
@@ -205,10 +211,18 @@ func (p VLESSPlugin) projectSubscription(in *contracts.ClientProjectionInput) *c
 		return nil
 	}
 
-	// 对外安全层：接入层决议的值优先；不挂层时就是入站自身的传输安全层。
+	// 对外安全层决议：
+	//  - 入站为 REALITY：强制保持 reality（接入点不可覆盖为 tls / none）；
+	//  - 否则若接入点显式指定 tls / none：取接入点值；
+	//  - 否则继承入站 streamSettings.security（缺省 none）。
 	sec := spec.Security
-	if in.EntrySecurity != "" {
-		sec = in.EntrySecurity
+	if sec == "" {
+		sec = "none"
+	}
+	if sec != "reality" && in.ClientTLS != nil {
+		if in.ClientTLS.Security == "tls" || in.ClientTLS.Security == "none" {
+			sec = in.ClientTLS.Security
+		}
 	}
 
 	dto := p.projectBase(spec, sec)
@@ -234,17 +248,64 @@ func (p VLESSPlugin) projectSubscription(in *contracts.ClientProjectionInput) *c
 
 	switch sec {
 	case "tls":
-		if in.Share.SNI != "" {
-			dto.Security.SNI = in.Share.SNI
+		inheritInboundTLS := spec.Security == "tls" && spec.TLS != nil
+		// SNI：AP 覆写 →（入站本身为 tls 时）入站 serverName → 生效连接 Host
+		sni := ""
+		if in.ClientTLS != nil && in.ClientTLS.SNI != "" {
+			sni = in.ClientTLS.SNI
+		} else if inheritInboundTLS && spec.TLS.ServerName != "" {
+			sni = spec.TLS.ServerName
+		} else {
+			sni = in.Host
 		}
-		if in.Share.AllowInsecure {
-			dto.Security.AllowInsecure = true
+		dto.Security.SNI = sni
+
+		// ALPN：AP 覆写 →（入站本身为 tls 时）入站 tlsSettings.alpn → xhttp 缺省 ["h2"] / tcp 留空
+		if in.ClientTLS != nil && len(in.ClientTLS.ALPN) > 0 {
+			dto.Security.ALPN = append([]string(nil), in.ClientTLS.ALPN...)
+		} else if inheritInboundTLS && len(spec.TLS.ALPN) > 0 {
+			dto.Security.ALPN = append([]string(nil), spec.TLS.ALPN...)
+		} else if spec.Network == "xhttp" {
+			dto.Security.ALPN = []string{"h2"}
+		} else {
+			dto.Security.ALPN = nil
+		}
+
+		// uTLS 指纹：AP 覆写 → 入站 fingerprint → "chrome"
+		if in.ClientTLS != nil && in.ClientTLS.Fingerprint != "" {
+			dto.Security.Fingerprint = in.ClientTLS.Fingerprint
+		}
+
+		// 跳过证书校验：AP 覆写 ||（入站本身为 tls 时）入站 allowInsecure
+		dto.Security.AllowInsecure = (in.ClientTLS != nil && in.ClientTLS.AllowInsecure) ||
+			(inheritInboundTLS && spec.TLS.AllowInsecure)
+
+		if in.ClientTLS != nil {
+			if in.ClientTLS.PinnedPeerCertSha256 != "" {
+				dto.Security.PinnedPeerCertSha256 = in.ClientTLS.PinnedPeerCertSha256
+			}
+			if in.ClientTLS.VerifyPeerCertByName != "" {
+				dto.Security.VerifyPeerCertByName = in.ClientTLS.VerifyPeerCertByName
+			}
+			if in.ClientTLS.ECH != nil && in.ClientTLS.ECH.Enabled {
+				echCopy := *in.ClientTLS.ECH
+				dto.Security.ECH = &echCopy
+			}
 		}
 	case "reality":
 		// reality 入站缺 SNI/公钥时返回 nil（与历史上 FormatProxiesYAML 跳过坏节点同源）
 		if r := spec.Reality; r == nil || r.ServerName == "" {
 			return nil
 		}
+	default:
+		// 明文安全层强制清空全部 TLS 相关属性，防止误下发 alpn 等字段
+		dto.Security.SNI = ""
+		dto.Security.ALPN = nil
+		dto.Security.Fingerprint = ""
+		dto.Security.AllowInsecure = false
+		dto.Security.PinnedPeerCertSha256 = ""
+		dto.Security.VerifyPeerCertByName = ""
+		dto.Security.ECH = nil
 	}
 
 	// xhttp 的 mode / path / host 全部来自入站 streamSettings（与反代同源）：
@@ -360,11 +421,25 @@ func (VLESSPlugin) FormatLink(dto *contracts.ProxyNodeDTO) (string, error) {
 		if dto.Security.SNI != "" {
 			q.Set("sni", dto.Security.SNI)
 		}
+		if len(dto.Security.ALPN) > 0 {
+			q.Set("alpn", strings.Join(dto.Security.ALPN, ","))
+		}
 		if dto.Security.Fingerprint != "" {
 			q.Set("fp", dto.Security.Fingerprint)
 		}
 		if dto.Security.AllowInsecure {
 			q.Set("allowInsecure", "1")
+		}
+		if dto.Security.PinnedPeerCertSha256 != "" {
+			q.Set("pcs", dto.Security.PinnedPeerCertSha256)
+		}
+		if dto.Security.VerifyPeerCertByName != "" {
+			q.Set("vcn", dto.Security.VerifyPeerCertByName)
+		}
+		if dto.Security.ECH != nil && dto.Security.ECH.Enabled {
+			if echCfg := strings.TrimSpace(dto.Security.ECH.Config); echCfg != "" {
+				q.Set("ech", echCfg)
+			}
 		}
 	}
 
@@ -489,6 +564,9 @@ func (VLESSPlugin) RenderOutbound(dto *contracts.ProxyNodeDTO) (map[string]any, 
 	case "tls":
 		if dto.Security != nil {
 			tlsSettings := map[string]any{"serverName": dto.Security.SNI}
+			if len(dto.Security.ALPN) > 0 {
+				tlsSettings["alpn"] = dto.Security.ALPN
+			}
 			if dto.Security.Fingerprint != "" {
 				tlsSettings["fingerprint"] = dto.Security.Fingerprint
 			}
@@ -505,6 +583,11 @@ func (VLESSPlugin) RenderOutbound(dto *contracts.ProxyNodeDTO) (map[string]any, 
 			}
 			if dto.Security.VerifyPeerCertByName != "" {
 				tlsSettings["verifyPeerCertByName"] = dto.Security.VerifyPeerCertByName
+			}
+			if dto.Security.ECH != nil && dto.Security.ECH.Enabled {
+				if echCfg := strings.TrimSpace(dto.Security.ECH.Config); echCfg != "" {
+					tlsSettings["echConfigList"] = echCfg
+				}
 			}
 			if dto.Security.CACertFile != "" || dto.Security.CACert != "" {
 				var certEntry map[string]any

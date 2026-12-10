@@ -862,6 +862,9 @@ func (d *Deps) checkInboundRef(outboundServerID, targetInboundID, excludeOutboun
 	if !target.Enabled {
 		return "引用的入站已停用"
 	}
+	if target.IsUDS() {
+		return "不能引用 Unix Domain Socket 监听的入站作为中转落地"
+	}
 	// 引用出站由目标协议插件投影（vnext / 凭据 / 传输 / 安全）。
 	// socks/http/tunnel 没有客户端投影实现，写进来只会在生成配置时 500。
 	if protocols.Find(target.Protocol) == nil {

@@ -270,8 +270,6 @@ var auditTargets = map[string]auditTarget{
 	"/api/v1/admin/servers/:id/outbounds/:outbound_id": {model: &models.Server{}, field: "name"},
 	"/api/v1/admin/servers/:id/routing":                {model: &models.Server{}, field: "name"},
 	"/api/v1/admin/servers/:id/routing/:rule_id":       {model: &models.Server{}, field: "name"},
-	"/api/v1/admin/servers/:id/layers":                 {model: &models.Server{}, field: "name"},
-	"/api/v1/admin/servers/:id/layers/:layer_id":       {model: &models.Server{}, field: "name"},
 	"/api/v1/admin/inbounds/:id":                       {model: &models.Inbound{}, field: "tag"},
 	"/api/v1/admin/inbounds/:id/toggle":                {model: &models.Inbound{}, field: "tag"},
 	"/api/v1/admin/plans/:id":                          {model: &models.Plan{}, field: "name"},

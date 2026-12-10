@@ -9,6 +9,7 @@ import InboundConfigEditor, {
   type InboundEditorChangePayload,
 } from '@/views/admin/servers/InboundConfigEditor.vue'
 import { buildInboundPayload, serializeInboundForEditor } from '@/views/admin/nodes/inboundSerializer'
+import { isUdsListen } from '@/components/topology/model'
 
 const props = defineProps<{
   visible: boolean
@@ -63,8 +64,12 @@ async function save() {
     toast.warning('请先在表单中编辑入站配置')
     return
   }
-  if (!c.tag.trim() || !c.port) {
-    toast.warning('请填写标签与端口')
+  if (!c.tag.trim()) {
+    toast.warning('请填写标签')
+    return
+  }
+  if (!isUdsListen(c.listen) && !c.port) {
+    toast.warning('请填写监听端口')
     return
   }
   if (c.validationError) {
@@ -145,7 +150,6 @@ async function remove() {
       :target-port="inbound?.target_port || 0"
       :protocol="inbound?.protocol || 'vless'"
       :listen="inbound?.listen || '0.0.0.0'"
-      :layer-id="inbound?.layer_id || 0"
       :cert-id="formCertId"
       :model-value="editorModel"
       @change="changePayload = $event"

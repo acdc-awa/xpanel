@@ -164,27 +164,25 @@ func TestResolveAPSubscription_TunnelPipeline(t *testing.T) {
 
 	targetInbID := uint64(201)
 	tunnelInb := models.Inbound{
-		ID:                101,
-		ServerID:          edgeServer.ID,
-		Tag:               "tunnel-10001",
-		Port:              10001,
-		Type:              models.InboundTypeTunnel,
-		Protocol:          models.ProtocolTunnel,
-		TargetInboundID:   &targetInbID,
-		ShareAddrStrategy: "node",
-		Enabled:           true,
+		ID:              101,
+		ServerID:        edgeServer.ID,
+		Tag:             "tunnel-10001",
+		Port:            10001,
+		Type:            models.InboundTypeTunnel,
+		Protocol:        models.ProtocolTunnel,
+		TargetInboundID: &targetInbID,
+		Enabled:         true,
 	}
 
 	exitInb := models.Inbound{
-		ID:                targetInbID,
-		ServerID:          exitServer.ID,
-		Tag:               "vless-in-443",
-		Port:              443,
-		Type:              models.InboundTypeUser,
-		Protocol:          "vless",
-		StreamSettings:    `{"network":"tcp","security":"reality","realitySettings":{"serverName":"www.apple.com","publicKey":"MklFWFDOJqoe6ONT9a5vvOsyp1lKqYzmSOgDgmSV_j8","shortId":"0123456789abcdef"}}`,
-		ShareAddrStrategy: "node",
-		Enabled:           true,
+		ID:             targetInbID,
+		ServerID:       exitServer.ID,
+		Tag:            "vless-in-443",
+		Port:           443,
+		Type:           models.InboundTypeUser,
+		Protocol:       "vless",
+		StreamSettings: `{"network":"tcp","security":"reality","realitySettings":{"serverName":"www.apple.com","publicKey":"MklFWFDOJqoe6ONT9a5vvOsyp1lKqYzmSOgDgmSV_j8","shortId":"0123456789abcdef"}}`,
+		Enabled:        true,
 	}
 
 	apTunnel := models.UserAccessPoint{
@@ -199,7 +197,7 @@ func TestResolveAPSubscription_TunnelPipeline(t *testing.T) {
 	inbMap := map[uint64]models.Inbound{tunnelInb.ID: tunnelInb, exitInb.ID: exitInb}
 
 	userUUID := "a6a0e69e-5c62-4b2a-89a7-8f5b82143719"
-	dto := ResolveAPSubscription(&apTunnel, srvMap, inbMap, nil, userUUID)
+	dto := ResolveAPSubscription(&apTunnel, srvMap, inbMap, userUUID)
 	if dto == nil {
 		t.Fatalf("ResolveAPSubscription returned nil")
 	}
@@ -251,7 +249,7 @@ func TestResolveAPSubscription_TunnelPipeline(t *testing.T) {
 		Enabled:         true,
 	}
 	inbMap[tunnelDraft.ID] = tunnelDraft
-	if dtoDraft := ResolveAPSubscription(&apDraft, srvMap, inbMap, nil, userUUID); dtoDraft != nil {
+	if dtoDraft := ResolveAPSubscription(&apDraft, srvMap, inbMap, userUUID); dtoDraft != nil {
 		t.Errorf("悬空管道 AP 不应产出节点 DTO: %v", dtoDraft)
 	}
 }
