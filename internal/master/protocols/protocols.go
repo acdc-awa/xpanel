@@ -8,6 +8,7 @@ import (
 
 	"github.com/acdc-awa/xpanel-node/pkg/protocol"
 	"github.com/acdc-awa/xpanel/internal/contracts"
+	"github.com/acdc-awa/xpanel/internal/models"
 )
 
 var registry = contracts.NewPluginRegistry()
@@ -128,5 +129,58 @@ func ApplyPeerTLSValidation(dto *contracts.ProxyNodeDTO, in *contracts.ClientPro
 		if dto.Auth != nil && dto.Auth.Extra != nil {
 			dto.Auth.Extra["CertPin"] = target.CertPin
 		}
+	}
+}
+
+// ApplySubscriptionTLSVerify 统一决议客户端订阅（RoleSubscription）的 TLS 证书校验参数
+// （AllowInsecure / PinnedPeerCertSha256 / VerifyPeerCertByName），确保 VLESS 与 Hysteria 2 语义一致且严格互斥。
+func ApplySubscriptionTLSVerify(dto *contracts.ProxyNodeDTO, in *contracts.ClientProjectionInput, inheritInboundTLS bool) {
+	if dto == nil || in == nil || dto.Security == nil || dto.Security.Type != "tls" {
+		return
+	}
+	dto.Security.AllowInsecure = false
+	dto.Security.PinnedPeerCertSha256 = ""
+	dto.Security.VerifyPeerCertByName = ""
+
+	mode := models.CertVerifyInherit
+	if in.ClientTLS != nil {
+		mode = in.ClientTLS.CertVerifyMode
+		if mode == models.CertVerifyInherit {
+			if in.ClientTLS.PinnedPeerCertSha256 != "" {
+				mode = models.CertVerifyCustomPin
+			} else if in.ClientTLS.AllowInsecure {
+				mode = models.CertVerifyInsecure
+			}
+		}
+	}
+
+	switch mode {
+	case models.CertVerifyInsecure:
+		dto.Security.AllowInsecure = true
+		return
+	case models.CertVerifySystem:
+		// 显式系统 CA 校验：不下发 Pin 也不跳过校验
+	case models.CertVerifyInboundPin:
+		if inheritInboundTLS && in.InboundCertPin != "" {
+			dto.Security.PinnedPeerCertSha256 = in.InboundCertPin
+		}
+	case models.CertVerifyCustomPin:
+		if in.ClientTLS != nil && in.ClientTLS.PinnedPeerCertSha256 != "" {
+			dto.Security.PinnedPeerCertSha256 = in.ClientTLS.PinnedPeerCertSha256
+		}
+	default: // models.CertVerifyInherit
+		if inheritInboundTLS {
+			if in.InboundCertAutoPin && in.InboundCertPin != "" {
+				dto.Security.PinnedPeerCertSha256 = in.InboundCertPin
+			} else if in.Spec != nil && in.Spec.TLS != nil && in.Spec.TLS.AllowInsecure {
+				// 兼容历史入站仍残留 allowInsecure=true 且未绑定私有证书的情况
+				dto.Security.AllowInsecure = true
+				return
+			}
+		}
+	}
+
+	if in.ClientTLS != nil && in.ClientTLS.VerifyPeerCertByName != "" {
+		dto.Security.VerifyPeerCertByName = in.ClientTLS.VerifyPeerCertByName
 	}
 }

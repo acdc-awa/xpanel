@@ -12,6 +12,7 @@ type ClientTLSOverride struct {
 	SNI                  string
 	ALPN                 []string
 	Fingerprint          string
+	CertVerifyMode       string // ""=继承入站 | "system" | "inbound_pin" | "custom_pin" | "insecure"
 	AllowInsecure        bool
 	PinnedPeerCertSha256 string
 	VerifyPeerCertByName string
@@ -28,6 +29,7 @@ func ClientTLSOverrideFromModel(cfg *models.AccessPointClientTLS) *ClientTLSOver
 		Security:             cfg.Security,
 		SNI:                  cfg.SNI,
 		Fingerprint:          cfg.Fingerprint,
+		CertVerifyMode:       cfg.CertVerifyMode,
 		AllowInsecure:        cfg.AllowInsecure,
 		PinnedPeerCertSha256: cfg.PinnedPeerCertSha256,
 		VerifyPeerCertByName: cfg.VerifyPeerCertByName,
@@ -103,13 +105,15 @@ type ClientProjectionInput struct {
 	Role EndpointRole // subscription | peer
 
 	// 订阅视角（RoleSubscription）：节点名/对外地址/端口已由订阅服务决议
-	Name        string
-	Host        string
-	Port        int
-	Spec        *InboundSpec       // 入站统一解码结果
-	ClientTLS   *ClientTLSOverride // 接入点客户端安全层覆写（nil = 完全继承入站）
-	InboundFlow string             // 入站级 Flow
-	UserUUID    string             // 用户凭证原料
+	Name               string
+	Host               string
+	Port               int
+	Spec               *InboundSpec       // 入站统一解码结果
+	ClientTLS          *ClientTLSOverride // 接入点客户端安全层覆写（nil = 完全继承入站）
+	InboundFlow        string             // 入站级 Flow
+	UserUUID           string             // 用户凭证原料
+	InboundCertPin     string             // 落地入站绑定证书的叶子 DER SHA-256（供继承/固定入站 Pin 使用）
+	InboundCertAutoPin bool               // 落地入站绑定证书是否默认自动 Pin（自签或托管 CA 签发为 true）
 
 	// 节点互联视角（RolePeer）：中转出站引用的真实目标节点信息
 	RefTarget *RefTarget

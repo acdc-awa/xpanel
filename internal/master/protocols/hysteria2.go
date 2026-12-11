@@ -198,7 +198,7 @@ func (p HysteriaPlugin) projectSubscription(in *contracts.ClientProjectionInput)
 	}
 	dto.Security.SNI = sni
 	dto.Security.ALPN = []string{"h3"}
-	dto.Security.AllowInsecure = (in.ClientTLS != nil && in.ClientTLS.AllowInsecure) || dto.Security.AllowInsecure
+	ApplySubscriptionTLSVerify(dto, in, true)
 
 	return dto
 }
@@ -254,6 +254,9 @@ func (HysteriaPlugin) FormatLink(dto *contracts.ProxyNodeDTO) (string, error) {
 		}
 		if dto.Security.AllowInsecure {
 			q.Set("insecure", "1")
+		}
+		if dto.Security.PinnedPeerCertSha256 != "" {
+			q.Set("pinSHA256", dto.Security.PinnedPeerCertSha256)
 		}
 	}
 	// 客户端扩展参数：obfs 与带宽必须与服务端 finalmask 同源，否则连不上/限速不生效。

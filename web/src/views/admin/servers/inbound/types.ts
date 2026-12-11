@@ -135,6 +135,10 @@ export interface TlsConfig {
   // 「跳过客户端证书校验」（allow_insecure）等客户端 TLS 参数已统一迁至接入点 client_tls，
   // 入站服务端 TLS 配置不再持有客户端校验项。
   reject_unknown_sni: boolean
+  // 显式控制客户端订阅默认是否下发 Pin SHA-256（undefined=历史未配置，按证书来源兼容）
+  client_pin?: boolean
+  // 本地路径证书（未绑定托管证书）开启 client_pin 时手填的叶子 SHA-256 指纹
+  pinned_peer_cert_sha256: string
   // 历史遗留：入站曾允许配置 usage=verify 的 CA 证书（服务端不消费）。
   // 控件已移除，仅原样回写，避免存量配置在保存时丢字段。
   legacy_verify_certs: any[]

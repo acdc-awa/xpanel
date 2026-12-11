@@ -158,6 +158,7 @@ func stripInboundClientOnlyTLS(stream map[string]any) {
 	}
 	delete(tls, "serverName")
 	delete(tls, "disableSystemRoot")
+	delete(tls, "clientPin")
 	delete(tls, "pinnedPeerCertSha256")
 	delete(tls, "verifyPeerCertByName")
 	// 以下同样是客户端角色字段：uTLS 指纹、ECH 客户端配置、系统根池开关。

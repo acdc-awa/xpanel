@@ -262,9 +262,13 @@ func formatClashNode(dto *contracts.ProxyNodeDTO) string {
 			if dto.Security.AllowInsecure {
 				parts = append(parts, "skip-cert-verify: true")
 			}
-			// hysteria2 不输出 fingerprint：mihomo 该字段是证书 pin（SHA-256 hex），
-			// 填浏览器名会让 adapter.ParseProxy 报错并中止整份配置加载。
-			// Hysteria 2 走 QUIC，本就不支持 uTLS ClientHello 指纹模拟。
+			// hysteria2 的 fingerprint 是证书 SHA-256 Pin（非浏览器 uTLS 指纹；QUIC 不支持 uTLS）。
+			if dto.Security.PinnedPeerCertSha256 != "" {
+				parts = append(parts, fmt.Sprintf("fingerprint: %s", yamlQuote(dto.Security.PinnedPeerCertSha256)))
+			}
+			if dto.Security.VerifyPeerCertByName != "" {
+				parts = append(parts, fmt.Sprintf("name-cert-verify: %s", yamlQuote(dto.Security.VerifyPeerCertByName)))
+			}
 		}
 		parts = append(parts, "alpn: [h3]")
 		// 服务端 finalmask 投影出来的客户端参数：obfs 不同步会直接连不上。
@@ -600,7 +604,7 @@ func NodeName(server *models.Server, inb *models.Inbound) string {
 }
 
 // projectInboundDTO 统一的订阅节点投影入口：按已决议的对外 host/port/name 与客户端 TLS 覆写生成 DTO。
-func projectInboundDTO(inb *models.Inbound, host string, port int, name string, userUUID string, clientTLS *contracts.ClientTLSOverride) *contracts.ProxyNodeDTO {
+func projectInboundDTO(inb *models.Inbound, host string, port int, name string, userUUID string, clientTLS *contracts.ClientTLSOverride, cert *models.Cert) *contracts.ProxyNodeDTO {
 	plugin := protocols.Find(inb.Protocol)
 	if plugin == nil {
 		log.Printf("[subscribe] 入站 %s 协议 %q 未注册导出插件，跳过", inb.Tag, inb.Protocol)
@@ -610,15 +614,32 @@ func projectInboundDTO(inb *models.Inbound, host string, port int, name string, 
 		log.Printf("[subscribe] 入站 %s 解析出的对外地址或端口无效（host=%q, port=%d），跳过", inb.Tag, host, port)
 		return nil
 	}
+	spec := contracts.DecodeInbound(inb)
+	var inboundCertPin string
+	var inboundCertAutoPin bool
+	if cert != nil && cert.PinSHA256 != "" {
+		inboundCertPin = cert.PinSHA256
+	} else if spec.TLS != nil {
+		inboundCertPin = strings.TrimSpace(spec.TLS.PinnedPeerCertSha256)
+	}
+	if spec.TLS != nil && spec.TLS.ClientPin != nil {
+		inboundCertAutoPin = *spec.TLS.ClientPin
+	} else if cert != nil && cert.PinSHA256 != "" {
+		inboundCertAutoPin = cert.SelfSigned || (cert.CAID != nil && *cert.CAID != 0)
+	} else {
+		inboundCertAutoPin = inboundCertPin != ""
+	}
 	dto, err := plugin.ProjectClient(&contracts.ClientProjectionInput{
-		Role:        contracts.RoleSubscription,
-		Name:        name,
-		Host:        host,
-		Port:        port,
-		Spec:        contracts.DecodeInbound(inb),
-		ClientTLS:   clientTLS,
-		InboundFlow: inb.Flow,
-		UserUUID:    userUUID,
+		Role:               contracts.RoleSubscription,
+		Name:               name,
+		Host:               host,
+		Port:               port,
+		Spec:               spec,
+		ClientTLS:          clientTLS,
+		InboundFlow:        inb.Flow,
+		UserUUID:           userUUID,
+		InboundCertPin:     inboundCertPin,
+		InboundCertAutoPin: inboundCertAutoPin,
 	})
 	if err != nil {
 		log.Printf("[subscribe] 入站 %s 投影订阅节点失败: %v，跳过", inb.Tag, err)
@@ -636,17 +657,18 @@ func BuildNodeDTO(srv *models.Server, inb *models.Inbound, userUUID string, clie
 	if srv == nil || inb == nil {
 		return nil
 	}
-	return projectInboundDTO(inb, srv.Host, inb.Port, NodeName(srv, inb), userUUID, clientTLS)
+	return projectInboundDTO(inb, srv.Host, inb.Port, NodeName(srv, inb), userUUID, clientTLS, nil)
 }
 
 // ResolveAPSubscription 沿订阅管道解析用户接入点（AP）产出的订阅节点（/sub 实时订阅与画布预览同源）：
 //  1. 寻路：若目标入站为 tunnel，防环递归追踪至落地承载协议入站；
 //  2. 连接端点：默认基值取首跳（经 tunnel）或落地（直连）的 (Server.Host, Inbound.Port)，
 //     AP 上的 CustomHost / CustomPort 覆写最高优先；最终 host 空或 port <= 0（如 UDS 未填对外端口）兜底跳过；
-//  3. 客户端安全层：消费 AP 的 ClientTLSJSON（SNI / ALPN / uTLS / Pin / VCN / ECH）交协议插件决议。
+//  3. 客户端安全层：消费 AP 的 ClientTLSJSON（SNI / ALPN / uTLS / 证书校验模式 / Pin / VCN / ECH）及落地入站绑定证书，交协议插件决议。
 //
+// certMaps 为可选的证书映射（certID → models.Cert）；未传时仅退化为无法自动派生入站证书 Pin。
 // 目标缺失 / 权限组过滤由调用方负责；此处仅解析，解析失败返回 nil。
-func ResolveAPSubscription(ap *models.UserAccessPoint, srvMap map[uint64]models.Server, inbMap map[uint64]models.Inbound, userUUID string) *contracts.ProxyNodeDTO {
+func ResolveAPSubscription(ap *models.UserAccessPoint, srvMap map[uint64]models.Server, inbMap map[uint64]models.Inbound, userUUID string, certMaps ...map[uint64]models.Cert) *contracts.ProxyNodeDTO {
 	if ap == nil || ap.TargetType != "inbound" || ap.TargetInboundID == nil {
 		return nil
 	}
@@ -701,5 +723,11 @@ func ResolveAPSubscription(ap *models.UserAccessPoint, srvMap map[uint64]models.
 	if name == "" {
 		name = "未命名节点"
 	}
-	return projectInboundDTO(&targetInb, host, port, name, userUUID, contracts.ClientTLSOverrideFromModel(ap.DecodeClientTLS()))
+	var targetCert *models.Cert
+	if targetInb.CertID != nil && *targetInb.CertID != 0 && len(certMaps) > 0 && certMaps[0] != nil {
+		if c, ok := certMaps[0][*targetInb.CertID]; ok {
+			targetCert = &c
+		}
+	}
+	return projectInboundDTO(&targetInb, host, port, name, userUUID, contracts.ClientTLSOverrideFromModel(ap.DecodeClientTLS()), targetCert)
 }

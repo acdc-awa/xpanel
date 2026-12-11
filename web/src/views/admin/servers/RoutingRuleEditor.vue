@@ -15,6 +15,7 @@ import {
   CsIcon,
   CsInput,
   CsInputNumber,
+  CsMultiselect,
   CsSelect,
   CsSpaceBetween,
   CsToggle,
@@ -299,6 +300,10 @@ const selectedInboundTags = computed<string[]>({
   },
 })
 
+function onInboundTagsChange(values: (string | number)[]) {
+  selectedInboundTags.value = values.map((v) => String(v))
+}
+
 function closeEditor() {
   visibleModel.value = false
 }
@@ -405,14 +410,17 @@ function closeEditor() {
               </CsColumnLayout>
 
               <CsFormItem label="限定来源入站">
-                <CsSelect
-                  v-model="selectedInboundTags"
+                <CsMultiselect
+                  :model-value="selectedInboundTags"
                   :options="inboundTagOptions"
                   :disabled="isDerived"
-                  multiple
-                  filterable
-                  allow-create
+                  inline-tokens
+                  inline-token-dismissible
+                  filtering-type="auto"
+                  filtering-placeholder="搜索入站标签"
                   placeholder="默认匹配全部入站流量"
+                  aria-label="限定来源入站"
+                  @update:model-value="onInboundTagsChange"
                 />
                 <span v-if="isDerived" class="cs-text-secondary field-hint">
                   Tunnel 派生规则的来源入站由 Tunnel 入站本身维护，已锁定不可更改

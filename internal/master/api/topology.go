@@ -636,8 +636,20 @@ func (d *Deps) previewAccessPointNodes(groupID uint64, mockUUID string) []contra
 	_ = d.DB.Where("enabled = ?", true).Find(&inbs).Error
 	inbs = services.FilterAvailableInbounds(inbs)
 	inbMap := make(map[uint64]models.Inbound, len(inbs))
+	certIDs := make([]uint64, 0)
 	for _, inb := range inbs {
 		inbMap[inb.ID] = inb
+		if inb.CertID != nil && *inb.CertID != 0 {
+			certIDs = append(certIDs, *inb.CertID)
+		}
+	}
+	certMap := make(map[uint64]models.Cert)
+	if len(certIDs) > 0 {
+		var certs []models.Cert
+		_ = d.DB.Where("id IN ?", certIDs).Find(&certs).Error
+		for _, cert := range certs {
+			certMap[cert.ID] = cert
+		}
 	}
 
 	dtos := make([]contracts.ProxyNodeDTO, 0, len(aps))
@@ -655,7 +667,7 @@ func (d *Deps) previewAccessPointNodes(groupID uint64, mockUUID string) []contra
 			}
 		}
 
-		dto := subscribe.ResolveAPSubscription(&ap, srvMap, inbMap, mockUUID)
+		dto := subscribe.ResolveAPSubscription(&ap, srvMap, inbMap, mockUUID, certMap)
 		if dto == nil {
 			continue
 		}

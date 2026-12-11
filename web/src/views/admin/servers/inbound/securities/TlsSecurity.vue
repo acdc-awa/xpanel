@@ -5,6 +5,7 @@ import {
   CsExpandableSection,
   CsFormItem,
   CsInput,
+  CsMultiselect,
   CsSelect,
   CsToggle,
 } from '@acdc-awa/cloudscape-vue'
@@ -41,7 +42,48 @@ const tlsVersionOptions = [
   { label: 'TLS 1.3', value: '1.3' },
 ]
 
+const alpnOptions = [
+  { label: 'h3', value: 'h3', labelTag: 'HTTP/3 QUIC' },
+  { label: 'h2', value: 'h2', labelTag: 'HTTP/2' },
+  { label: 'h1.1', value: 'http/1.1', labelTag: 'HTTP/1.1' },
+]
+
+const alpnList = computed<string[]>(() => {
+  const raw = props.alpnFixed || props.modelValue.alpn || ''
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+})
+
+function onAlpnChange(values: (string | number)[]) {
+  updateField('alpn', values.map((v) => String(v)).join(','))
+}
+
 const selectedCert = computed(() => certs.value.find((ct) => ct.id === props.modelValue.cert_id) || null)
+
+const effectiveClientPin = computed<boolean>(() => {
+  if (typeof props.modelValue.client_pin === 'boolean') {
+    return props.modelValue.client_pin
+  }
+  if (selectedCert.value) {
+    return Boolean(selectedCert.value.self_signed || selectedCert.value.ca_id)
+  }
+  return Boolean(props.modelValue.pinned_peer_cert_sha256?.trim())
+})
+
+const clientPinHint = computed(() => {
+  if (!effectiveClientPin.value) {
+    return '订阅默认走系统 CA 校验（接入点可独立覆写）。'
+  }
+  if (selectedCert.value?.pin_sha256) {
+    return `订阅自动下发托管证书叶子指纹 ${selectedCert.value.pin_sha256.slice(0, 16)}...（换证自动同步）。`
+  }
+  if (props.modelValue.cert_id) {
+    return '订阅将自动下发所选托管证书的叶子指纹。'
+  }
+  return '请在下方填写本地证书的 SHA-256 指纹（同时供机间直连防 MITM）。'
+})
 
 async function loadCerts() {
   try {
@@ -67,8 +109,23 @@ function updateField<K extends keyof TlsConfig>(key: K, val: TlsConfig[K]) {
 
 function onCertChange(val: any) {
   const cid = Number(val || 0)
-  updateField('cert_id', cid)
+  const cert = cid ? certs.value.find((ct) => ct.id === cid) || null : null
+  const nextPin = cert ? Boolean(cert.self_signed || cert.ca_id) : false
+  emit('update:modelValue', {
+    ...props.modelValue,
+    cert_id: cid,
+    client_pin: nextPin,
+    pinned_peer_cert_sha256: cid ? '' : props.modelValue.pinned_peer_cert_sha256,
+  })
   emit('update:certId', cid)
+}
+
+function onClientPinToggle(val: boolean) {
+  emit('update:modelValue', {
+    ...props.modelValue,
+    client_pin: val,
+    pinned_peer_cert_sha256: val ? props.modelValue.pinned_peer_cert_sha256 : '',
+  })
 }
 </script>
 
@@ -104,15 +161,18 @@ function onCertChange(val: any) {
         </CsFormItem>
 
         <CsFormItem
-          label="ALPN (逗号分隔)"
-          :constraint-text="props.alpnFixed ? `Hysteria 2 走 QUIC，服务端 ALPN 必须为 ${props.alpnFixed}；填其它值会导致握手 no application protocol。` : ''"
+          label="ALPN（按添加顺序优先协商）"
+          :constraint-text="props.alpnFixed ? `Hysteria 2 走 QUIC，服务端 ALPN 必须为 ${props.alpnFixed}；填其它值会导致握手 no application protocol。` : '留空由内核使用默认 ALPN（通常为 h2, http/1.1）。'"
         >
-          <CsInput
-            :model-value="props.alpnFixed || modelValue.alpn"
+          <CsMultiselect
+            :model-value="alpnList"
+            :options="alpnOptions"
             :disabled="!!props.alpnFixed"
-            :placeholder="props.alpnFixed || 'h2,http/1.1'"
-            class="mono"
-            @update:model-value="(v: string) => updateField('alpn', v)"
+            inline-tokens
+            inline-token-dismissible
+            placeholder="选择 ALPN 协议（留空使用默认）"
+            aria-label="ALPN"
+            @update:model-value="onAlpnChange"
           />
         </CsFormItem>
 
@@ -134,6 +194,33 @@ function onCertChange(val: any) {
             placeholder="/etc/xray/key.pem"
             class="mono"
             @update:model-value="(v: string) => updateField('key_file', v)"
+          />
+        </CsFormItem>
+
+        <CsFormItem
+          label="客户端默认下发 Pin SHA-256"
+          :constraint-text="clientPinHint"
+        >
+          <template #info>
+            <TipIcon content="控制客户端订阅「继承入站」时是否默认下发证书指纹；与接入点的覆写不冲突。本地路径证书开启并填写哈希后，机间直连也会一并复用防 MITM。" />
+          </template>
+          <div class="control-cell">
+            <CsToggle :model-value="effectiveClientPin" @update:model-value="onClientPinToggle">
+              {{ effectiveClientPin ? '开启下发' : '关闭' }}
+            </CsToggle>
+          </div>
+        </CsFormItem>
+
+        <CsFormItem
+          v-if="!modelValue.cert_id && effectiveClientPin"
+          label="本地证书指纹 (SHA-256 Pin)"
+          constraint-text="十六进制完整证书 DER SHA-256，留空则不生效。"
+        >
+          <CsInput
+            :model-value="modelValue.pinned_peer_cert_sha256"
+            placeholder="如 9f86d081884c7d659a2feaa0c55ad015..."
+            class="mono"
+            @update:model-value="(v: string) => updateField('pinned_peer_cert_sha256', v)"
           />
         </CsFormItem>
       </div>

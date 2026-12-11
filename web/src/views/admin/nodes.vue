@@ -341,7 +341,7 @@ function apTargetDesc(ap: any): string {
       const landing = ap.tunnel_landing_desc ? ` → ${ap.tunnel_landing_desc}` : ''
       return `Tunnel → ${ap.target_inbound_tag}${landing}`
     }
-    return `直连 → ${ap.target_inbound_tag}`
+    return ap.target_inbound_tag
   }
   return '无'
 }
@@ -356,10 +356,7 @@ function apSecurityText(ap: UserAccessPoint): string {
   const sec = (ap.resolved_security || '').toLowerCase()
   if (!sec) return '—'
   if (sec === 'reality') return 'REALITY'
-  if (sec === 'tls') {
-    const alpn = (ap.resolved_alpn || []).filter(Boolean)
-    return alpn.length > 0 ? `TLS ｜ ${alpn.join(',')}` : 'TLS'
-  }
+  if (sec === 'tls') return 'TLS'
   return '明文'
 }
 

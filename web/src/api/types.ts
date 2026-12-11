@@ -390,12 +390,16 @@ export interface InboundItem {
   created_at: string
 }
 
+// 客户端证书校验模式
+export type CertVerifyMode = '' | 'system' | 'inbound_pin' | 'custom_pin' | 'insecure'
+
 // 接入点客户端安全层（TLS）配置（订阅下发真源，全空即继承入站）
 export interface AccessPointClientTLS {
   security?: '' | 'tls' | 'none'
   sni?: string
   alpn?: string[]
   fingerprint?: string
+  cert_verify_mode?: CertVerifyMode
   allow_insecure?: boolean
   pinned_peer_cert_sha256?: string
   verify_peer_cert_by_name?: string

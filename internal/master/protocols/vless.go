@@ -276,21 +276,12 @@ func (p VLESSPlugin) projectSubscription(in *contracts.ClientProjectionInput) *c
 			dto.Security.Fingerprint = in.ClientTLS.Fingerprint
 		}
 
-		// 跳过证书校验：AP 覆写 ||（入站本身为 tls 时）入站 allowInsecure
-		dto.Security.AllowInsecure = (in.ClientTLS != nil && in.ClientTLS.AllowInsecure) ||
-			(inheritInboundTLS && spec.TLS.AllowInsecure)
+		// 证书校验（继承入站 / 系统 CA / 固定入站 Pin / 自定义 Pin / 跳过校验，严格互斥）
+		ApplySubscriptionTLSVerify(dto, in, inheritInboundTLS)
 
-		if in.ClientTLS != nil {
-			if in.ClientTLS.PinnedPeerCertSha256 != "" {
-				dto.Security.PinnedPeerCertSha256 = in.ClientTLS.PinnedPeerCertSha256
-			}
-			if in.ClientTLS.VerifyPeerCertByName != "" {
-				dto.Security.VerifyPeerCertByName = in.ClientTLS.VerifyPeerCertByName
-			}
-			if in.ClientTLS.ECH != nil && in.ClientTLS.ECH.Enabled {
-				echCopy := *in.ClientTLS.ECH
-				dto.Security.ECH = &echCopy
-			}
+		if in.ClientTLS != nil && in.ClientTLS.ECH != nil && in.ClientTLS.ECH.Enabled {
+			echCopy := *in.ClientTLS.ECH
+			dto.Security.ECH = &echCopy
 		}
 	case "reality":
 		// reality 入站缺 SNI/公钥时返回 nil（与历史上 FormatProxiesYAML 跳过坏节点同源）

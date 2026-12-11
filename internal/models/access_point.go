@@ -6,6 +6,15 @@ import (
 	"time"
 )
 
+// 客户端证书校验模式（AccessPointClientTLS.CertVerifyMode）。
+const (
+	CertVerifyInherit    = ""            // 继承入站（自签/托管 CA 自动默认 Pin 叶子，外部公信证书走系统 CA）
+	CertVerifySystem     = "system"      // 显式系统 CA 校验（适合套 CDN / Nginx 反代）
+	CertVerifyInboundPin = "inbound_pin" // 显式固定入站绑定证书的叶子 Pin
+	CertVerifyCustomPin  = "custom_pin"  // 自定义 SHA-256 指纹固定
+	CertVerifyInsecure   = "insecure"    // 跳过证书校验（skip-cert-verify / allowInsecure）
+)
+
 // AccessPointClientTLS 接入点客户端安全层（TLS）配置（落库 JSON，零值即完全继承入站）。
 // 仅在订阅生成（RoleSubscription）时生效；节点间互联（RolePeer）完全忽略。
 type AccessPointClientTLS struct {
@@ -13,20 +22,21 @@ type AccessPointClientTLS struct {
 	Security string `json:"security,omitempty"`
 
 	// 常用客户端 TLS 项
-	SNI           string   `json:"sni,omitempty"`            // 客户端 SNI；留空按回退链推导
-	ALPN          []string `json:"alpn,omitempty"`           // 如 ["h3"] / ["h2"] / ["http/1.1"] / ["h2","http/1.1"]
-	Fingerprint   string   `json:"fingerprint,omitempty"`    // uTLS 指纹（chrome/firefox/safari/...；""=继承入站，缺省 chrome）
-	AllowInsecure bool     `json:"allow_insecure,omitempty"` // 跳过证书校验（skip-cert-verify / allowInsecure=1）
+	SNI            string   `json:"sni,omitempty"`              // 客户端 SNI；留空按回退链推导
+	ALPN           []string `json:"alpn,omitempty"`             // 如 ["h3"] / ["h2"] / ["http/1.1"] / ["h2","http/1.1"]
+	Fingerprint    string   `json:"fingerprint,omitempty"`      // uTLS 指纹（chrome/firefox/safari/...；""=继承入站，缺省 chrome）
+	CertVerifyMode string   `json:"cert_verify_mode,omitempty"` // 证书校验模式：""=继承入站 | "system" | "inbound_pin" | "custom_pin" | "insecure"
+	AllowInsecure  bool     `json:"allow_insecure,omitempty"`   // 跳过证书校验（skip-cert-verify / allowInsecure=1，与 CertVerifyMode="insecure" 同步）
 
 	// 进阶客户端 TLS 项
-	PinnedPeerCertSha256 string `json:"pinned_peer_cert_sha256,omitempty"` // 证书 SHA-256 Pin（逗号分隔；mihomo fingerprint / 链接 pcs）
+	PinnedPeerCertSha256 string `json:"pinned_peer_cert_sha256,omitempty"` // 证书 SHA-256 Pin（逗号分隔；mihomo fingerprint / 链接 pcs / hy2 pinSHA256）
 	VerifyPeerCertByName string `json:"verify_peer_cert_by_name,omitempty"` // 按名验签（mihomo name-cert-verify / 链接 vcn）
 	ECHEnabled           bool   `json:"ech_enabled,omitempty"`              // 是否启用 ECH
 	ECHConfig            string `json:"ech_config,omitempty"`               // 纯 base64 ECHConfigList 或 Xray "domain+dns"
 	ECHQueryServerName   string `json:"ech_query_server_name,omitempty"`    // mihomo ech-opts.query-server-name（DNS 查 HTTPS 记录域名）
 }
 
-// Normalize 清洗并归一化客户端 TLS 配置：去空白、ALPN 去空去重、关闭 ECH 时清理子项。
+// Normalize 清洗并归一化客户端 TLS 配置：去空白、ALPN 去空去重、证书校验模式互斥清理、关闭 ECH 时清理子项。
 func (c *AccessPointClientTLS) Normalize() {
 	if c == nil {
 		return
@@ -34,10 +44,33 @@ func (c *AccessPointClientTLS) Normalize() {
 	c.Security = strings.ToLower(strings.TrimSpace(c.Security))
 	c.SNI = strings.TrimSpace(c.SNI)
 	c.Fingerprint = strings.TrimSpace(c.Fingerprint)
+	c.CertVerifyMode = strings.ToLower(strings.TrimSpace(c.CertVerifyMode))
 	c.PinnedPeerCertSha256 = strings.TrimSpace(c.PinnedPeerCertSha256)
 	c.VerifyPeerCertByName = strings.TrimSpace(c.VerifyPeerCertByName)
 	c.ECHConfig = strings.TrimSpace(c.ECHConfig)
 	c.ECHQueryServerName = strings.TrimSpace(c.ECHQueryServerName)
+
+	// 兼容存量数据（未写入 cert_verify_mode 时，按旧字段推导；同时填了 Pin 和 AllowInsecure 时以 Pin 为准更安全）
+	if c.CertVerifyMode == CertVerifyInherit {
+		if c.PinnedPeerCertSha256 != "" {
+			c.CertVerifyMode = CertVerifyCustomPin
+		} else if c.AllowInsecure {
+			c.CertVerifyMode = CertVerifyInsecure
+		}
+	}
+
+	// 按证书校验模式执行互斥清理
+	switch c.CertVerifyMode {
+	case CertVerifyInsecure:
+		c.AllowInsecure = true
+		c.PinnedPeerCertSha256 = ""
+		c.VerifyPeerCertByName = ""
+	case CertVerifyCustomPin:
+		c.AllowInsecure = false
+	case CertVerifySystem, CertVerifyInboundPin, CertVerifyInherit:
+		c.AllowInsecure = false
+		c.PinnedPeerCertSha256 = ""
+	}
 
 	if len(c.ALPN) > 0 {
 		seen := make(map[string]bool, len(c.ALPN))
@@ -74,6 +107,7 @@ func (c *AccessPointClientTLS) IsZero() bool {
 		c.SNI == "" &&
 		len(c.ALPN) == 0 &&
 		c.Fingerprint == "" &&
+		c.CertVerifyMode == "" &&
 		!c.AllowInsecure &&
 		c.PinnedPeerCertSha256 == "" &&
 		c.VerifyPeerCertByName == "" &&

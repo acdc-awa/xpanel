@@ -41,6 +41,7 @@ type TLSSpec struct {
 	ALPN                 []string
 	AllowInsecure        bool
 	DisableSystemRoot    bool
+	ClientPin            *bool // 显式控制客户端订阅默认是否下发 Pin SHA-256（nil=历史未配置，按证书来源兼容）
 	PinnedPeerCertSha256 string
 	VerifyPeerCertByName string
 	RejectUnknownSni     bool
@@ -172,11 +173,18 @@ func decodeStreamInto(spec *InboundSpec, raw string, strict bool) error {
 	spec.Fingerprint, _ = m["fingerprint"].(string)
 
 	if tls, ok := m["tlsSettings"].(map[string]any); ok {
+		var clientPin *bool
+		if raw, exists := tls["clientPin"]; exists {
+			if bv, ok := raw.(bool); ok {
+				clientPin = &bv
+			}
+		}
 		spec.TLS = &TLSSpec{
 			ServerName:           strOf(tls, "serverName"),
 			ALPN:                 strListOf(tls, "alpn"),
 			AllowInsecure:        boolOf(tls, "allowInsecure"),
 			DisableSystemRoot:    boolOf(tls, "disableSystemRoot"),
+			ClientPin:            clientPin,
 			PinnedPeerCertSha256: strOf(tls, "pinnedPeerCertSha256"),
 			VerifyPeerCertByName: strOf(tls, "verifyPeerCertByName"),
 			RejectUnknownSni:     boolOf(tls, "rejectUnknownSni"),

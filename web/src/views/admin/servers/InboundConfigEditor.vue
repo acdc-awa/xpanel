@@ -332,6 +332,8 @@ const tlsForm = ref<TlsConfig>({
   min_version: '1.2',
   max_version: '1.3',
   reject_unknown_sni: false,
+  client_pin: undefined,
+  pinned_peer_cert_sha256: '',
   legacy_verify_certs: [],
   legacy_inline_certs: [],
 })
@@ -711,6 +713,12 @@ function buildTlsSettingsObject(defaultAlpn?: string[]): Record<string, any> {
     if (suites.length > 0) t.cipherSuites = suites.join(':')
   }
   if (tlsForm.value.reject_unknown_sni) t.rejectUnknownSni = true
+  if (typeof tlsForm.value.client_pin === 'boolean') {
+    t.clientPin = tlsForm.value.client_pin
+  }
+  if (!tlsForm.value.cert_id && tlsForm.value.client_pin && tlsForm.value.pinned_peer_cert_sha256.trim()) {
+    t.pinnedPeerCertSha256 = tlsForm.value.pinned_peer_cert_sha256.trim()
+  }
 
   return t
 }
@@ -1607,6 +1615,8 @@ function parseJsonToForm(str: string) {
         min_version: tlsSettings.minVersion || '1.2',
         max_version: tlsSettings.maxVersion || '1.3',
         reject_unknown_sni: !!tlsSettings.rejectUnknownSni,
+        client_pin: typeof tlsSettings.clientPin === 'boolean' ? tlsSettings.clientPin : undefined,
+        pinned_peer_cert_sha256: typeof tlsSettings.pinnedPeerCertSha256 === 'string' ? tlsSettings.pinnedPeerCertSha256 : '',
         legacy_verify_certs: legacyVerifyCerts,
         legacy_inline_certs: legacyInlineCerts,
       }

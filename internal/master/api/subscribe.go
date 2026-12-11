@@ -89,8 +89,20 @@ func (d *Deps) Subscribe(c *gin.Context) {
 	// J9：入站级 Total/ExpiryTime 过滤（与生成端同源）
 	allInbs = services.FilterAvailableInbounds(allInbs)
 	inbMap := make(map[uint64]models.Inbound)
+	certIDs := make([]uint64, 0)
 	for _, i := range allInbs {
 		inbMap[i.ID] = i
+		if i.CertID != nil && *i.CertID != 0 {
+			certIDs = append(certIDs, *i.CertID)
+		}
+	}
+	certMap := make(map[uint64]models.Cert)
+	if len(certIDs) > 0 {
+		var certs []models.Cert
+		_ = d.DB.Where("id IN ?", certIDs).Find(&certs).Error
+		for _, cert := range certs {
+			certMap[cert.ID] = cert
+		}
 	}
 
 	// 2. 用户接入点（订阅的唯一入口；严格白名单：未绑定权限组 = 全员不可见）
@@ -118,7 +130,7 @@ func (d *Deps) Subscribe(c *gin.Context) {
 					continue // 已禁用/已删除的接入点不产出节点
 				}
 				// 订阅管道（与画布预览同源）：目标入站 DTO → AP 消费（命名/端点/客户端 TLS 覆写）
-				dto := subscribe.ResolveAPSubscription(&ap, srvMap, inbMap, user.UUID)
+				dto := subscribe.ResolveAPSubscription(&ap, srvMap, inbMap, user.UUID, certMap)
 				if dto == nil {
 					continue
 				}

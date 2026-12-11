@@ -140,6 +140,15 @@ func buildGenerateContext(db *gorm.DB, source *models.Server, inbounds []models.
 						rt.CACert = caPEM
 					}
 				}
+			} else {
+				// 本地路径证书：若入站显式开启并填写了手动 Pin，机间出站一并复用防 MITM
+				tCopy := t
+				spec := contracts.DecodeInbound(&tCopy)
+				if spec.TLS != nil {
+					if pin := strings.TrimSpace(spec.TLS.PinnedPeerCertSha256); pin != "" && (spec.TLS.ClientPin == nil || *spec.TLS.ClientPin) {
+						rt.CertPin = pin
+					}
+				}
 			}
 			ctx.RefTargets[t.ID] = rt
 		}

@@ -250,6 +250,16 @@ func validateAndNormalizeAPClientTLS(c *gin.Context, landing *models.Inbound, ra
 		util.BadRequest(c, "客户端安全层模式仅支持继承入站、tls 或 none")
 		return nil, false
 	}
+	switch cfg.CertVerifyMode {
+	case models.CertVerifyInherit, models.CertVerifySystem, models.CertVerifyInboundPin, models.CertVerifyCustomPin, models.CertVerifyInsecure:
+	default:
+		util.BadRequest(c, "证书校验模式无效（支持继承入站、system、inbound_pin、custom_pin、insecure）")
+		return nil, false
+	}
+	if cfg.CertVerifyMode == models.CertVerifyCustomPin && cfg.PinnedPeerCertSha256 == "" {
+		util.BadRequest(c, "自定义指纹固定模式下必须填写证书 SHA-256 指纹")
+		return nil, false
+	}
 	if len(cfg.ALPN) > 8 {
 		util.BadRequest(c, "ALPN 协议数量不能超过 8 项")
 		return nil, false
@@ -289,10 +299,13 @@ func validateAndNormalizeAPClientTLS(c *gin.Context, landing *models.Inbound, ra
 				util.BadRequest(c, "Hysteria 2 固定使用 TLS + h3，不支持修改安全层模式")
 				return nil, false
 			}
-			// Hysteria 2 仅开放 SNI 与跳过证书校验覆写
+			// Hysteria 2 开放 SNI 与证书校验（模式 / Pin / 按名验签 / 跳过校验）覆写
 			cfg = models.AccessPointClientTLS{
-				SNI:           cfg.SNI,
-				AllowInsecure: cfg.AllowInsecure,
+				SNI:                  cfg.SNI,
+				CertVerifyMode:       cfg.CertVerifyMode,
+				AllowInsecure:        cfg.AllowInsecure,
+				PinnedPeerCertSha256: cfg.PinnedPeerCertSha256,
+				VerifyPeerCertByName: cfg.VerifyPeerCertByName,
 			}
 		}
 	} else if cfg.Security == "none" {
