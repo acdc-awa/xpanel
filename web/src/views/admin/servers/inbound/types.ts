@@ -24,19 +24,12 @@ export interface HysteriaMasquerade {
   extra?: Record<string, any>
 }
 
-export interface HysteriaConfig {
-  udp_idle_timeout?: number
-  // finalmask.udp[type=salamander]
-  obfs_type: Hy2ObfsType
-  obfs_password: string
-  // gecko 分片区间（xray packetSize 是 "min-max" 字符串）
-  obfs_min_packet: number
-  obfs_max_packet: number
-  // finalmask.quicParams：服务端方向（brutalUp=服务端上行=客户端下行）
+// finalmask.quicParams 公共字段（同时被 Hysteria 2 与 XHTTP HTTP/3 消费）。
+// 留空/自动 = 不写入 JSON，交由 Xray 内核默认。
+export interface QuicParamsFields {
+  // 服务端方向（brutalUp=服务端上行=客户端下行；XHTTP H3 仅支持 brutalUp）
   bw_up: string
   bw_down: string
-  // finalmask.quicParams 高级调参；留空/自动 = 内核默认。
-  // 这些字段只作用于本机服务端 QUIC 栈，不随订阅下发（brutalUp/Down 除外）。
   congestion: Hy2Congestion
   bbr_profile: Hy2BbrProfile
   max_idle_timeout?: number
@@ -49,7 +42,18 @@ export interface HysteriaConfig {
   disable_gso: boolean
   disable_stateless_reset: boolean
   brutal_disable_loss_compensation: boolean
+}
+
+export interface HysteriaConfig extends QuicParamsFields {
+  udp_idle_timeout?: number
+  // finalmask.udp[type=salamander]
+  obfs_type: Hy2ObfsType
+  obfs_password: string
+  // gecko 分片区间（xray packetSize 是 "min-max" 字符串）
+  obfs_min_packet: number
+  obfs_max_packet: number
   // finalmask.udp[type=udphop]：仅客户端消费，生成服务端配置时会被剥离
+  port_hop_enabled: boolean
   port_hop_mode: Hy2HopMode
   port_hop_ports: string
   port_hop_interval: string

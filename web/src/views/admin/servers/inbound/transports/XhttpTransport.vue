@@ -9,18 +9,23 @@ import {
   CsInput,
   CsInputNumber,
   CsSelect,
+  CsSpaceBetween,
   CsToggle,
 } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
-import type { XhttpConfig } from '../types'
-import { validateXhttp } from '../validate'
+import type { QuicParamsFields, XhttpConfig } from '../types'
+import QuicParamsSection from './QuicParamsSection.vue'
 
 const props = defineProps<{
   modelValue: XhttpConfig
+  /** 是否处于 HTTP/3 QUIC 模式（安全为 TLS 且 ALPN 仅设为 h3） */
+  isH3?: boolean
+  quicParams?: QuicParamsFields
 }>()
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: XhttpConfig): void
+  (e: 'update:quicParams', value: QuicParamsFields): void
 }>()
 
 function updateField<K extends keyof XhttpConfig>(key: K, val: XhttpConfig[K]) {
@@ -30,7 +35,12 @@ function updateField<K extends keyof XhttpConfig>(key: K, val: XhttpConfig[K]) {
   })
 }
 
-const errors = computed(() => validateXhttp(props.modelValue))
+function updateFields(patch: Partial<XhttpConfig>) {
+  emit('update:modelValue', {
+    ...props.modelValue,
+    ...patch,
+  })
+}
 
 // packet-up 专属参数：服务端 auto 三种全收，因此 auto 下也要能配。
 const showPacketUp = computed(() => props.modelValue.mode === 'packet-up' || props.modelValue.mode === 'auto')
@@ -62,7 +72,6 @@ const placementOptions = [
 const sessionPlacementOptions = [{ label: '默认 (path)', value: '' }, ...placementOptions]
 
 const paddingPlacementOptions = [
-  { label: '默认 (queryInHeader)', value: '' },
   { label: 'queryInHeader（查询串放进请求头）', value: 'queryInHeader' },
   { label: 'query（查询参数）', value: 'query' },
   { label: 'header（请求头）', value: 'header' },
@@ -70,10 +79,59 @@ const paddingPlacementOptions = [
 ]
 
 const paddingMethodOptions = [
-  { label: '默认 (repeat-x)', value: '' },
   { label: 'repeat-x（重复字符）', value: 'repeat-x' },
   { label: 'tokenish（类 token 随机串）', value: 'tokenish' },
 ]
+
+const showSessionKey = computed(() => Boolean(props.modelValue.sessionIDPlacement) && props.modelValue.sessionIDPlacement !== 'path')
+const showSeqKey = computed(() => Boolean(props.modelValue.seqPlacement) && props.modelValue.seqPlacement !== 'path')
+const hasSessionTable = computed(() => Boolean(props.modelValue.sessionIDTable.trim()))
+
+function onTogglePaddingObfs(enabled: boolean) {
+  if (!enabled) {
+    updateField('paddingObfsMode', false)
+    return
+  }
+  // 开启自定义填充规则时自动预填 Xray 默认值，确保整组显式写入并下发，避免客户端缺字段断联。
+  updateFields({
+    paddingObfsMode: true,
+    xPaddingBytes: props.modelValue.xPaddingBytes.trim() || '100-1000',
+    paddingKey: props.modelValue.paddingKey.trim() || 'x_padding',
+    paddingHeader: props.modelValue.paddingHeader.trim() || 'X-Padding',
+    paddingPlacement: props.modelValue.paddingPlacement || 'queryInHeader',
+    paddingMethod: props.modelValue.paddingMethod || 'repeat-x',
+  })
+}
+
+function onChangeSessionPlacement(val: XhttpConfig['sessionIDPlacement']) {
+  if (!val || val === 'path') {
+    updateFields({ sessionIDPlacement: val, sessionIDKey: '' })
+    return
+  }
+  const prevDefault = props.modelValue.sessionIDKey.trim()
+  const nextKey =
+    !prevDefault || prevDefault === 'X-Session' || prevDefault === 'x_session'
+      ? val === 'header'
+        ? 'X-Session'
+        : 'x_session'
+      : prevDefault
+  updateFields({ sessionIDPlacement: val, sessionIDKey: nextKey })
+}
+
+function onChangeSeqPlacement(val: XhttpConfig['seqPlacement']) {
+  if (!val || val === 'path') {
+    updateFields({ seqPlacement: val, seqKey: '' })
+    return
+  }
+  const prevDefault = props.modelValue.seqKey.trim()
+  const nextKey =
+    !prevDefault || prevDefault === 'X-Seq' || prevDefault === 'x_seq'
+      ? val === 'header'
+        ? 'X-Seq'
+        : 'x_seq'
+      : prevDefault
+  updateFields({ seqPlacement: val, seqKey: nextKey })
+}
 
 // GET 只允许 packet-up，其它模式写了会让 xray 拒绝整份配置，所以选项按当前模式门控。
 const uplinkMethodOptions = computed(() => {
@@ -218,18 +276,18 @@ function removeHeader(index: number) {
         </CsFormItem>
 
         <CsFormItem label="序列号位置 (seqPlacement)">
-          <CsInput
+          <CsSelect
             :model-value="modelValue.seqPlacement"
-            placeholder="留空默认 path"
-            class="mono"
-            @update:model-value="(v: string) => updateField('seqPlacement', v as XhttpConfig['seqPlacement'])"
+            :options="sessionPlacementOptions"
+            style="width: 100%"
+            @update:model-value="(v: any) => onChangeSeqPlacement(String(v ?? '') as XhttpConfig['seqPlacement'])"
           />
         </CsFormItem>
 
-        <CsFormItem label="序列号键名 (seqKey)">
+        <CsFormItem v-if="showSeqKey" label="序列号键名 (seqKey)">
           <CsInput
             :model-value="modelValue.seqKey"
-            placeholder="留空按位置取默认（如 x_seq / X-Seq）"
+            :placeholder="modelValue.seqPlacement === 'header' ? '默认 X-Seq' : '默认 x_seq'"
             class="mono"
             @update:model-value="(v: string) => updateField('seqKey', v)"
           />
@@ -304,46 +362,47 @@ function removeHeader(index: number) {
       <div class="form-grid-2">
         <CsFormItem label="会话 ID 位置 (sessionIDPlacement)">
           <template #info>
-            <TipIcon content="会话 ID 放在请求的哪个部位；两端必须一致。stream-one 不产生会话 ID。" />
+            <TipIcon content="会话 ID 放在请求的哪个部位；两端必须一致。默认 path（拼在路径后）；stream-one 不产生会话 ID。" />
           </template>
           <CsSelect
             :model-value="modelValue.sessionIDPlacement"
             :options="sessionPlacementOptions"
             style="width: 100%"
-            @update:model-value="(v: any) => updateField('sessionIDPlacement', v)"
+            @update:model-value="(v: any) => onChangeSessionPlacement(String(v ?? '') as XhttpConfig['sessionIDPlacement'])"
           />
         </CsFormItem>
 
-        <CsFormItem label="会话 ID 键名 (sessionIDKey)">
+        <CsFormItem v-if="showSessionKey" label="会话 ID 键名 (sessionIDKey)">
           <CsInput
             :model-value="modelValue.sessionIDKey"
-            placeholder="留空按位置取默认（如 x_session / X-Session）"
+            :placeholder="modelValue.sessionIDPlacement === 'header' ? '默认 X-Session' : '默认 x_session'"
             class="mono"
             @update:model-value="(v: string) => updateField('sessionIDKey', v)"
           />
         </CsFormItem>
 
-        <CsFormItem label="会话 ID 长度区间 (sessionIDLength)">
-          <template #info>
-            <TipIcon content="必须写成字符串「8-16」或单个整数；写成对象会让 xray 拒绝整份配置。填了字符表时长度起点必须大于 0。" />
-          </template>
-          <CsInput
-            :model-value="modelValue.sessionIDLength"
-            placeholder="如 8-16，留空默认"
-            class="mono"
-            @update:model-value="(v: string) => updateField('sessionIDLength', v)"
-          />
-        </CsFormItem>
-
         <CsFormItem label="会话 ID 字符表 (sessionIDTable)">
           <template #info>
-            <TipIcon content="可填预置表名（ALPHABET / Alphabet / BASE36 / Base62 / HEX / alphabet / base36 / hex / number）或自定义 ASCII 字符。字符表 + 长度必须能生成 ≥ 2^31 个 ID。" />
+            <TipIcon content="仅控制客户端生成随机会话 ID（留空走默认 UUID）。可填预置表名（ALPHABET / Alphabet / BASE36 / Base62 / HEX / alphabet / base36 / hex / number）或自定义 ASCII 字符。字符表 + 长度必须能生成 ≥ 2^31 个 ID。" />
           </template>
           <CsInput
             :model-value="modelValue.sessionIDTable"
             placeholder="留空默认（UUID）"
             class="mono"
             @update:model-value="(v: string) => updateField('sessionIDTable', v)"
+          />
+        </CsFormItem>
+
+        <CsFormItem label="会话 ID 长度区间 (sessionIDLength)">
+          <template #info>
+            <TipIcon content="仅在填写了字符表后生效；必须写成字符串「8-16」或单个整数，且起点大于 0。" />
+          </template>
+          <CsInput
+            :model-value="modelValue.sessionIDLength"
+            :disabled="!hasSessionTable"
+            :placeholder="hasSessionTable ? '必填，如 8-16' : '填写字符表后生效（默认走 UUID）'"
+            class="mono"
+            @update:model-value="(v: string) => updateField('sessionIDLength', v)"
           />
         </CsFormItem>
       </div>
@@ -353,61 +412,66 @@ function removeHeader(index: number) {
       <div class="form-grid-2">
         <CsFormItem label="填充长度区间 (xPaddingBytes)">
           <template #info>
-            <TipIcon content="字符串「a-b」或整数；xray 不允许把填充区间设为 0。留空不填充。" />
+            <TipIcon content="字符串「a-b」或整数；留空时 Xray 内核默认填充 100-1000 字节（不允许设为 0）。" />
           </template>
           <CsInput
             :model-value="modelValue.xPaddingBytes"
-            placeholder="如 100-1000，留空不填充"
+            placeholder="默认 100-1000"
             class="mono"
             @update:model-value="(v: string) => updateField('xPaddingBytes', v)"
           />
         </CsFormItem>
 
-        <CsFormItem label="填充混淆模式 (xPaddingObfsMode)">
+        <CsFormItem label="自定义填充规则 (xPaddingObfsMode)">
+          <template #info>
+            <TipIcon content="关闭时走 Xray 固定默认（Referer 中的 x_padding + repeat-x）；开启后展开全部规则项并整组显式写入下发，避免客户端缺省值不一致导致断联。" />
+          </template>
           <div class="control-cell">
             <CsToggle
               :model-value="modelValue.paddingObfsMode"
-              label="对填充内容做混淆"
-              @update:model-value="(v: boolean) => updateField('paddingObfsMode', v)"
+              label="启用自定义填充规则"
+              @update:model-value="onTogglePaddingObfs"
             />
           </div>
         </CsFormItem>
 
-        <CsFormItem label="填充键名 (xPaddingKey)">
-          <CsInput
-            :model-value="modelValue.paddingKey"
-            placeholder="默认 x_padding"
-            class="mono"
-            @update:model-value="(v: string) => updateField('paddingKey', v)"
-          />
-        </CsFormItem>
+        <template v-if="modelValue.paddingObfsMode">
+          <CsFormItem label="填充键名 (xPaddingKey)">
+            <CsInput
+              :model-value="modelValue.paddingKey"
+              placeholder="如 x_padding"
+              class="mono"
+              @update:model-value="(v: string) => updateField('paddingKey', v)"
+            />
+          </CsFormItem>
 
-        <CsFormItem label="填充请求头 (xPaddingHeader)">
-          <CsInput
-            :model-value="modelValue.paddingHeader"
-            placeholder="默认 X-Padding"
-            class="mono"
-            @update:model-value="(v: string) => updateField('paddingHeader', v)"
-          />
-        </CsFormItem>
+          <CsFormItem label="填充请求头 (xPaddingHeader)">
+            <CsInput
+              :model-value="modelValue.paddingHeader"
+              placeholder="如 X-Padding"
+              class="mono"
+              @update:model-value="(v: string) => updateField('paddingHeader', v)"
+            />
+          </CsFormItem>
 
-        <CsFormItem label="填充位置 (xPaddingPlacement)">
-          <CsSelect
-            :model-value="modelValue.paddingPlacement"
-            :options="paddingPlacementOptions"
-            style="width: 100%"
-            @update:model-value="(v: any) => updateField('paddingPlacement', v)"
-          />
-        </CsFormItem>
+          <CsFormItem label="填充位置 (xPaddingPlacement)">
+            <CsSelect
+              :model-value="modelValue.paddingPlacement"
+              :options="paddingPlacementOptions"
+              style="width: 100%"
+              @update:model-value="(v: any) => updateField('paddingPlacement', v)"
+            />
+          </CsFormItem>
 
-        <CsFormItem label="填充生成方式 (xPaddingMethod)">
-          <CsSelect
-            :model-value="modelValue.paddingMethod"
-            :options="paddingMethodOptions"
-            style="width: 100%"
-            @update:model-value="(v: any) => updateField('paddingMethod', v)"
-          />
-        </CsFormItem>
+          <CsFormItem label="填充生成方式 (xPaddingMethod)">
+            <CsSelect
+              :model-value="modelValue.paddingMethod"
+              :options="paddingMethodOptions"
+              style="width: 100%"
+              @update:model-value="(v: any) => updateField('paddingMethod', v)"
+            />
+          </CsFormItem>
+        </template>
       </div>
     </CsExpandableSection>
 
@@ -468,14 +532,16 @@ function removeHeader(index: number) {
     <!-- xmux：客户端复用策略，服务端不消费但订阅/互联必须同源 -->
     <CsExpandableSection header="多路复用 xmux（下发客户端）" class="section-gap">
       <div class="xmux-toggle">
-        <CsToggle
-          :model-value="modelValue.xmuxEnabled"
-          label="显式写入复用参数"
-          @update:model-value="(v: boolean) => updateField('xmuxEnabled', v)"
-        />
-        <TipIcon
-          content="不启用时交给内核默认（maxConnections=3，hMaxRequestTimes=600-900，hMaxReusableSecs=1800-3000）；一旦显式写入，必须整组填全，否则未填项会变成 0（不限制）。区间是启动时随机取一个固定值，不是动态限流。"
-        />
+        <CsSpaceBetween direction="horizontal" size="xs" align-items="center">
+          <CsToggle
+            :model-value="modelValue.xmuxEnabled"
+            label="显式写入复用参数"
+            @update:model-value="(v: boolean) => updateField('xmuxEnabled', v)"
+          />
+          <TipIcon
+            content="不启用时交给内核默认（maxConnections=3，hMaxRequestTimes=600-900，hMaxReusableSecs=1800-3000）；一旦显式写入，必须整组填全，否则未填项会变成 0（不限制）。区间是启动时随机取一个固定值，不是动态限流。"
+          />
+        </CsSpaceBetween>
       </div>
       <div v-if="modelValue.xmuxEnabled" class="form-grid-2">
         <CsFormItem label="并发连接 maxConnections">
@@ -543,9 +609,18 @@ function removeHeader(index: number) {
       </div>
     </CsExpandableSection>
 
-    <CsAlert v-if="errors.length" type="error" class="errors-gap">
-      <div v-for="e in errors" :key="e">{{ e }}</div>
-    </CsAlert>
+    <!-- HTTP/3 QUIC 调优：仅在安全为 TLS 且 ALPN 单独设为 h3 时生效（仅节点服务端） -->
+    <CsExpandableSection
+      v-if="isH3 && quicParams"
+      header="HTTP/3 QUIC 调优（高级，finalmask.quicParams，仅节点生效）"
+      class="section-gap"
+    >
+      <QuicParamsSection
+        :model-value="quicParams"
+        mode="xhttp-h3"
+        @update:model-value="(v: QuicParamsFields) => emit('update:quicParams', v)"
+      />
+    </CsExpandableSection>
   </CsContainer>
 </template>
 
@@ -564,9 +639,6 @@ function removeHeader(index: number) {
 }
 
 .xmux-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   margin-bottom: 12px;
 }
 

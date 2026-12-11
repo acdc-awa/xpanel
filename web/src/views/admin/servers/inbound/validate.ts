@@ -1,4 +1,4 @@
-import type { HysteriaConfig, XhttpConfig } from './types'
+import type { HysteriaConfig, QuicParamsFields, XhttpConfig } from './types'
 
 // xray 的 Int32Range 只接受 "a-b" 字符串或整数；写成 {from,to} 对象会让整份配置
 // 反序列化失败（-test 报 Invalid integer range）。这里统一按字符串校验。
@@ -96,7 +96,16 @@ export function validateXhttp(c: XhttpConfig): string[] {
     if (m) errs.push(m)
   }
   push(rangeError(c.xPaddingBytes, 'XHTTP 填充区间', 1))
-  push(rangeError(c.sessionIDLength, '会话 ID 长度', 1))
+  if (c.paddingObfsMode) {
+    if (!c.xPaddingBytes.trim()) errs.push('自定义填充规则已开启：必须填写填充长度区间（如 100-1000）')
+    if (!c.paddingKey.trim()) errs.push('自定义填充规则已开启：必须填写填充键名（如 x_padding）')
+    if (!c.paddingHeader.trim()) errs.push('自定义填充规则已开启：必须填写填充请求头（如 X-Padding）')
+    if (!c.paddingPlacement) errs.push('自定义填充规则已开启：必须选择填充位置')
+    if (!c.paddingMethod) errs.push('自定义填充规则已开启：必须选择填充生成方式')
+  }
+  if (c.sessionIDTable.trim()) {
+    push(rangeError(c.sessionIDLength, '会话 ID 长度', 1))
+  }
   push(rangeError(c.scStreamUpServerSecs, '上行流服务端保持时长', 0))
   if (c.serverMaxHeaderBytes !== undefined && c.serverMaxHeaderBytes !== null && c.serverMaxHeaderBytes < 0) {
     errs.push('服务端最大请求头字节数不能为负数')
@@ -180,8 +189,39 @@ const XHTTP_PREDEFINED_TABLES: Record<string, string> = {
   number: '0123456789',
 }
 
-// finalmask 部分（obfs / 带宽 / 端口跳跃）——对应 streamSettings.finalmask，
-// 与 hysteriaSettings（伪装站点）分开展示，各自在所属 Tab 显示错误。
+// 公共 QUIC 调优参数校验（同时服务于 Hysteria 2 与 XHTTP HTTP/3）。
+// 取值范围来自 xray 的 QuicParamsConfig.Build()。
+export function validateQuicParams(q: QuicParamsFields, mode: 'hysteria' | 'xhttp-h3'): string[] {
+  const errs: string[] = []
+  const up = (q.bw_up || '').trim()
+  const down = (q.bw_down || '').trim()
+  if (bandwidthError(up, '服务端上行带宽')) errs.push(bandwidthError(up, '服务端上行带宽'))
+  if (mode === 'hysteria') {
+    if (bandwidthError(down, '服务端下行带宽')) errs.push(bandwidthError(down, '服务端下行带宽'))
+    if (q.congestion !== 'force-brutal' && ((up && !down) || (!up && down))) {
+      errs.push('Hysteria 2 带宽：上行与下行需同时填写才会启用 Brutal（只填一侧会退回 BBR）')
+    }
+  }
+  if (q.congestion === 'force-brutal' && !up) {
+    errs.push('QUIC 拥塞控制：force-brutal 必须同时填写服务端上行带宽')
+  }
+
+  const pushRange = (v: number | undefined, min: number, max: number | undefined, label: string) => {
+    if (v === undefined || v === null) return
+    if (!Number.isInteger(v) || v < min || (max !== undefined && v > max)) {
+      errs.push(max === undefined ? `${label}：必须是不小于 ${min} 的整数` : `${label}：必须是 ${min}–${max} 之间的整数`)
+    }
+  }
+  pushRange(q.max_idle_timeout, 4, 120, 'QUIC 最大空闲超时')
+  pushRange(q.max_incoming_streams, 8, undefined, 'QUIC 入流上限')
+  pushRange(q.init_stream_receive_window, 16384, undefined, 'QUIC 初始流接收窗口')
+  pushRange(q.max_stream_receive_window, 16384, undefined, 'QUIC 最大流接收窗口')
+  pushRange(q.init_connection_receive_window, 16384, undefined, 'QUIC 初始连接接收窗口')
+  pushRange(q.max_connection_receive_window, 16384, undefined, 'QUIC 最大连接接收窗口')
+  return errs
+}
+
+// finalmask 部分（obfs / 带宽 / QUIC 参数 / 端口跳跃）——对应 streamSettings.finalmask。
 export function validateHysteriaFinalMask(c: HysteriaConfig): string[] {
   const errs: string[] = []
   if (c.obfs_type !== 'none') {
@@ -200,40 +240,13 @@ export function validateHysteriaFinalMask(c: HysteriaConfig): string[] {
       }
     }
   }
-  const up = (c.bw_up || '').trim()
-  const down = (c.bw_down || '').trim()
-  if (bandwidthError(up, '服务端上行带宽')) errs.push(bandwidthError(up, '服务端上行带宽'))
-  if (bandwidthError(down, '服务端下行带宽')) errs.push(bandwidthError(down, '服务端下行带宽'))
-  if ((up && !down) || (!up && down)) {
-    errs.push('Hysteria 2 带宽：上行与下行需同时填写才会启用 Brutal（只填一侧会退回 BBR）')
-  }
-  if (c.congestion === 'force-brutal' && !up) {
-    errs.push('QUIC 拥塞控制：force-brutal 必须同时填写服务端上行带宽')
-  }
+  errs.push(...validateQuicParams(c, 'hysteria'))
 
-  // 取值范围来自 xray 的 QuicParamsConfig.Build()：
-  // maxIdleTimeout 4–120、maxIncomingStreams ≥8、接收窗口 ≥16384。
-  const rangeErr = (v: number | undefined, min: number, max: number | undefined, label: string) => {
-    if (v === undefined || v === null) return ''
-    if (!Number.isInteger(v) || v < min || (max !== undefined && v > max)) {
-      return max === undefined ? `${label}：必须是不小于 ${min} 的整数` : `${label}：必须是 ${min}–${max} 之间的整数`
-    }
-    return ''
-  }
-  const pushRange = (v: number | undefined, min: number, max: number | undefined, label: string) => {
-    const m = rangeErr(v, min, max, label)
-    if (m) errs.push(m)
-  }
-  pushRange(c.max_idle_timeout, 4, 120, 'QUIC 最大空闲超时')
-  pushRange(c.max_incoming_streams, 8, undefined, 'QUIC 入流上限')
-  pushRange(c.init_stream_receive_window, 16384, undefined, 'QUIC 初始流接收窗口')
-  pushRange(c.max_stream_receive_window, 16384, undefined, 'QUIC 最大流接收窗口')
-  pushRange(c.init_connection_receive_window, 16384, undefined, 'QUIC 初始连接接收窗口')
-  pushRange(c.max_connection_receive_window, 16384, undefined, 'QUIC 最大连接接收窗口')
-
-  const ports = (c.port_hop_ports || '').trim()
-  if (ports) {
-    if (!parsePortList(ports)) {
+  if (c.port_hop_enabled) {
+    const ports = (c.port_hop_ports || '').trim()
+    if (!ports) {
+      errs.push('端口跳跃：启用后必须填写目标端口集合（如 20000-30000）')
+    } else if (!parsePortList(ports)) {
       errs.push('端口跳跃：端口集合写法应为 "20000-30000" 或 "20000-30000,40000"')
     }
     const interval = (c.port_hop_interval || '').trim()

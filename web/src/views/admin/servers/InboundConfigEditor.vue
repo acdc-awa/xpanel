@@ -38,6 +38,7 @@ import type {
   VlessConfig,
   TunnelConfig,
   HysteriaConfig,
+  QuicParamsFields,
 } from './inbound/types'
 import TcpTransport from './inbound/transports/TcpTransport.vue'
 import XhttpTransport from './inbound/transports/XhttpTransport.vue'
@@ -47,8 +48,7 @@ import RealitySecurity from './inbound/securities/RealitySecurity.vue'
 import TlsSecurity from './inbound/securities/TlsSecurity.vue'
 import VlessSettings from './inbound/protocols/VlessSettings.vue'
 import TunnelForward from './inbound/transports/TunnelForward.vue'
-import HysteriaSettings from './inbound/protocols/HysteriaSettings.vue'
-import { validateHysteriaFinalMask, validateHysteriaSettings, validateXhttp } from './inbound/validate'
+import { validateHysteriaFinalMask, validateHysteriaSettings, validateQuicParams, validateXhttp } from './inbound/validate'
 
 export interface InboundEditorChangePayload {
   settingsJson: string
@@ -228,12 +228,7 @@ const tunnelForm = ref<TunnelConfig>({
   proxy_protocol: true,
 })
 
-const hysteriaForm = ref<HysteriaConfig>({
-  udp_idle_timeout: 60,
-  obfs_type: 'none',
-  obfs_password: '',
-  obfs_min_packet: 512,
-  obfs_max_packet: 1200,
+const defaultQuicParams = (): QuicParamsFields => ({
   bw_up: '',
   bw_down: '',
   congestion: '',
@@ -248,6 +243,16 @@ const hysteriaForm = ref<HysteriaConfig>({
   disable_gso: false,
   disable_stateless_reset: false,
   brutal_disable_loss_compensation: false,
+})
+
+const hysteriaForm = ref<HysteriaConfig>({
+  udp_idle_timeout: undefined,
+  obfs_type: 'none',
+  obfs_password: '',
+  obfs_min_packet: 512,
+  obfs_max_packet: 1200,
+  ...defaultQuicParams(),
+  port_hop_enabled: false,
   port_hop_mode: 'intervalRemote',
   port_hop_ports: '',
   port_hop_interval: '',
@@ -262,6 +267,10 @@ const hysteriaForm = ref<HysteriaConfig>({
     statusCode: undefined,
   },
 })
+
+// XHTTP HTTP/3 模式下的 finalmask.quicParams（与 Hysteria 2 共用同一组 QUIC 字段）
+const xhttpQuicForm = ref<QuicParamsFields>(defaultQuicParams())
+const xhttpFinalMaskExtra = ref<Record<string, any> | undefined>(undefined)
 
 // 传输层状态对象
 const tcpForm = ref<TcpConfig>({
@@ -411,12 +420,28 @@ const TAB_LABELS: Record<string, string> = {
   advanced: '原始 JSON',
 }
 
-// 直通没有安全层（tunnel 恒为 type=tunnel），目标/转发网络/Proxy Protocol 全部并入传输页。
+// 直通无安全层、Hysteria 2 的 settings 无管理员可配字段（hysteriaSettings 本就在 streamSettings 下），
+// 两者均隐藏「协议专属字段」Tab，相关配置统一归入「传输设置」。
 const visibleTabIds = computed<string[]>(() => {
   if (localProtocol.value === 'tunnel') {
     return ['settings', 'transport', 'sniffing', 'advanced']
   }
+  if (localProtocol.value === 'hysteria') {
+    return ['settings', 'transport', 'security', 'sniffing', 'advanced']
+  }
   return ['settings', 'protocol', 'transport', 'security', 'sniffing', 'advanced']
+})
+
+// Xray splithttp/hub.go 仅在 TLS 且 ALPN 精确为单个 "h3" 时监听 QUIC/HTTP3 并消费 finalmask.quicParams。
+const isXhttpH3 = computed<boolean>(() => {
+  if (localProtocol.value !== 'vless' || localNetwork.value !== 'xhttp' || localTlsType.value !== 'tls') {
+    return false
+  }
+  const alpns = (tlsForm.value.alpn || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+  return alpns.length === 1 && alpns[0] === 'h3'
 })
 
 const visibleTabs = computed<TabItem[]>(() => {
@@ -472,10 +497,13 @@ const validationIssues = computed<{ tab: string; message: string }[]>(() => {
   }
 
   if (localProtocol.value === 'hysteria') {
-    push('protocol', validateHysteriaSettings(hysteriaForm.value))
+    push('transport', validateHysteriaSettings(hysteriaForm.value))
     push('transport', validateHysteriaFinalMask(hysteriaForm.value))
   } else if (localProtocol.value === 'vless' && localNetwork.value === 'xhttp') {
     push('transport', validateXhttp(xhttpForm.value))
+    if (isXhttpH3.value) {
+      push('transport', validateQuicParams(xhttpQuicForm.value, 'xhttp-h3'))
+    }
   }
 
   if (localProtocol.value === 'tunnel') {
@@ -801,6 +829,92 @@ function buildHysteriaMasquerade(): Record<string, any> | undefined {
   return out
 }
 
+const QUIC_PARAM_KEYS = [
+  'brutalUp', 'brutalDown', 'congestion', 'bbrProfile',
+  'maxIdleTimeout', 'maxIncomingStreams',
+  'initStreamReceiveWindow', 'maxStreamReceiveWindow',
+  'initConnectionReceiveWindow', 'maxConnectionReceiveWindow',
+  'disablePathMTUDiscovery', 'disableGSO', 'disableStatelessReset',
+  'brutalDisableLossCompensation',
+]
+
+function applyQuicParamsToMap(
+  base: Record<string, any> | undefined,
+  q: QuicParamsFields,
+  includeDown: boolean,
+): Record<string, any> | undefined {
+  const qp: Record<string, any> = { ...(base || {}) }
+  const setQpString = (key: string, raw: string) => {
+    const v = (raw || '').trim()
+    if (v) qp[key] = v
+    else delete qp[key]
+  }
+  const setQpNumber = (key: string, v: number | undefined) => {
+    if (typeof v === 'number' && Number.isFinite(v)) qp[key] = v
+    else delete qp[key]
+  }
+  const setQpBool = (key: string, on: boolean) => {
+    if (on) qp[key] = true
+    else delete qp[key]
+  }
+
+  setQpString('brutalUp', q.bw_up)
+  if (includeDown) setQpString('brutalDown', q.bw_down)
+  else delete qp.brutalDown
+  setQpString('congestion', q.congestion)
+  setQpString('bbrProfile', q.bbr_profile)
+  setQpNumber('maxIdleTimeout', q.max_idle_timeout)
+  setQpNumber('maxIncomingStreams', q.max_incoming_streams)
+  setQpNumber('initStreamReceiveWindow', q.init_stream_receive_window)
+  setQpNumber('maxStreamReceiveWindow', q.max_stream_receive_window)
+  setQpNumber('initConnectionReceiveWindow', q.init_connection_receive_window)
+  setQpNumber('maxConnectionReceiveWindow', q.max_connection_receive_window)
+  setQpBool('disablePathMTUDiscovery', q.disable_path_mtu_discovery)
+  setQpBool('disableGSO', q.disable_gso)
+  setQpBool('disableStatelessReset', q.disable_stateless_reset)
+  setQpBool('brutalDisableLossCompensation', q.brutal_disable_loss_compensation)
+  return Object.keys(qp).length > 0 ? qp : undefined
+}
+
+function parseQuicParamsFromMap(raw: any): QuicParamsFields {
+  const qp = raw && typeof raw === 'object' ? raw : {}
+  const rawCongestion = String(qp.congestion ?? '').toLowerCase()
+  const congestion = (['bbr', 'reno', 'brutal', 'force-brutal'].includes(rawCongestion)
+    ? rawCongestion
+    : '') as QuicParamsFields['congestion']
+  const rawBbrProfile = String(qp.bbrProfile ?? '').toLowerCase()
+  const bbr_profile = (['conservative', 'standard', 'aggressive'].includes(rawBbrProfile)
+    ? rawBbrProfile
+    : '') as QuicParamsFields['bbr_profile']
+  const numOf = (v: any) => (typeof v === 'number' ? v : undefined)
+  return {
+    bw_up: String(qp.brutalUp ?? ''),
+    bw_down: String(qp.brutalDown ?? ''),
+    congestion,
+    bbr_profile,
+    max_idle_timeout: numOf(qp.maxIdleTimeout),
+    max_incoming_streams: numOf(qp.maxIncomingStreams),
+    init_stream_receive_window: numOf(qp.initStreamReceiveWindow),
+    max_stream_receive_window: numOf(qp.maxStreamReceiveWindow),
+    init_connection_receive_window: numOf(qp.initConnectionReceiveWindow),
+    max_connection_receive_window: numOf(qp.maxConnectionReceiveWindow),
+    disable_path_mtu_discovery: qp.disablePathMTUDiscovery === true,
+    disable_gso: qp.disableGSO === true,
+    disable_stateless_reset: qp.disableStatelessReset === true,
+    brutal_disable_loss_compensation: qp.brutalDisableLossCompensation === true,
+  }
+}
+
+function buildXhttpFinalMask(): Record<string, any> | undefined {
+  const fm: Record<string, any> = { ...(xhttpFinalMaskExtra.value || {}) }
+  if (isXhttpH3.value) {
+    const qp = applyQuicParamsToMap(fm.quicParams as Record<string, any> | undefined, xhttpQuicForm.value, false)
+    if (qp) fm.quicParams = qp
+    else delete fm.quicParams
+  }
+  return Object.keys(fm).length > 0 ? fm : undefined
+}
+
 // buildHysteriaFinalMask 由表单生成 streamSettings.finalmask。
 // udphop 是纯客户端能力（xray 服务端 WrapPacketConnServer 直接报 "udphop: client only"），
 // 这里仍写入 DB 作为订阅/机间出站的单源，生成服务端配置时由 sanitize 剥离。
@@ -829,7 +943,7 @@ function buildHysteriaFinalMask(): Record<string, any> | undefined {
   }
 
   const ports = hysteriaForm.value.port_hop_ports.trim()
-  if (ports) {
+  if (hysteriaForm.value.port_hop_enabled && ports) {
     const hop: Record<string, any> = {
       mode: hysteriaForm.value.port_hop_mode || 'intervalRemote',
       remotePorts: ports,
@@ -843,37 +957,8 @@ function buildHysteriaFinalMask(): Record<string, any> | undefined {
 
   // quicParams 一次性重建：先保留手改 JSON 里的未知键，再覆盖表单认识的字段。
   // 留空/auto 的字段必须显式删除，否则切换回默认值后旧值会残留。
-  const qp: Record<string, any> = { ...((fm.quicParams as Record<string, any>) || {}) }
-  const setQpString = (key: string, raw: string) => {
-    const v = (raw || '').trim()
-    if (v) qp[key] = v
-    else delete qp[key]
-  }
-  const setQpNumber = (key: string, v: number | undefined) => {
-    if (typeof v === 'number' && Number.isFinite(v)) qp[key] = v
-    else delete qp[key]
-  }
-  const setQpBool = (key: string, on: boolean) => {
-    if (on) qp[key] = true
-    else delete qp[key]
-  }
-
-  setQpString('brutalUp', hysteriaForm.value.bw_up)
-  setQpString('brutalDown', hysteriaForm.value.bw_down)
-  setQpString('congestion', hysteriaForm.value.congestion)
-  setQpString('bbrProfile', hysteriaForm.value.bbr_profile)
-  setQpNumber('maxIdleTimeout', hysteriaForm.value.max_idle_timeout)
-  setQpNumber('maxIncomingStreams', hysteriaForm.value.max_incoming_streams)
-  setQpNumber('initStreamReceiveWindow', hysteriaForm.value.init_stream_receive_window)
-  setQpNumber('maxStreamReceiveWindow', hysteriaForm.value.max_stream_receive_window)
-  setQpNumber('initConnectionReceiveWindow', hysteriaForm.value.init_connection_receive_window)
-  setQpNumber('maxConnectionReceiveWindow', hysteriaForm.value.max_connection_receive_window)
-  setQpBool('disablePathMTUDiscovery', hysteriaForm.value.disable_path_mtu_discovery)
-  setQpBool('disableGSO', hysteriaForm.value.disable_gso)
-  setQpBool('disableStatelessReset', hysteriaForm.value.disable_stateless_reset)
-  setQpBool('brutalDisableLossCompensation', hysteriaForm.value.brutal_disable_loss_compensation)
-
-  if (Object.keys(qp).length > 0) fm.quicParams = qp
+  const qp = applyQuicParamsToMap(fm.quicParams as Record<string, any> | undefined, hysteriaForm.value, true)
+  if (qp) fm.quicParams = qp
   else delete fm.quicParams
 
   return Object.keys(fm).length > 0 ? fm : undefined
@@ -906,16 +991,36 @@ function buildXhttpSettings(): Record<string, any> {
     else x[key] = val
   }
 
-  setOrDelete('xPaddingBytes', f.xPaddingBytes.trim())
+  if (f.paddingObfsMode) {
+    // 自定义填充规则开启：整组显式写入，避免客户端缺省值与服务端错位断联。
+    x.xPaddingObfsMode = true
+    x.xPaddingBytes = f.xPaddingBytes.trim() || '100-1000'
+    x.xPaddingKey = f.paddingKey.trim() || 'x_padding'
+    x.xPaddingHeader = f.paddingHeader.trim() || 'X-Padding'
+    x.xPaddingPlacement = f.paddingPlacement || 'queryInHeader'
+    x.xPaddingMethod = f.paddingMethod || 'repeat-x'
+  } else {
+    setOrDelete('xPaddingBytes', f.xPaddingBytes.trim())
+    delete x.xPaddingObfsMode
+    delete x.xPaddingKey
+    delete x.xPaddingHeader
+    delete x.xPaddingPlacement
+    delete x.xPaddingMethod
+  }
+
+  // 会话 ID：仅非 path 时写入 sessionIDKey（留空按位置补默认）；仅填字符表时写入 sessionIDLength。
   setOrDelete('sessionIDPlacement', f.sessionIDPlacement)
-  setOrDelete('sessionIDKey', f.sessionIDKey.trim())
-  setOrDelete('sessionIDLength', f.sessionIDLength.trim())
-  setOrDelete('sessionIDTable', f.sessionIDTable.trim())
-  setOrDelete('xPaddingObfsMode', f.paddingObfsMode)
-  setOrDelete('xPaddingKey', f.paddingKey.trim())
-  setOrDelete('xPaddingHeader', f.paddingHeader.trim())
-  setOrDelete('xPaddingPlacement', f.paddingPlacement)
-  setOrDelete('xPaddingMethod', f.paddingMethod)
+  if (f.sessionIDPlacement && f.sessionIDPlacement !== 'path') {
+    const sk = f.sessionIDKey.trim() || (f.sessionIDPlacement === 'header' ? 'X-Session' : 'x_session')
+    x.sessionIDKey = sk
+  } else {
+    delete x.sessionIDKey
+  }
+  const tableTrim = f.sessionIDTable.trim()
+  setOrDelete('sessionIDTable', tableTrim)
+  if (tableTrim) setOrDelete('sessionIDLength', f.sessionIDLength.trim())
+  else delete x.sessionIDLength
+
   setOrDelete('noSSEHeader', f.noSSEHeader)
   setOrDelete('serverMaxHeaderBytes', f.serverMaxHeaderBytes)
 
@@ -935,7 +1040,11 @@ function buildXhttpSettings(): Record<string, any> {
     setOrDelete('scMaxBufferedPosts', f.scMaxBufferedPosts)
     setOrDelete('uplinkHTTPMethod', f.uplinkHTTPMethod)
     setOrDelete('seqPlacement', f.seqPlacement)
-    setOrDelete('seqKey', f.seqKey.trim())
+    if (f.seqPlacement && f.seqPlacement !== 'path') {
+      x.seqKey = f.seqKey.trim() || (f.seqPlacement === 'header' ? 'X-Seq' : 'x_seq')
+    } else {
+      delete x.seqKey
+    }
     setOrDelete('uplinkDataPlacement', f.uplinkDataPlacement)
     setOrDelete('uplinkDataKey', f.uplinkDataKey.trim())
     setOrDelete('uplinkChunkSize', f.uplinkChunkSize.trim())
@@ -1018,19 +1127,24 @@ function buildStreamSettingsJSON(): string {
     delete t.minVersion
     delete t.maxVersion
     delete t.cipherSuites
+    const hySettings: Record<string, any> = {
+      ...(hysteriaForm.value.hysteriaSettingsExtra || {}),
+      version: 2,
+    }
+    if (typeof hysteriaForm.value.udp_idle_timeout === 'number' && Number.isFinite(hysteriaForm.value.udp_idle_timeout)) {
+      hySettings.udpIdleTimeout = hysteriaForm.value.udp_idle_timeout
+    } else {
+      delete hySettings.udpIdleTimeout
+    }
+    const masq = buildHysteriaMasquerade()
+    if (masq) hySettings.masquerade = masq
     const s: Record<string, any> = {
       ...(streamExtra.value || {}),
       network: 'hysteria',
       security: 'tls',
       tlsSettings: t,
-      hysteriaSettings: {
-        ...(hysteriaForm.value.hysteriaSettingsExtra || {}),
-        version: 2,
-        udpIdleTimeout: hysteriaForm.value.udp_idle_timeout || 60,
-      },
+      hysteriaSettings: hySettings,
     }
-    const masq = buildHysteriaMasquerade()
-    if (masq) s.hysteriaSettings.masquerade = masq
     const fm = buildHysteriaFinalMask()
     if (fm) s.finalmask = fm
     const so = buildSockoptObject()
@@ -1048,6 +1162,9 @@ function buildStreamSettingsJSON(): string {
   // （xray 运行时会与 sockopt.acceptProxyProtocol 取 OR，所以不再往 sockopt 重复写）。
   if (localNetwork.value === 'xhttp') {
     s.xhttpSettings = buildXhttpSettings()
+    const fm = buildXhttpFinalMask()
+    if (fm) s.finalmask = fm
+    else delete s.finalmask
   } else if (localNetwork.value === 'tcp') {
     const tcpSettings: Record<string, any> = {}
     if (tcpForm.value.header_type !== 'none') {
@@ -1302,6 +1419,7 @@ function parseJsonToForm(str: string) {
     ])
     if (localProtocol.value === 'vless') {
       for (const k of ['tcpSettings', 'xhttpSettings', 'fingerprint', 'acceptProxyProtocol']) streamKnown.add(k)
+      if (localNetwork.value === 'xhttp') streamKnown.add('finalmask')
     } else if (localProtocol.value === 'tunnel') {
       for (const k of ['tcpSettings', 'acceptProxyProtocol', 'proxy_protocol', 'proxyProtocol']) streamKnown.add(k)
     } else {
@@ -1362,20 +1480,13 @@ function parseJsonToForm(str: string) {
         // 表单认识的 quicParams 键单独回显，其余（自定义调参）原样保留。
         const qp = fm.quicParams && typeof fm.quicParams === 'object' ? { ...fm.quicParams } : null
         if (qp) {
-          for (const k of [
-            'brutalUp', 'brutalDown', 'congestion', 'bbrProfile',
-            'maxIdleTimeout', 'maxIncomingStreams',
-            'initStreamReceiveWindow', 'maxStreamReceiveWindow',
-            'initConnectionReceiveWindow', 'maxConnectionReceiveWindow',
-            'disablePathMTUDiscovery', 'disableGSO', 'disableStatelessReset',
-            'brutalDisableLossCompensation',
-          ]) {
+          for (const k of QUIC_PARAM_KEYS) {
             delete qp[k]
           }
           if (Object.keys(qp).length > 0) fmExtra.quicParams = qp
         }
       }
-      const qp = fm?.quicParams && typeof fm.quicParams === 'object' ? fm.quicParams : {}
+      const qpFields = parseQuicParamsFromMap(fm?.quicParams)
 
       // hysteriaSettings 下表单不认识的键（含旧配置）原样回写，避免保存丢配置。
       const hyExtra: Record<string, any> = {}
@@ -1410,36 +1521,14 @@ function parseJsonToForm(str: string) {
         extra: Object.keys(mqExtra).length > 0 ? mqExtra : undefined,
       }
 
-      const rawCongestion = String(qp.congestion ?? '').toLowerCase()
-      const congestion = (['bbr', 'reno', 'brutal', 'force-brutal'].includes(rawCongestion)
-        ? rawCongestion
-        : '') as HysteriaConfig['congestion']
-      const rawBbrProfile = String(qp.bbrProfile ?? '').toLowerCase()
-      const bbrProfile = (['conservative', 'standard', 'aggressive'].includes(rawBbrProfile)
-        ? rawBbrProfile
-        : '') as HysteriaConfig['bbr_profile']
-      const numOf = (v: any) => (typeof v === 'number' ? v : undefined)
-
       hysteriaForm.value = {
-        udp_idle_timeout: typeof hySettings?.udpIdleTimeout === 'number' ? hySettings.udpIdleTimeout : 60,
+        udp_idle_timeout: typeof hySettings?.udpIdleTimeout === 'number' ? hySettings.udpIdleTimeout : undefined,
         obfs_type: obfsType,
         obfs_password: obfsPassword,
         obfs_min_packet: minPacket,
         obfs_max_packet: maxPacket,
-        bw_up: String(qp.brutalUp ?? ''),
-        bw_down: String(qp.brutalDown ?? ''),
-        congestion,
-        bbr_profile: bbrProfile,
-        max_idle_timeout: numOf(qp.maxIdleTimeout),
-        max_incoming_streams: numOf(qp.maxIncomingStreams),
-        init_stream_receive_window: numOf(qp.initStreamReceiveWindow),
-        max_stream_receive_window: numOf(qp.maxStreamReceiveWindow),
-        init_connection_receive_window: numOf(qp.initConnectionReceiveWindow),
-        max_connection_receive_window: numOf(qp.maxConnectionReceiveWindow),
-        disable_path_mtu_discovery: qp.disablePathMTUDiscovery === true,
-        disable_gso: qp.disableGSO === true,
-        disable_stateless_reset: qp.disableStatelessReset === true,
-        brutal_disable_loss_compensation: qp.brutalDisableLossCompensation === true,
+        ...qpFields,
+        port_hop_enabled: Boolean(hopPorts),
         port_hop_mode: hopMode,
         port_hop_ports: hopPorts,
         port_hop_interval: hopInterval,
@@ -1478,6 +1567,26 @@ function parseJsonToForm(str: string) {
             }))
           : [],
       }
+    }
+
+    if (localProtocol.value === 'vless' && localNetwork.value === 'xhttp') {
+      const fm = streamObj.finalmask && typeof streamObj.finalmask === 'object' ? streamObj.finalmask : null
+      const fmExtra: Record<string, any> = {}
+      if (fm) {
+        for (const [k, v] of Object.entries(fm)) {
+          if (k !== 'quicParams') fmExtra[k] = v
+        }
+        const qp = fm.quicParams && typeof fm.quicParams === 'object' ? { ...fm.quicParams } : null
+        if (qp) {
+          for (const k of QUIC_PARAM_KEYS) delete qp[k]
+          if (Object.keys(qp).length > 0) fmExtra.quicParams = qp
+        }
+      }
+      xhttpQuicForm.value = parseQuicParamsFromMap(fm?.quicParams)
+      xhttpFinalMaskExtra.value = Object.keys(fmExtra).length > 0 ? fmExtra : undefined
+    } else {
+      xhttpQuicForm.value = defaultQuicParams()
+      xhttpFinalMaskExtra.value = undefined
     }
 
     // 传输层回显（xhttpSettings.acceptProxyProtocol 是历史误存字段，xray 不识别，不再回显）
@@ -1523,21 +1632,23 @@ function parseJsonToForm(str: string) {
           formHeaders.push({ key: k, value: String(v ?? '') })
         }
       }
+      const paddingObfsMode = !!xhttpSettings.xPaddingObfsMode
       xhttpForm.value = {
         mode: xhttpSettings.mode || 'auto',
         path: xhttpSettings.path || '/',
         host: xhttpSettings.host || '',
-        xPaddingBytes: jsonRangeToString(xhttpSettings.xPaddingBytes),
+        xPaddingBytes: jsonRangeToString(xhttpSettings.xPaddingBytes) || (paddingObfsMode ? '100-1000' : ''),
         // 旧键名 sessionPlacement / sessionKey（xray-core #6258 前）也要能回显。
         sessionIDPlacement: (xhttpSettings.sessionIDPlacement || xhttpSettings.sessionPlacement || '') as XhttpConfig['sessionIDPlacement'],
         sessionIDKey: xhttpSettings.sessionIDKey || xhttpSettings.sessionKey || '',
         sessionIDLength: jsonRangeToString(xhttpSettings.sessionIDLength),
         sessionIDTable: String(xhttpSettings.sessionIDTable ?? ''),
-        paddingObfsMode: !!xhttpSettings.xPaddingObfsMode,
-        paddingKey: String(xhttpSettings.xPaddingKey ?? ''),
-        paddingHeader: String(xhttpSettings.xPaddingHeader ?? ''),
-        paddingPlacement: (xhttpSettings.xPaddingPlacement || '') as XhttpConfig['paddingPlacement'],
-        paddingMethod: (xhttpSettings.xPaddingMethod || '') as XhttpConfig['paddingMethod'],
+        paddingObfsMode,
+        // 存量配置若只写了 xPaddingObfsMode:true 而缺部分键，打开编辑时自动按 Xray 默认值补齐回显。
+        paddingKey: String(xhttpSettings.xPaddingKey ?? '') || (paddingObfsMode ? 'x_padding' : ''),
+        paddingHeader: String(xhttpSettings.xPaddingHeader ?? '') || (paddingObfsMode ? 'X-Padding' : ''),
+        paddingPlacement: ((xhttpSettings.xPaddingPlacement || '') || (paddingObfsMode ? 'queryInHeader' : '')) as XhttpConfig['paddingPlacement'],
+        paddingMethod: ((xhttpSettings.xPaddingMethod || '') || (paddingObfsMode ? 'repeat-x' : '')) as XhttpConfig['paddingMethod'],
         noSSEHeader: !!xhttpSettings.noSSEHeader,
         scMaxBufferedPosts: typeof xhttpSettings.scMaxBufferedPosts === 'number' ? xhttpSettings.scMaxBufferedPosts : undefined,
         scStreamUpServerSecs: jsonRangeToString(xhttpSettings.scStreamUpServerSecs),
@@ -1781,6 +1892,7 @@ watch(
     hysteriaForm,
     tcpForm,
     xhttpForm,
+    xhttpQuicForm,
     realityForm,
     realityFingerprint,
     tlsForm,
@@ -1949,7 +2061,6 @@ watch(
         <!-- ==================== 2. 协议专属字段：settings 里各协议独有的键 ==================== -->
         <div v-show="activeTab === 'protocol'" class="tab-pane">
           <VlessSettings v-if="localProtocol === 'vless'" v-model="vlessForm" />
-          <HysteriaSettings v-else-if="localProtocol === 'hysteria'" v-model="hysteriaForm" />
           <div class="card-note">
             认证用户由绑定的接入点注入（settings.users），本页只维护协议级参数。
           </div>
@@ -1958,32 +2069,25 @@ watch(
         <!-- ==================== 3. 传输层 Tab：streamSettings 非 security 部分 ==================== -->
         <div v-show="activeTab === 'transport'" class="tab-pane">
           <template v-if="localProtocol !== 'tunnel'">
-            <CsContainer header="传输方式 (streamSettings.network)">
+            <CsContainer v-if="localProtocol === 'vless'" header="传输方式 (streamSettings.network)">
               <template #info>
-                <TipIcon
-                  :content="
-                    localProtocol === 'hysteria'
-                      ? '层级顺序：协议 settings → hysteria 传输 → TLS → finalmask（QUIC 调参）。'
-                      : '层级顺序（由内向外）：协议 settings → 传输 network → 安全 security → finalmask（加密完成后的外层伪装 / QUIC 调参）→ sockopt（最底层 socket 行为）。finalmask 等未提供表单的键可在「原始 JSON」中编辑，本表单会原样保留。'
-                  "
-                />
+                <TipIcon content="层级顺序（由内向外）：协议 settings → 传输 network → 安全 security → finalmask → sockopt。" />
               </template>
-              <CsFormItem v-if="localProtocol === 'vless'" label="传输协议类型">
+              <CsFormItem label="传输协议类型">
                 <CsSegmentedControl
                   v-model="localNetwork"
                   :options="networkOptions"
                   @change="onNetworkChange"
                 />
               </CsFormItem>
-              <div v-else class="card-note">
-                固定使用 hysteria 传输（network=hysteria，魔改 QUIC），加密固定为 TLS。
-              </div>
             </CsContainer>
 
             <TcpTransport v-if="localProtocol === 'vless' && localNetwork === 'tcp'" v-model="tcpForm" />
             <XhttpTransport
               v-else-if="localProtocol === 'vless' && localNetwork === 'xhttp'"
               v-model="xhttpForm"
+              v-model:quic-params="xhttpQuicForm"
+              :is-h3="isXhttpH3"
             />
             <HysteriaFinalMask v-else-if="localProtocol === 'hysteria'" v-model="hysteriaForm" />
 

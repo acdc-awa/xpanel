@@ -622,6 +622,101 @@ var xhttpBoolKeys = map[string]struct{}{
 	"noGRPCHeader":     {},
 }
 
+// NormalizeXHTTPClientOpts 对合并后的 XHTTP 客户端进阶参数做统一归一化，
+// 供机间出站（xhttpOutboundSettings）、vless:// extra=（xhttpExtraJSON）以及
+// mihomo YAML（renderXHTTPOpts）三处共用，避免客户端因缺省值不一致断联：
+//   - xPaddingObfsMode=true：按 Xray Build() 语义补齐全部 6 项（bytes/key/header/placement/method）；
+//   - xPaddingObfsMode=false：剥离无效的 obfs 4 项（保留单独设置的 xPaddingBytes）；
+//   - sessionIDPlacement / seqPlacement 非 path 且缺键名时补齐 Xray 默认键名，为 path 时剥离多余键名；
+//   - sessionIDTable 为空时剥离无效的 sessionIDLength。
+func NormalizeXHTTPClientOpts(merged map[string]any) {
+	if len(merged) == 0 {
+		return
+	}
+	strVal := func(k string) string {
+		v, ok := merged[k]
+		if !ok || v == nil {
+			return ""
+		}
+		if s, ok := v.(string); ok {
+			return strings.TrimSpace(s)
+		}
+		return strings.TrimSpace(fmt.Sprint(v))
+	}
+	boolVal := func(k string) bool {
+		v, ok := merged[k]
+		if !ok || v == nil {
+			return false
+		}
+		switch b := v.(type) {
+		case bool:
+			return b
+		case string:
+			parsed, err := strconv.ParseBool(strings.TrimSpace(b))
+			return err == nil && parsed
+		default:
+			return false
+		}
+	}
+
+	// 1. Padding 归一化
+	if boolVal("xPaddingObfsMode") {
+		merged["xPaddingObfsMode"] = true
+		if strVal("xPaddingBytes") == "" {
+			merged["xPaddingBytes"] = "100-1000"
+		}
+		if strVal("xPaddingKey") == "" {
+			merged["xPaddingKey"] = "x_padding"
+		}
+		if strVal("xPaddingHeader") == "" {
+			merged["xPaddingHeader"] = "X-Padding"
+		}
+		if strVal("xPaddingPlacement") == "" {
+			merged["xPaddingPlacement"] = "queryInHeader"
+		}
+		if strVal("xPaddingMethod") == "" {
+			merged["xPaddingMethod"] = "repeat-x"
+		}
+	} else {
+		delete(merged, "xPaddingObfsMode")
+		delete(merged, "xPaddingKey")
+		delete(merged, "xPaddingHeader")
+		delete(merged, "xPaddingPlacement")
+		delete(merged, "xPaddingMethod")
+	}
+
+	// 2. 会话 ID 位置与键名归一化
+	switch sp := strVal("sessionIDPlacement"); sp {
+	case "", "path":
+		delete(merged, "sessionIDKey")
+	case "header":
+		if strVal("sessionIDKey") == "" {
+			merged["sessionIDKey"] = "X-Session"
+		}
+	case "query", "cookie":
+		if strVal("sessionIDKey") == "" {
+			merged["sessionIDKey"] = "x_session"
+		}
+	}
+	if strVal("sessionIDTable") == "" {
+		delete(merged, "sessionIDLength")
+	}
+
+	// 3. 序列号位置与键名归一化
+	switch qp := strVal("seqPlacement"); qp {
+	case "", "path":
+		delete(merged, "seqKey")
+	case "header":
+		if strVal("seqKey") == "" {
+			merged["seqKey"] = "X-Seq"
+		}
+	case "query", "cookie":
+		if strVal("seqKey") == "" {
+			merged["seqKey"] = "x_seq"
+		}
+	}
+}
+
 // xhttpOutboundSettings 把中性 DTO 的 xhttp 传输投影成 xray 客户端 xhttpSettings。
 //
 // 服务端的会话/填充/复用参数与客户端必须逐项一致：落地入站要求 sessionIDPlacement=header
@@ -668,6 +763,8 @@ func xhttpOutboundSettings(t *contracts.TransportOptions) map[string]any {
 			}
 		}
 	}
+
+	NormalizeXHTTPClientOpts(merged)
 
 	for k, v := range merged {
 		if _, serverOnly := xhttpServerOnlyKeys[k]; serverOnly {
@@ -769,6 +866,7 @@ func xhttpExtraJSON(t *contracts.TransportOptions) string {
 	delete(merged, "host")
 	delete(merged, "path")
 	delete(merged, "mode")
+	NormalizeXHTTPClientOpts(merged)
 	if len(merged) == 0 {
 		return ""
 	}

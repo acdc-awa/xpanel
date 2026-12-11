@@ -90,6 +90,13 @@ func TestHysteriaFinalMask_SalamanderGeckoAndHop(t *testing.T) {
 	if hopSettings["mode"] != "intervalRemote" || hopSettings["remotePorts"] != "20000-30000" {
 		t.Errorf("udphop settings = %v", hopSettings)
 	}
+	qp, ok := fm["quicParams"].(map[string]any)
+	if !ok {
+		t.Fatal("出站缺少 finalmask.quicParams（服务端配置了 Brutal 带宽时需交叉下发给机间出站）")
+	}
+	if qp["brutalUp"] != "50 mbps" || qp["brutalDown"] != "100 mbps" {
+		t.Errorf("出站 quicParams 带宽交叉有误: %#v", qp)
+	}
 
 	// 官方二进制金标准：生成结果必须能加载。
 	runXrayTestHelper(t, out)

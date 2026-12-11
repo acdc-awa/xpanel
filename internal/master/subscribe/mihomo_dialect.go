@@ -150,6 +150,7 @@ func renderXHTTPOpts(t *contracts.TransportOptions) string {
 	}
 
 	merged := mergeXHTTPExtra(t.Opts)
+	protocols.NormalizeXHTTPClientOpts(merged)
 
 	// headers：mihomo 的 xhttp-opts.headers 是 map<string,string>
 	if raw, ok := merged["headers"].(map[string]any); ok && len(raw) > 0 {

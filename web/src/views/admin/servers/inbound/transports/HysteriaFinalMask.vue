@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {
-  CsAlert,
+  CsCheckbox,
   CsContainer,
   CsExpandableSection,
   CsFormItem,
   CsInput,
   CsInputNumber,
   CsSelect,
+  CsSpaceBetween,
   CsToggle,
 } from '@acdc-awa/cloudscape-vue'
-import type { HysteriaConfig } from '../types'
-import { validateHysteriaFinalMask } from '../validate'
+import type { HysteriaConfig, HysteriaMasquerade, QuicParamsFields } from '../types'
 import TipIcon from '@/components/base/TipIcon.vue'
+import QuicParamsSection from './QuicParamsSection.vue'
 
 const props = defineProps<{
   modelValue: HysteriaConfig
@@ -29,7 +30,19 @@ function updateField<K extends keyof HysteriaConfig>(key: K, val: HysteriaConfig
   })
 }
 
-const errors = computed(() => validateHysteriaFinalMask(props.modelValue))
+function updateMasq<K extends keyof HysteriaMasquerade>(key: K, val: HysteriaMasquerade[K]) {
+  emit('update:modelValue', {
+    ...props.modelValue,
+    masquerade: { ...props.modelValue.masquerade, [key]: val },
+  })
+}
+
+function updateQuicParams(next: QuicParamsFields) {
+  emit('update:modelValue', {
+    ...props.modelValue,
+    ...next,
+  })
+}
 
 const obfsOptions = [
   { label: '不启用', value: 'none' },
@@ -42,83 +55,58 @@ const portHopModeOptions = [
   { label: 'perConnRemote（每个连接随机端口）', value: 'perConnRemote' },
 ]
 
-const congestionOptions = [
-  { label: '自动（按带宽决定）', value: '' },
-  { label: 'brutal（需带宽协商）', value: 'brutal' },
-  { label: 'force-brutal（强制，不协商）', value: 'force-brutal' },
-  { label: 'bbr', value: 'bbr' },
-  { label: 'reno', value: 'reno' },
+const masqueradeOptions = [
+  { label: '404（默认，无伪装）', value: '404' },
+  { label: 'file（本地静态目录）', value: 'file' },
+  { label: 'proxy（反代到目标站点）', value: 'proxy' },
+  { label: 'string（固定响应内容）', value: 'string' },
 ]
 
-const bbrProfileOptions = [
-  { label: '自动（standard）', value: '' },
-  { label: 'conservative（保守）', value: 'conservative' },
-  { label: 'standard（标准）', value: 'standard' },
-  { label: 'aggressive（激进）', value: 'aggressive' },
-]
+// 高级折叠区摘要提示：已配置非默认值时在标题体现，避免折起后误以为未启用
+const obfsHeader = computed(() =>
+  props.modelValue.obfs_type !== 'none'
+    ? `流量混淆（高级，已启用：${props.modelValue.obfs_type}）`
+    : '流量混淆（高级，finalmask.udp[salamander]）',
+)
+
+const hopHeader = computed(() =>
+  props.modelValue.port_hop_enabled
+    ? `端口跳跃（高级，已启用${props.modelValue.port_hop_ports.trim() ? `：${props.modelValue.port_hop_ports.trim()}` : ''}）`
+    : '端口跳跃（高级，finalmask.udp[udphop]）',
+)
+
+const hasQuicTuning = computed(() => {
+  const m = props.modelValue
+  return Boolean(
+    m.congestion ||
+      m.bbr_profile ||
+      m.max_idle_timeout != null ||
+      m.max_incoming_streams != null ||
+      m.init_stream_receive_window != null ||
+      m.max_stream_receive_window != null ||
+      m.init_connection_receive_window != null ||
+      m.max_connection_receive_window != null ||
+      m.disable_path_mtu_discovery ||
+      m.disable_gso ||
+      m.disable_stateless_reset ||
+      m.brutal_disable_loss_compensation ||
+      (m.udp_idle_timeout != null && m.udp_idle_timeout !== 60),
+  )
+})
+
+const quicHeader = computed(() =>
+  hasQuicTuning.value
+    ? 'QUIC 与协议底层调优（高级，已自定义）'
+    : 'QUIC 与协议底层调优（高级，finalmask.quicParams + udpIdleTimeout）',
+)
 </script>
 
 <template>
   <div class="hysteria-finalmask-box">
-    <!-- 混淆（finalmask.udp[type=salamander]） -->
-    <CsContainer header="混淆 (finalmask.udp[type=salamander])" class="section-gap">
-      <div class="form-grid">
-        <CsFormItem>
-          <template #label>
-            混淆方式 (obfs)
-            <TipIcon content="开启后订阅必须同源下发；选 gecko 即对应 mihomo 的 packetSize 分片。" />
-          </template>
-          <CsSelect
-            :model-value="modelValue.obfs_type"
-            :options="obfsOptions"
-            style="width: 100%"
-            @update:model-value="(v: any) => updateField('obfs_type', String(v) as HysteriaConfig['obfs_type'])"
-          />
-        </CsFormItem>
-
-        <CsFormItem v-if="modelValue.obfs_type !== 'none'" label="混淆密码 (obfs-password)">
-          <CsInput
-            :model-value="modelValue.obfs_password"
-            placeholder="必填，需与客户端一致"
-            class="mono"
-            @update:model-value="(v: string) => updateField('obfs_password', v)"
-          />
-        </CsFormItem>
-
-        <template v-if="modelValue.obfs_type === 'gecko'">
-          <CsFormItem label="最小分片字节">
-            <CsInputNumber
-              :model-value="modelValue.obfs_min_packet"
-              :min="1"
-              :max="2048"
-              :step="64"
-              placeholder="512"
-              style="width: 100%"
-              class="mono"
-              @update:model-value="(v: number | null) => updateField('obfs_min_packet', Number(v) || 512)"
-            />
-          </CsFormItem>
-
-          <CsFormItem label="最大分片字节">
-            <CsInputNumber
-              :model-value="modelValue.obfs_max_packet"
-              :min="1"
-              :max="2048"
-              :step="64"
-              placeholder="512–1200（上限 2048）"
-              style="width: 100%"
-              class="mono"
-              @update:model-value="(v: number | null) => updateField('obfs_max_packet', Number(v) || 1200)"
-            />
-          </CsFormItem>
-        </template>
-      </div>
-    </CsContainer>
-
-    <!-- 带宽（finalmask.quicParams.brutal*） -->
-    <CsContainer header="带宽限制 (finalmask.quicParams.brutal)" class="section-gap">
+    <!-- 常用项 1：带宽限制（finalmask.quicParams.brutal*） -->
+    <CsContainer header="带宽限制 (finalmask.quicParams.brutal)">
       <template #info>
-        <TipIcon content="服务端声明的是「允许客户端选用的最大 Brutal 速率」；两侧数值需同源下发到订阅，客户端带宽以最小值为准。" />
+        <TipIcon content="留空自动走 BBR；上下行都填写才会启用 Brutal 并交叉下发到订阅与机间出站（服务端上行=客户端下行）。" />
       </template>
       <div class="form-grid">
         <CsFormItem>
@@ -128,7 +116,7 @@ const bbrProfileOptions = [
           </template>
           <CsInput
             :model-value="modelValue.bw_up"
-            placeholder="如 100 mbps（留空不限）"
+            placeholder="如 100 mbps（留空走 BBR）"
             class="mono"
             @update:model-value="(v: string) => updateField('bw_up', v)"
           />
@@ -137,11 +125,11 @@ const bbrProfileOptions = [
         <CsFormItem>
           <template #label>
             服务端下行 (brutalDown)
-            <TipIcon content="服务端接收方向 = 客户端上行；上下行都填写才会启用 Brutal，否则退回 BBR。" />
+            <TipIcon content="服务端接收方向 = 客户端上行；与上行同时填写才会启用 Brutal。" />
           </template>
           <CsInput
             :model-value="modelValue.bw_down"
-            placeholder="如 100 mbps（留空不限）"
+            placeholder="如 100 mbps（留空走 BBR）"
             class="mono"
             @update:model-value="(v: string) => updateField('bw_down', v)"
           />
@@ -149,176 +137,217 @@ const bbrProfileOptions = [
       </div>
     </CsContainer>
 
-    <!-- QUIC 调参（finalmask.quicParams），与带宽同属一个对象 -->
+    <!-- 常用项 2：伪装站点（hysteriaSettings.masquerade，纯服务端） -->
+    <CsContainer header="伪装站点 (hysteriaSettings.masquerade，仅服务端)" class="section-gap">
+      <template #info>
+        <TipIcon content="伪装响应只对「未通过 Hysteria 认证的普通 HTTP 请求」生效；代理流量不受影响。默认 404。" />
+      </template>
+      <div class="form-grid">
+        <CsFormItem label="伪装类型">
+          <CsSelect
+            :model-value="modelValue.masquerade.type"
+            :options="masqueradeOptions"
+            style="width: 100%"
+            @update:model-value="(v: any) => updateMasq('type', String(v) as HysteriaMasquerade['type'])"
+          />
+        </CsFormItem>
+
+        <CsFormItem v-if="modelValue.masquerade.type === 'file'" label="静态目录 (dir)">
+          <CsInput
+            :model-value="modelValue.masquerade.dir"
+            placeholder="/var/www/html"
+            class="mono"
+            @update:model-value="(v: string) => updateMasq('dir', v)"
+          />
+        </CsFormItem>
+
+        <template v-if="modelValue.masquerade.type === 'proxy'">
+          <CsFormItem label="目标 URL (url)">
+            <CsInput
+              :model-value="modelValue.masquerade.url"
+              placeholder="https://example.com 或 unix:/run/app.sock"
+              class="mono"
+              @update:model-value="(v: string) => updateMasq('url', v)"
+            />
+          </CsFormItem>
+          <CsFormItem label="反代选项">
+            <div class="control-cell inline-row">
+              <CsCheckbox
+                :model-value="modelValue.masquerade.rewriteHost"
+                label="改写 Host"
+                @update:model-value="(v: boolean) => updateMasq('rewriteHost', v)"
+              />
+              <CsCheckbox
+                :model-value="modelValue.masquerade.xForwarded"
+                label="追加 X-Forwarded"
+                @update:model-value="(v: boolean) => updateMasq('xForwarded', v)"
+              />
+              <CsCheckbox
+                :model-value="modelValue.masquerade.insecure"
+                label="跳过证书校验"
+                @update:model-value="(v: boolean) => updateMasq('insecure', v)"
+              />
+            </div>
+          </CsFormItem>
+        </template>
+
+        <template v-if="modelValue.masquerade.type === 'string'">
+          <CsFormItem label="响应内容 (content)">
+            <CsInput
+              :model-value="modelValue.masquerade.content"
+              type="textarea"
+              :rows="3"
+              placeholder="HTML 响应内容"
+              class="mono"
+              @update:model-value="(v: string) => updateMasq('content', v)"
+            />
+          </CsFormItem>
+          <CsFormItem label="状态码 (statusCode)">
+            <CsInputNumber
+              :model-value="modelValue.masquerade.statusCode"
+              :min="100"
+              :max="599"
+              :step="1"
+              placeholder="默认 200"
+              style="width: 100%"
+              class="mono"
+              @update:model-value="(v: number | null) => updateMasq('statusCode', v == null ? undefined : v)"
+            />
+          </CsFormItem>
+        </template>
+      </div>
+    </CsContainer>
+
+    <!-- 高级折叠区 1：流量混淆（finalmask.udp[type=salamander]） -->
     <CsContainer class="section-gap" :disable-content-paddings="true">
-      <CsExpandableSection
-        header="QUIC 参数（高级，finalmask.quicParams）"
-        variant="container"
-      >
+      <CsExpandableSection :header="obfsHeader" variant="container">
         <div class="form-grid">
           <CsFormItem>
             <template #label>
-              拥塞控制 (congestion)
-              <TipIcon content="自动：上下行带宽都填了走 brutal，否则 BBR；force-brutal 需要上行带宽且不与客户端协商。" />
+              混淆方式 (obfs)
+              <TipIcon content="非必要可保持关闭。开启后订阅与机间出站会自动同源下发；选 gecko 对应 mihomo 的 packetSize 分片。" />
             </template>
             <CsSelect
-              :model-value="modelValue.congestion"
-              :options="congestionOptions"
+              :model-value="modelValue.obfs_type"
+              :options="obfsOptions"
               style="width: 100%"
-              @update:model-value="(v: any) => updateField('congestion', String(v ?? '') as HysteriaConfig['congestion'])"
+              @update:model-value="(v: any) => updateField('obfs_type', String(v) as HysteriaConfig['obfs_type'])"
             />
           </CsFormItem>
 
-          <CsFormItem>
-            <template #label>
-              BBR 档位 (bbrProfile)
-              <TipIcon content="仅在拥塞控制为 bbr（或自动回落到 BBR）时生效。" />
-            </template>
-            <CsSelect
-              :model-value="modelValue.bbr_profile"
-              :options="bbrProfileOptions"
-              style="width: 100%"
-              @update:model-value="(v: any) => updateField('bbr_profile', String(v ?? '') as HysteriaConfig['bbr_profile'])"
-            />
-          </CsFormItem>
-
-          <CsFormItem label="最大空闲超时 (maxIdleTimeout，秒)">
-            <CsInputNumber
-              :model-value="modelValue.max_idle_timeout"
-              :min="4"
-              :max="120"
-              :step="1"
-              placeholder="默认 30"
-              style="width: 100%"
+          <CsFormItem v-if="modelValue.obfs_type !== 'none'" label="混淆密码 (obfs-password)">
+            <CsInput
+              :model-value="modelValue.obfs_password"
+              placeholder="必填，需与客户端一致"
               class="mono"
-              @update:model-value="(v: number | null) => updateField('max_idle_timeout', v == null ? undefined : v)"
+              @update:model-value="(v: string) => updateField('obfs_password', v)"
             />
           </CsFormItem>
 
-          <CsFormItem label="对端入流上限 (maxIncomingStreams)">
-            <CsInputNumber
-              :model-value="modelValue.max_incoming_streams"
-              :min="8"
-              :step="128"
-              placeholder="默认 1024"
-              style="width: 100%"
-              class="mono"
-              @update:model-value="(v: number | null) => updateField('max_incoming_streams', v == null ? undefined : v)"
-            />
-          </CsFormItem>
+          <template v-if="modelValue.obfs_type === 'gecko'">
+            <CsFormItem label="最小分片字节">
+              <CsInputNumber
+                :model-value="modelValue.obfs_min_packet"
+                :min="1"
+                :max="2048"
+                :step="64"
+                placeholder="512"
+                style="width: 100%"
+                class="mono"
+                @update:model-value="(v: number | null) => updateField('obfs_min_packet', Number(v) || 512)"
+              />
+            </CsFormItem>
 
-          <CsFormItem label="初始流接收窗口 (initStreamReceiveWindow)">
-            <CsInputNumber
-              :model-value="modelValue.init_stream_receive_window"
-              :min="16384"
-              :step="1048576"
-              placeholder="默认 8388608"
-              style="width: 100%"
-              class="mono"
-              @update:model-value="(v: number | null) => updateField('init_stream_receive_window', v == null ? undefined : v)"
-            />
-          </CsFormItem>
-
-          <CsFormItem label="最大流接收窗口 (maxStreamReceiveWindow)">
-            <CsInputNumber
-              :model-value="modelValue.max_stream_receive_window"
-              :min="16384"
-              :step="1048576"
-              placeholder="默认 8388608"
-              style="width: 100%"
-              class="mono"
-              @update:model-value="(v: number | null) => updateField('max_stream_receive_window', v == null ? undefined : v)"
-            />
-          </CsFormItem>
-
-          <CsFormItem label="初始连接接收窗口 (initConnectionReceiveWindow)">
-            <CsInputNumber
-              :model-value="modelValue.init_connection_receive_window"
-              :min="16384"
-              :step="1048576"
-              placeholder="默认 20971520"
-              style="width: 100%"
-              class="mono"
-              @update:model-value="(v: number | null) => updateField('init_connection_receive_window', v == null ? undefined : v)"
-            />
-          </CsFormItem>
-
-          <CsFormItem label="最大连接接收窗口 (maxConnectionReceiveWindow)">
-            <CsInputNumber
-              :model-value="modelValue.max_connection_receive_window"
-              :min="16384"
-              :step="1048576"
-              placeholder="默认 20971520"
-              style="width: 100%"
-              class="mono"
-              @update:model-value="(v: number | null) => updateField('max_connection_receive_window', v == null ? undefined : v)"
-            />
-          </CsFormItem>
-        </div>
-
-        <div class="toggle-grid">
-          <CsToggle
-            :model-value="modelValue.disable_path_mtu_discovery"
-            label="禁用路径 MTU 探测"
-            @update:model-value="(v: boolean) => updateField('disable_path_mtu_discovery', v)"
-          />
-          <CsToggle
-            :model-value="modelValue.brutal_disable_loss_compensation"
-            label="关闭 Brutal 丢包补偿"
-            @update:model-value="(v: boolean) => updateField('brutal_disable_loss_compensation', v)"
-          />
-          <CsToggle
-            :model-value="modelValue.disable_gso"
-            label="关闭 UDP GSO"
-            @update:model-value="(v: boolean) => updateField('disable_gso', v)"
-          />
-          <CsToggle
-            :model-value="modelValue.disable_stateless_reset"
-            label="关闭 QUIC Stateless Reset"
-            @update:model-value="(v: boolean) => updateField('disable_stateless_reset', v)"
-          />
+            <CsFormItem label="最大分片字节">
+              <CsInputNumber
+                :model-value="modelValue.obfs_max_packet"
+                :min="1"
+                :max="2048"
+                :step="64"
+                placeholder="512–1200（上限 2048）"
+                style="width: 100%"
+                class="mono"
+                @update:model-value="(v: number | null) => updateField('obfs_max_packet', Number(v) || 1200)"
+              />
+            </CsFormItem>
+          </template>
         </div>
       </CsExpandableSection>
     </CsContainer>
 
-    <!-- 端口跳跃（finalmask.udp[type=udphop]，仅客户端消费） -->
-    <CsContainer header="端口跳跃 (finalmask.udp[type=udphop]，仅下发客户端)" class="section-gap">
-      <template #info>
-        <TipIcon content="仅客户端消费，生成服务端配置时自动剥离；需先在服务器防火墙 / NAT 把端口段转发到本入站监听端口。节点始终只监听入站配置端口。" />
-      </template>
-      <div class="form-grid">
-        <CsFormItem label="跳跃方式 (mode)">
-          <CsSelect
-            :model-value="modelValue.port_hop_mode"
-            :options="portHopModeOptions"
-            style="width: 100%"
-            @update:model-value="(v: any) => updateField('port_hop_mode', String(v) as HysteriaConfig['port_hop_mode'])"
-          />
-        </CsFormItem>
+    <!-- 高级折叠区 2：端口跳跃（finalmask.udp[type=udphop]，仅客户端消费） -->
+    <CsContainer class="section-gap" :disable-content-paddings="true">
+      <CsExpandableSection :header="hopHeader" variant="container">
+        <div class="hop-toggle">
+          <CsSpaceBetween direction="horizontal" size="xs" align-items="center">
+            <CsToggle
+              :model-value="modelValue.port_hop_enabled"
+              label="启用端口跳跃（仅下发客户端）"
+              @update:model-value="(v: boolean) => updateField('port_hop_enabled', v)"
+            />
+            <TipIcon content="生成服务端配置时自动剥离；需先在宿主机防火墙 / NAT 将目标端口段转发至本入站监听端口。" />
+          </CsSpaceBetween>
+        </div>
+        <div v-if="modelValue.port_hop_enabled" class="form-grid">
+          <CsFormItem label="跳跃方式 (mode)">
+            <CsSelect
+              :model-value="modelValue.port_hop_mode"
+              :options="portHopModeOptions"
+              style="width: 100%"
+              @update:model-value="(v: any) => updateField('port_hop_mode', String(v) as HysteriaConfig['port_hop_mode'])"
+            />
+          </CsFormItem>
 
-        <CsFormItem label="目标端口集合">
-          <CsInput
-            :model-value="modelValue.port_hop_ports"
-            placeholder="如 20000-30000，留空不启用"
-            class="mono"
-            @update:model-value="(v: string) => updateField('port_hop_ports', v)"
-          />
-        </CsFormItem>
+          <CsFormItem label="目标端口集合">
+            <CsInput
+              :model-value="modelValue.port_hop_ports"
+              placeholder="如 20000-30000"
+              class="mono"
+              @update:model-value="(v: string) => updateField('port_hop_ports', v)"
+            />
+          </CsFormItem>
 
-        <CsFormItem v-if="modelValue.port_hop_mode === 'intervalRemote'" label="跳跃间隔 (秒)">
-          <CsInput
-            :model-value="modelValue.port_hop_interval"
-            placeholder="默认 30，如 10-20"
-            class="mono"
-            @update:model-value="(v: string) => updateField('port_hop_interval', v)"
-          />
-        </CsFormItem>
-      </div>
+          <CsFormItem v-if="modelValue.port_hop_mode === 'intervalRemote'" label="跳跃间隔 (秒)">
+            <CsInput
+              :model-value="modelValue.port_hop_interval"
+              placeholder="默认 30，如 10-20"
+              class="mono"
+              @update:model-value="(v: string) => updateField('port_hop_interval', v)"
+            />
+          </CsFormItem>
+        </div>
+      </CsExpandableSection>
     </CsContainer>
 
-    <CsAlert v-if="errors.length" type="error" class="errors-gap">
-      <div v-for="e in errors" :key="e">{{ e }}</div>
-    </CsAlert>
+    <!-- 高级折叠区 3：QUIC 与协议底层调优（公共 QuicParamsSection + udpIdleTimeout） -->
+    <CsContainer class="section-gap" :disable-content-paddings="true">
+      <CsExpandableSection :header="quicHeader" variant="container">
+        <QuicParamsSection
+          :model-value="modelValue"
+          mode="hysteria"
+          @update:model-value="updateQuicParams"
+        >
+          <template #extra-fields>
+            <CsFormItem>
+              <template #label>
+                UDP 空闲超时 (udpIdleTimeout，秒)
+                <TipIcon content="UDP 会话在无数据交换时的超时释放时间，留空走内核默认 60 秒。" />
+              </template>
+              <CsInputNumber
+                :model-value="modelValue.udp_idle_timeout"
+                :min="5"
+                :max="600"
+                :step="10"
+                placeholder="默认 60"
+                style="width: 100%"
+                class="mono"
+                @update:model-value="(v: number | null) => updateField('udp_idle_timeout', v == null ? undefined : v)"
+              />
+            </CsFormItem>
+          </template>
+        </QuicParamsSection>
+      </CsExpandableSection>
+    </CsContainer>
   </div>
 </template>
 
@@ -332,8 +361,15 @@ const bbrProfileOptions = [
   margin-top: 16px;
 }
 
-.errors-gap {
-  margin-top: 10px;
+.hop-toggle {
+  margin-bottom: 12px;
+}
+
+.inline-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
 }
 
 .mono {
@@ -347,16 +383,8 @@ const bbrProfileOptions = [
   gap: 0 18px;
 }
 
-.toggle-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px 18px;
-  margin-top: 4px;
-}
-
 @media (max-width: $bp-tablet-max) {
-  .form-grid,
-  .toggle-grid {
+  .form-grid {
     grid-template-columns: 1fr;
   }
 }

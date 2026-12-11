@@ -19,8 +19,8 @@ func TestRenderOutbound_XHTTPKeepsClientParams(t *testing.T) {
 		StreamSettings: `{"network":"xhttp","security":"tls",` +
 			`"xhttpSettings":{` +
 			`"mode":"stream-up","path":"/xp","host":"h.example.com",` +
-			`"xPaddingBytes":"100-500","xPaddingPlacement":"header","xPaddingHeader":"X-Pad",` +
-			`"xPaddingMethod":"repeat-x","sessionIDPlacement":"header","sessionIDKey":"X-Session",` +
+			`"xPaddingBytes":"100-500","xPaddingObfsMode":true,"xPaddingPlacement":"header","xPaddingHeader":"X-Pad",` +
+			`"xPaddingKey":"x_pad","xPaddingMethod":"repeat-x","sessionIDPlacement":"header","sessionIDKey":"X-Session",` +
 			`"sessionIDLength":"8-16","sessionIDTable":"0123456789abcdef",` +
 			`"scMaxEachPostBytes":"1000000","scMinPostsIntervalMs":"30",` +
 			`"noGRPCHeader":true,"headers":{"X-Own":"1"},` +
@@ -63,6 +63,8 @@ func TestRenderOutbound_XHTTPKeepsClientParams(t *testing.T) {
 		"path":                 "/xp",
 		"host":                 "h.example.com",
 		"xPaddingBytes":        "100-500",
+		"xPaddingObfsMode":     true,
+		"xPaddingKey":          "x_pad",
 		"xPaddingPlacement":    "header",
 		"xPaddingHeader":       "X-Pad",
 		"xPaddingMethod":       "repeat-x",
@@ -104,6 +106,59 @@ func TestRenderOutbound_XHTTPKeepsClientParams(t *testing.T) {
 
 	// 金标准：投影结果必须能被官方 xray 反序列化（对象键没还原、布尔写成字符串都会在这里红）。
 	runXrayTestHelper(t, out)
+}
+
+// TestNormalizeXHTTPClientOpts 锁定客户端填充与会话标识归一化：
+//   - xPaddingObfsMode=true 缺失字段必须补齐 Xray 默认值，防止客户端缺省错位断联；
+//   - xPaddingObfsMode=false 必须剥离无效的 4 个 obfs 字段，只保留 xPaddingBytes；
+//   - sessionIDPlacement / seqPlacement 非 path 缺键名自动补齐，path 时剥离多余键名。
+func TestNormalizeXHTTPClientOpts(t *testing.T) {
+	obfsOn := map[string]any{
+		"xPaddingObfsMode":   "true",
+		"sessionIDPlacement": "header",
+		"seqPlacement":       "query",
+	}
+	protocols.NormalizeXHTTPClientOpts(obfsOn)
+	wantOn := map[string]any{
+		"xPaddingObfsMode":   true,
+		"xPaddingBytes":      "100-1000",
+		"xPaddingKey":        "x_padding",
+		"xPaddingHeader":     "X-Padding",
+		"xPaddingPlacement":  "queryInHeader",
+		"xPaddingMethod":     "repeat-x",
+		"sessionIDPlacement": "header",
+		"sessionIDKey":       "X-Session",
+		"seqPlacement":       "query",
+		"seqKey":             "x_seq",
+	}
+	for k, v := range wantOn {
+		if !reflect.DeepEqual(obfsOn[k], v) {
+			t.Errorf("obfsOn[%s] = %#v, want %#v", k, obfsOn[k], v)
+		}
+	}
+
+	obfsOff := map[string]any{
+		"xPaddingBytes":      "200-400",
+		"xPaddingKey":        "stale",
+		"xPaddingHeader":     "X-Stale",
+		"xPaddingPlacement":  "header",
+		"xPaddingMethod":     "tokenish",
+		"sessionIDPlacement": "path",
+		"sessionIDKey":       "X-Unused",
+		"sessionIDLength":    "8-16",
+	}
+	protocols.NormalizeXHTTPClientOpts(obfsOff)
+	if obfsOff["xPaddingBytes"] != "200-400" {
+		t.Errorf("xPaddingBytes 应保留: %#v", obfsOff["xPaddingBytes"])
+	}
+	for _, stripped := range []string{
+		"xPaddingObfsMode", "xPaddingKey", "xPaddingHeader", "xPaddingPlacement", "xPaddingMethod",
+		"sessionIDKey", "sessionIDLength",
+	} {
+		if _, exists := obfsOff[stripped]; exists {
+			t.Errorf("obfsOff 不应保留 %s", stripped)
+		}
+	}
 }
 
 // extra 存在时 xray Build() 会用 extra 整体替换配置（只回填外层 host/path/mode），

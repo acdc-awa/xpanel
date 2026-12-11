@@ -477,7 +477,8 @@ func hydrateHysteriaOpts(dto *contracts.ProxyNodeDTO, spec *contracts.InboundSpe
 }
 
 // hysteriaFinalMask 由 DTO.Opts 反向生成 xray 的 streamSettings.finalmask（机间出站用）。
-// 只输出与连通性相关的 obfs / 端口跳跃；带宽属于本地发送策略，不下发给对端。
+// 输出连通性相关的 obfs / 端口跳跃，以及已交叉映射好的 brutalUp / brutalDown（让机间链路的
+// Brutal 带宽协商真正生效；其余 QUIC 栈窗口/超时/开关仅作用于本机服务端，不下发）。
 func hysteriaFinalMask(dto *contracts.ProxyNodeDTO) map[string]any {
 	if dto == nil || dto.Transport == nil {
 		return nil
@@ -486,6 +487,7 @@ func hysteriaFinalMask(dto *contracts.ProxyNodeDTO) map[string]any {
 	if len(opts) == 0 {
 		return nil
 	}
+	fm := make(map[string]any, 2)
 	udp := make([]any, 0, 2)
 	switch opts[Hy2OptObfs] {
 	case "salamander":
@@ -513,10 +515,27 @@ func hysteriaFinalMask(dto *contracts.ProxyNodeDTO) map[string]any {
 		}
 		udp = append(udp, map[string]any{"type": "udphop", "settings": settings})
 	}
-	if len(udp) == 0 {
+	if len(udp) > 0 {
+		fm["udp"] = udp
+	}
+
+	// DTO.Opts 的 Hy2OptBwUp / Hy2OptBwDown 已在 hydrateHysteriaOpts 中完成方向交叉
+	// （客户端上行 = 服务端 brutalDown，客户端下行 = 服务端 brutalUp），这里直接写入出站 quicParams。
+	qp := make(map[string]any, 2)
+	if up := strings.TrimSpace(opts[Hy2OptBwUp]); up != "" {
+		qp["brutalUp"] = up
+	}
+	if down := strings.TrimSpace(opts[Hy2OptBwDown]); down != "" {
+		qp["brutalDown"] = down
+	}
+	if len(qp) > 0 {
+		fm["quicParams"] = qp
+	}
+
+	if len(fm) == 0 {
 		return nil
 	}
-	return map[string]any{"udp": udp}
+	return fm
 }
 
 // Hy2BandwidthToMihomo 把 xray 的带宽写法翻译成 mihomo 认可的写法。
