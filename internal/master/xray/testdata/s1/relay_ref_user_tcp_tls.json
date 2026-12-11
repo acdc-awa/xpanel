@@ -27,9 +27,7 @@
       "streamSettings": {
         "network": "tcp",
         "security": "tls",
-        "tlsSettings": {
-          "serverName": "r.example.com"
-        }
+        "tlsSettings": {}
       },
       "tag": "vless-443"
     },

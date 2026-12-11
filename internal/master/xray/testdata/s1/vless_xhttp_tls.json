@@ -37,8 +37,7 @@
               "certificateFile": "/c.pem",
               "keyFile": "/k.pem"
             }
-          ],
-          "serverName": "x.example.com"
+          ]
         },
         "xhttpSettings": {
           "mode": "stream-up",

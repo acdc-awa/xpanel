@@ -396,15 +396,15 @@ func TestStripInboundClientOnlyMasks(t *testing.T) {
 		t.Fatalf("udphop 应被剥离、salamander 保留，got %v", udp)
 	}
 
-	// 只有 udphop 时删掉整个 udp 键。
+	// 只有 udphop 时删掉整个 udp 键并顺手清理空 finalmask 容器。
 	onlyHop := map[string]any{
 		"finalmask": map[string]any{
 			"udp": []any{map[string]any{"type": "udphop", "settings": map[string]any{"mode": "intervalRemote"}}},
 		},
 	}
 	stripInboundClientOnlyMasks(onlyHop)
-	if _, ok := onlyHop["finalmask"].(map[string]any)["udp"]; ok {
-		t.Fatal("空 udp 应删除")
+	if _, ok := onlyHop["finalmask"]; ok {
+		t.Fatalf("仅含客户端 udphop 的空 finalmask 应整体删除，got %v", onlyHop["finalmask"])
 	}
 
 	// 反向验证：通用 sanitizeStreamSettings 是入站/出站共用的，不能在这里剥离。
@@ -494,6 +494,22 @@ func TestStripInboundClientOnlyXHTTP_RecursesIntoExtra(t *testing.T) {
 		if _, ok := extra[k]; !ok {
 			t.Errorf("extra.%s 是服务端消费键，必须保留", k)
 		}
+	}
+
+	// extra 仅含客户端专属键时，清空后应整体删除 extra 容器，避免残留空对象引发配置差异。
+	onlyClientExtra := map[string]any{
+		"network": "xhttp",
+		"xhttpSettings": map[string]any{
+			"path": "/stream",
+			"extra": map[string]any{
+				"xmux":             map[string]any{"maxConnections": "2"},
+				"downloadSettings": map[string]any{"network": "xhttp"},
+			},
+		},
+	}
+	stripInboundClientOnlyXHTTP(onlyClientExtra)
+	if _, ok := onlyClientExtra["xhttpSettings"].(map[string]any)["extra"]; ok {
+		t.Fatalf("仅含客户端键的空 extra 应整体删除，got %v", onlyClientExtra["xhttpSettings"])
 	}
 }
 

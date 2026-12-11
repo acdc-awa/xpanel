@@ -7,13 +7,17 @@ package nodegate
 //   - P1b：待推内容冻结于 SavePending 那一刻，推送前必须现场重算，否则已删用户会被冷推复活。
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/acdc-awa/xpanel-node/pkg/protocol"
 	"github.com/acdc-awa/xpanel/internal/master/services"
 	"github.com/acdc-awa/xpanel/internal/models"
 )
@@ -287,5 +291,115 @@ func seedServerInbound(t *testing.T, db *gorm.DB, serverID uint64, tag string, p
 	}
 	if err := db.Create(&models.PermissionGroupAccessPoint{PermissionGroupID: 1, AccessPointID: ap.ID}).Error; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSyncUsersUpgradesToColdPushOnStructureDrift 回归验证：
+// 当节点处于 SYNCED（status=pushed）但现场生成的业务入站 tag 集合与已生效结构 AppliedTags 不一致时
+// （例如入站配额耗尽/重置、到期/恢复或新增入站未冷推），SyncUsers 必须自动升级为冷推（MsgPushConfig），
+// 绝不能把带新结构的配置塞进 MsgSyncUsers 走 WriteConfigIfValid 静默改盘。
+func TestSyncUsersUpgradesToColdPushOnStructureDrift(t *testing.T) {
+	h, db := newApplyHub(t)
+	srv := seedServer(t, db, "node-drift", "in-a")
+
+	// 1. 初始冷推并标记已同步（仅含 in-a）
+	initialCfg, err := h.Config.Generate(srv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Config.SavePending(srv.ID, initialCfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Config.MarkPushedIfSame(pendingID(t, h, srv.ID), initialCfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Config.MarkApplied(srv.ID, initialCfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. 模拟运行时结构变化：库里新增 in-b（或类比入站到期恢复/配额重置），尚未走 SavePending
+	seedServerInbound(t, db, srv.ID, "in-b", 1002)
+
+	// buildSyncPayload 绝不能附带 ConfigJSON 走静默落盘
+	payload, coldCfg, err := h.buildSyncPlan(srv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.ConfigJSON != "" {
+		t.Fatal("结构漂移时不得通过 SyncUsers.ConfigJSON 静默落盘")
+	}
+	if coldCfg == "" || !strings.Contains(coldCfg, `"in-b"`) {
+		t.Fatalf("结构漂移应返回待冷推的完整配置，实际: %q", coldCfg)
+	}
+
+	// 3. 挂载在线连接监听 SyncUsers 实际发出的消息类型：必须收到 MsgPushConfig
+	conn := newTestConn(srv.ID)
+	h.mu.Lock()
+	h.conns[srv.ID] = conn
+	h.mu.Unlock()
+	t.Cleanup(func() { conn.closeSafe() })
+
+	var pushCount, syncCount atomic.Int32
+	go func() {
+		for {
+			select {
+			case data := <-conn.Send:
+				msg, merr := protocol.Decode(data)
+				if merr != nil {
+					continue
+				}
+				switch msg.Type {
+				case protocol.MsgPushConfig:
+					pushCount.Add(1)
+				case protocol.MsgSyncUsers:
+					syncCount.Add(1)
+				default:
+					continue
+				}
+				raw, _ := json.Marshal(protocol.ResultPayload{OK: true})
+				h.handleResult(&protocol.Message{Type: protocol.MsgResult, ID: msg.ID, Payload: raw})
+			case <-conn.done:
+				return
+			}
+		}
+	}()
+
+	if err := h.SyncUsers(srv.ID); err != nil {
+		t.Fatalf("SyncUsers 升级冷推不应报错: %v", err)
+	}
+	if pushCount.Load() != 1 {
+		t.Fatalf("结构漂移时应升级触发 1 次 MsgPushConfig 冷推，实际 %d 次", pushCount.Load())
+	}
+	// 验证 pending 已落地为含 in-b 的已应用结构
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tags, ok := h.Config.AppliedTags(srv.ID)
+		if ok && tags["in-a"] && tags["in-b"] {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tags, ok := h.Config.AppliedTags(srv.ID)
+	if !ok || !tags["in-a"] || !tags["in-b"] {
+		t.Fatalf("冷推完成后 AppliedTags 应包含 in-a 与 in-b，实际: %v (ok=%v)", tags, ok)
+	}
+
+	// 4. 反向验证：结构已一致后，再有普通用户变化只走 MsgSyncUsers，不再冷推
+	pushBefore := pushCount.Load()
+	syncBefore := syncCount.Load()
+	if err := db.Create(&models.User{
+		Email: "newuser@t.com", UUID: uuidFor("newuser"),
+		SubscribeToken: "t-newuser", Status: models.StatusActive, PermissionGroupID: 1,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SyncUsers(srv.ID); err != nil {
+		t.Fatalf("纯用户变更 SyncUsers 失败: %v", err)
+	}
+	if pushCount.Load() != pushBefore {
+		t.Fatalf("业务入站结构未变时不应触发冷推: push %d → %d", pushBefore, pushCount.Load())
+	}
+	if syncCount.Load() <= syncBefore {
+		t.Fatalf("纯用户变更应正常发送 MsgSyncUsers: sync %d → %d", syncBefore, syncCount.Load())
 	}
 }

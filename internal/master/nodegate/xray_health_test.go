@@ -115,4 +115,19 @@ func TestHeartbeatXrayFailureReportAndAlarm(t *testing.T) {
 	if srv.XrayState != "running" || srv.XrayLastError == "" {
 		t.Fatalf("旧 agent 心跳不应抹掉已存的状态/原因: state=%q err=%q", srv.XrayState, srv.XrayLastError)
 	}
+
+	// 5. 新 agent 恢复健康并清空 XrayLastError（即使仍在 30s 节流窗口内）：必须立即清空库内告警与时刻
+	beat(protocol.HeartbeatPayload{
+		XrayRunning:   true,
+		XrayState:     "running",
+		XrayFailures:  0,
+		XrayLastError: "",
+	})
+	var srvCleared models.Server
+	if err := db.First(&srvCleared, 7).Error; err != nil {
+		t.Fatal(err)
+	}
+	if srvCleared.XrayLastError != "" || srvCleared.XrayErrorAt != nil {
+		t.Fatalf("新 agent 清空告警后库内应同步清零: err=%q at=%v", srvCleared.XrayLastError, srvCleared.XrayErrorAt)
+	}
 }

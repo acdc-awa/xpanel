@@ -450,6 +450,17 @@ func (d *Deps) AdminUpdateAccessPoint(c *gin.Context) {
 		return
 	}
 
+	origEnabled := ap.Enabled
+	origTargetType := ap.TargetType
+	var origTargetInboundID uint64
+	if ap.TargetInboundID != nil {
+		origTargetInboundID = *ap.TargetInboundID
+	}
+	var origGroupIDs []uint64
+	if req.PermissionGroupIDs != nil {
+		origGroupIDs = services.AccessPointPermissionGroupIDs(d.DB, ap.ID)
+	}
+
 	updates := map[string]any{}
 	if req.Name != "" {
 		updates["name"] = strings.TrimSpace(req.Name)
@@ -479,7 +490,20 @@ func (d *Deps) AdminUpdateAccessPoint(c *gin.Context) {
 		return
 	}
 
-	d.TriggerUserChange()
+	// 仅在影响节点用户访问范围的字段（启停/目标类型/目标入站/权限组）真正变化时才广播热更；
+	// 只改名称、自定义连接地址/端口、client_tls 或备注仅影响用户订阅展示，不触碰服务端。
+	newEnabled := origEnabled
+	if req.Enabled != nil {
+		newEnabled = *req.Enabled
+	}
+	var newTargetInboundID uint64
+	if req.TargetInboundID != nil {
+		newTargetInboundID = *req.TargetInboundID
+	}
+	groupsChanged := req.PermissionGroupIDs != nil && !sameUint64Set(origGroupIDs, req.PermissionGroupIDs)
+	if newEnabled != origEnabled || req.TargetType != origTargetType || newTargetInboundID != origTargetInboundID || groupsChanged {
+		d.TriggerUserChange()
+	}
 
 	d.DB.First(&ap, id)
 	gids := services.AccessPointPermissionGroupIDs(d.DB, id)
@@ -559,4 +583,24 @@ func (d *Deps) AdminDeleteAccessPoint(c *gin.Context) {
 	}
 	d.TriggerUserChange()
 	util.OK(c, gin.H{"deleted": id})
+}
+
+func sameUint64Set(a, b []uint64) bool {
+	sa := make(map[uint64]struct{}, len(a))
+	for _, v := range a {
+		sa[v] = struct{}{}
+	}
+	sb := make(map[uint64]struct{}, len(b))
+	for _, v := range b {
+		sb[v] = struct{}{}
+	}
+	if len(sa) != len(sb) {
+		return false
+	}
+	for k := range sa {
+		if _, ok := sb[k]; !ok {
+			return false
+		}
+	}
+	return true
 }

@@ -1164,6 +1164,8 @@ func pushFail(c *gin.Context, serverID uint64, err error) {
 }
 
 // enqueueConfig 入站变更后自动生成配置并待推送。
+// 若节点已处于 pushed 同步态、新生成字节与主控记录的已应用内容完全一致且无磁盘偏离，
+// 说明本次修改未影响该服务器的服务端配置（如仅修改客户端字段），跳过无意义的保存与冷推重启。
 func (d *Deps) enqueueConfig(serverID uint64) error {
 	if d.Config == nil || d.Hub == nil {
 		return nil
@@ -1171,6 +1173,22 @@ func (d *Deps) enqueueConfig(serverID uint64) error {
 	cfg, err := d.Config.Generate(serverID)
 	if err != nil {
 		return fmt.Errorf("生成配置失败: %w", err)
+	}
+	if p, perr := d.Config.GetPending(serverID); perr == nil && p != nil && p.Status == "pushed" {
+		applied := d.Config.AppliedConfig(serverID)
+		if applied != "" && applied == cfg {
+			drifted := false
+			if d.DB != nil && p.AppliedHash != "" {
+				var srv models.Server
+				if serr := d.DB.Select("xray_disk_hash").First(&srv, serverID).Error; serr == nil &&
+					srv.XrayDiskHash != "" && srv.XrayDiskHash != p.AppliedHash {
+					drifted = true
+				}
+			}
+			if !drifted {
+				return nil
+			}
+		}
 	}
 	if err := d.Config.SavePending(serverID, cfg); err != nil {
 		return fmt.Errorf("保存待推送配置失败: %w", err)

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/acdc-awa/xpanel-node/pkg/protocol"
+	"github.com/acdc-awa/xpanel-node/pkg/tlscert"
 	"github.com/acdc-awa/xpanel/internal/master/xray"
 	"github.com/acdc-awa/xpanel/internal/models"
 )
@@ -174,8 +175,12 @@ func TestGenerateConfig_VLESS_XHTTP_TLS(t *testing.T) {
 		t.Errorf("streamSettings mismatch: %v", stream)
 	}
 	tlsSettings := asObject(t, stream["tlsSettings"], "tlsSettings")
-	if tlsSettings["serverName"] != "mydomain.com" {
-		t.Errorf("tlsSettings mismatch: %v", tlsSettings)
+	if _, exists := tlsSettings["serverName"]; exists {
+		t.Errorf("服务端入站应剥离 tlsSettings.serverName，实际保留: %v", tlsSettings)
+	}
+	certs := asArray(t, tlsSettings["certificates"], "certificates")
+	if len(certs) != 1 {
+		t.Errorf("tlsSettings certificates 应保留: %v", tlsSettings)
 	}
 }
 
@@ -575,13 +580,13 @@ func TestGenerateConfig_SockoptAndCACertPreserved(t *testing.T) {
 		t.Errorf("sockopt 丢失或不匹配: %v", sockopt)
 	}
 
-	// 客户端校验字段（disableSystemRoot / pin / verifyPeerCertByName）在服务端入站上无消费方，
+	// 客户端校验字段（serverName / disableSystemRoot / pin / verifyPeerCertByName）在服务端入站上无消费方，
 	// 生成时必须剥离；usage=verify 的 CA 证书同理。DB 原文保留。
 	tls := asObject(t, stream["tlsSettings"], "tlsSettings")
-	if tls["serverName"] != "domain.com" || tls["rejectUnknownSni"] != true {
+	if tls["rejectUnknownSni"] != true {
 		t.Errorf("tls 服务端字段丢失: %v", tls)
 	}
-	for _, dead := range []string{"disableSystemRoot", "pinnedPeerCertSha256", "verifyPeerCertByName"} {
+	for _, dead := range []string{"serverName", "disableSystemRoot", "pinnedPeerCertSha256", "verifyPeerCertByName"} {
 		if _, ok := tls[dead]; ok {
 			t.Errorf("客户端专用字段 %s 不应出现在服务端入站配置: %v", dead, tls)
 		}
@@ -2010,21 +2015,31 @@ func TestGenerate_MultiplexedInboundAndZeroSkip(t *testing.T) {
 		t.Fatalf("Unmarshal landing config failed: %v", err)
 	}
 	inboundsLanding := parsedLanding["inbounds"].([]any)
-	// 期望仅有 2 个入站：landing-vless 与 api 入站（empty-vless 零客户端物理跳过）
-	if len(inboundsLanding) != 2 {
-		t.Fatalf("期望 2 个入站 (landing-vless + api)，实际得到 %d", len(inboundsLanding))
+	// VLESS 在空 clients 下严格 fail-closed 且支持 gRPC AddUser 动态热注，不再零用户物理跳过：
+	// 期望 3 个入站：landing-vless、empty-vless 与 api 入站。
+	if len(inboundsLanding) != 3 {
+		t.Fatalf("期望 3 个入站 (landing-vless + empty-vless + api)，实际得到 %d", len(inboundsLanding))
 	}
 
-	var landingItem map[string]any
+	var landingItem, emptyItem map[string]any
 	for _, it := range inboundsLanding {
 		m := it.(map[string]any)
-		if m["tag"] == "landing-vless" {
+		switch m["tag"] {
+		case "landing-vless":
 			landingItem = m
-			break
+		case "empty-vless":
+			emptyItem = m
 		}
 	}
 	if landingItem == nil {
 		t.Fatal("未找到 landing-vless 入站")
+	}
+	if emptyItem == nil {
+		t.Fatal("未找到 empty-vless 入站（零用户 VLESS 入站应写入配置监听）")
+	}
+	emptyClients, ok := emptyItem["settings"].(map[string]any)["clients"].([]any)
+	if !ok || len(emptyClients) != 0 {
+		t.Fatalf("empty-vless 应携带空 clients 数组，实际: %v", emptyItem["settings"])
 	}
 
 	sett := landingItem["settings"].(map[string]any)
@@ -2284,5 +2299,123 @@ func TestGenerateConfig_LegacyHysteriaOutboundKeepsAuth(t *testing.T) {
 	}
 	if tls["fingerprint"] != "chrome" {
 		t.Errorf("tlsSettings.fingerprint = %v, want chrome（客户端指纹必须保留）", tls["fingerprint"])
+	}
+}
+
+// TestGenerateConfig_EmptyUsersVLESSAndHysteria2NotSkipped 回归验证：
+// 新建 VLESS / Hysteria 2 入站尚未绑定接入点（0 用户）时，在真实编排上下文（ctx != nil）下
+// 不再物理跳过，而是以空 clients/users（严格 fail-closed）写入配置并立即触发 Xray 监听；
+// 同时校验客户端专属字段（tlsSettings.serverName / hysteriaSettings.auth / udphop 空 finalmask）
+// 已在生成侧彻底剥离，且输出可通过 xray -test 金标准校验。
+func TestGenerateConfig_EmptyUsersVLESSAndHysteria2NotSkipped(t *testing.T) {
+	inbounds := []models.Inbound{
+		{
+			ID: 301, ServerID: 1, Tag: "empty-vless-in", Protocol: models.ProtocolVless, Port: 18443,
+			Type:           models.InboundTypeUser,
+			StreamSettings: `{"network":"tcp","security":"none"}`,
+			Enabled:        true,
+		},
+		{
+			ID: 302, ServerID: 1, Tag: "empty-hy2-in", Protocol: models.ProtocolHysteria, Port: 18444,
+			Type: models.InboundTypeUser,
+			StreamSettings: `{
+				"network":"hysteria",
+				"security":"tls",
+				"tlsSettings":{"serverName":"hy.example.com","certificates":[{"certificateFile":"/etc/cert.pem","keyFile":"/etc/key.pem"}]},
+				"hysteriaSettings":{"version":2,"auth":"client-only-secret"},
+				"finalmask":{"udp":[{"type":"udphop","settings":{"mode":"intervalRemote","remotePorts":"20000-30000"}}]}
+			}`,
+			Enabled: true,
+		},
+	}
+
+	rawCfg, err := xray.Generate(inbounds, nil, nil, map[string][]protocol.User{}, &xray.GenerateContext{}, "", "")
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	var parsed map[string]any
+	if err := json.Unmarshal(rawCfg, &parsed); err != nil {
+		t.Fatalf("Unmarshal failed: %v", err)
+	}
+	inList := asArray(t, parsed["inbounds"], "inbounds")
+	byTag := map[string]map[string]any{}
+	for _, it := range inList {
+		m := asObject(t, it, "inbound")
+		tag, _ := m["tag"].(string)
+		byTag[tag] = m
+	}
+
+	vlessIn, ok := byTag["empty-vless-in"]
+	if !ok {
+		t.Fatal("零用户 VLESS 入站不得被物理跳过")
+	}
+	vlessClients := asArray(t, asObject(t, vlessIn["settings"], "vless settings")["clients"], "vless clients")
+	if len(vlessClients) != 0 {
+		t.Fatalf("零用户 VLESS 应为空 clients 数组，实际: %v", vlessClients)
+	}
+
+	hyIn, ok := byTag["empty-hy2-in"]
+	if !ok {
+		t.Fatal("零用户 Hysteria 2 入站不得被物理跳过")
+	}
+	hyUsers := asArray(t, asObject(t, hyIn["settings"], "hy settings")["users"], "hy users")
+	if len(hyUsers) != 0 {
+		t.Fatalf("零用户 Hysteria 2 应为空 users 数组，实际: %v", hyUsers)
+	}
+	hyStream := asObject(t, hyIn["streamSettings"], "hy streamSettings")
+	if _, hasFM := hyStream["finalmask"]; hasFM {
+		t.Fatalf("仅含客户端 udphop 的空 finalmask 应整体清理，实际保留: %v", hyStream["finalmask"])
+	}
+	hyTLS := asObject(t, hyStream["tlsSettings"], "hy tlsSettings")
+	if _, hasSNI := hyTLS["serverName"]; hasSNI {
+		t.Fatalf("服务端入站应剥离 tlsSettings.serverName，实际保留: %v", hyTLS)
+	}
+	hySet := asObject(t, hyStream["hysteriaSettings"], "hysteriaSettings")
+	if _, hasAuth := hySet["auth"]; hasAuth {
+		t.Fatalf("服务端 Hysteria 2 入站必须剥离 hysteriaSettings.auth，实际保留: %v", hySet)
+	}
+
+	// 若仓库内存在 xray 校验二进制，用带真实自签证书的空用户配置跑 xray -test 金标准校验
+	xrayBin := filepath.Join("..", "..", "..", "tools", "xray-windows-64", "xray.exe")
+	if _, serr := os.Stat(xrayBin); serr == nil {
+		hyCert, hyKey, cerr := tlscert.GenerateSelfSigned("hy.example.com")
+		if cerr != nil {
+			t.Fatalf("GenerateSelfSigned failed: %v", cerr)
+		}
+		certFile := filepath.Join(t.TempDir(), "cert.pem")
+		keyFile := filepath.Join(t.TempDir(), "key.pem")
+		if err := os.WriteFile(certFile, []byte(hyCert), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keyFile, []byte(hyKey), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		streamObj := map[string]any{
+			"network":  "hysteria",
+			"security": "tls",
+			"tlsSettings": map[string]any{
+				"serverName": "hy.example.com",
+				"certificates": []any{map[string]any{
+					"certificateFile": certFile,
+					"keyFile":         keyFile,
+				}},
+			},
+			"hysteriaSettings": map[string]any{"version": 2, "auth": "client-only-secret"},
+		}
+		sb, _ := json.Marshal(streamObj)
+		inbounds[1].StreamSettings = string(sb)
+		testCfg, gerr := xray.Generate(inbounds, nil, nil, map[string][]protocol.User{}, &xray.GenerateContext{}, "", "")
+		if gerr != nil {
+			t.Fatalf("Generate for xray -test failed: %v", gerr)
+		}
+		cfgFile := filepath.Join(t.TempDir(), "empty-users.json")
+		if werr := os.WriteFile(cfgFile, testCfg, 0o644); werr != nil {
+			t.Fatal(werr)
+		}
+		out, cerr := exec.Command(xrayBin, "-test", "-c", cfgFile).CombinedOutput()
+		if cerr != nil {
+			t.Fatalf("xray -test 未通过空用户 VLESS+Hysteria2 配置: %v\noutput:\n%s\nconfig:\n%s", cerr, string(out), string(testCfg))
+		}
 	}
 }

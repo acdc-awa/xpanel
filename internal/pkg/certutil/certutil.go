@@ -33,6 +33,7 @@ const (
 
 	// 以下算法已废除，仅保留用于 DetectKeyType 识别外部导入的已有证书
 	KeyTypeECDSAP256 = "ecdsa_p256"
+	KeyTypeECDSAP521 = "ecdsa_p521"
 	KeyTypeEd25519   = "ed25519"
 )
 
@@ -106,6 +107,143 @@ type CAInfo struct {
 	NotAfter     time.Time
 	KeyType      string
 	IsCA         bool
+}
+
+// CertChainItem 证书链中的上级 CA 简要信息（不含私钥）。
+type CertChainItem struct {
+	CommonName   string
+	Organization string
+	IssuerCN     string
+	KeyType      string
+	NotBefore    time.Time
+	NotAfter     time.Time
+	IsCA         bool
+}
+
+// CertDetails 叶子证书元数据与上级 CA 链信息（供 API 展示，不含私钥）。
+type CertDetails struct {
+	CommonName         string
+	Organization       string
+	Country            string
+	SANDNS             []string
+	SANIP              []string
+	KeyType            string
+	SignatureAlgorithm string
+	NotBefore          time.Time
+	NotAfter           time.Time
+	SerialNumber       string
+	IssuerCN           string
+	IssuerO            string
+	IsCA               bool
+	Chain              []CertChainItem // certs[1:] 上级 CA 链
+}
+
+// InspectCertChain 解析证书链中的叶子证书及上级 CA 信息。
+func InspectCertChain(certPEM string) (*CertDetails, error) {
+	certs, err := tlscert.ParseChain(certPEM)
+	if err != nil {
+		return nil, err
+	}
+	leaf := certs[0]
+	org := ""
+	if len(leaf.Subject.Organization) > 0 {
+		org = leaf.Subject.Organization[0]
+	}
+	country := ""
+	if len(leaf.Subject.Country) > 0 {
+		country = leaf.Subject.Country[0]
+	}
+	issuerO := ""
+	if len(leaf.Issuer.Organization) > 0 {
+		issuerO = leaf.Issuer.Organization[0]
+	}
+	sanDNS := make([]string, 0, len(leaf.DNSNames))
+	for _, d := range leaf.DNSNames {
+		if t := strings.TrimSpace(d); t != "" {
+			sanDNS = append(sanDNS, t)
+		}
+	}
+	sanIP := make([]string, 0, len(leaf.IPAddresses))
+	for _, ip := range leaf.IPAddresses {
+		if ip != nil {
+			sanIP = append(sanIP, ip.String())
+		}
+	}
+	chain := make([]CertChainItem, 0, len(certs)-1)
+	for _, ca := range certs[1:] {
+		caOrg := ""
+		if len(ca.Subject.Organization) > 0 {
+			caOrg = ca.Subject.Organization[0]
+		}
+		chain = append(chain, CertChainItem{
+			CommonName:   ca.Subject.CommonName,
+			Organization: caOrg,
+			IssuerCN:     ca.Issuer.CommonName,
+			KeyType:      DetectKeyType(ca.PublicKey),
+			NotBefore:    ca.NotBefore,
+			NotAfter:     ca.NotAfter,
+			IsCA:         ca.IsCA,
+		})
+	}
+	return &CertDetails{
+		CommonName:         leaf.Subject.CommonName,
+		Organization:       org,
+		Country:            country,
+		SANDNS:             sanDNS,
+		SANIP:              sanIP,
+		KeyType:            DetectKeyType(leaf.PublicKey),
+		SignatureAlgorithm: leaf.SignatureAlgorithm.String(),
+		NotBefore:          leaf.NotBefore,
+		NotAfter:           leaf.NotAfter,
+		SerialNumber:       formatSerialHex(leaf.SerialNumber),
+		IssuerCN:           leaf.Issuer.CommonName,
+		IssuerO:            issuerO,
+		IsCA:               leaf.IsCA,
+		Chain:              chain,
+	}, nil
+}
+
+func formatSerialHex(serial *big.Int) string {
+	if serial == nil {
+		return ""
+	}
+	b := serial.Bytes()
+	if len(b) == 0 {
+		return "00"
+	}
+	parts := make([]string, len(b))
+	for i, v := range b {
+		parts[i] = fmt.Sprintf("%02X", v)
+	}
+	return strings.Join(parts, ":")
+}
+
+// ExtractPrimaryDomain 从叶子证书自动提取主标识域名/IP（用于外部上传无需手填域名）。
+// 优先顺序：首个合法 SAN DNS → 合法 Subject CN → 首个 SAN IP。
+func ExtractPrimaryDomain(certPEM string) (string, error) {
+	leaf, err := tlscert.ParseLeaf(certPEM)
+	if err != nil {
+		return "", err
+	}
+	for _, d := range leaf.DNSNames {
+		cand := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(d), "."))
+		if cand != "" && tlscert.DomainRe.MatchString(cand) && !strings.Contains(cand, "..") {
+			return cand, nil
+		}
+	}
+	cn := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(leaf.Subject.CommonName), "."))
+	if cn != "" && tlscert.DomainRe.MatchString(cn) && !strings.Contains(cn, "..") {
+		return cn, nil
+	}
+	for _, ip := range leaf.IPAddresses {
+		if ip != nil {
+			s := ip.String()
+			if tlscert.DomainRe.MatchString(s) {
+				return s, nil
+			}
+		}
+	}
+	return "", errors.New("无法从叶子证书中提取有效的 CN 或 SAN（域名/IP）")
 }
 
 // generateKeyPair 根据 KeyType 生成私钥与公钥
@@ -184,12 +322,16 @@ func ParseCertificate(certPEM string) (*x509.Certificate, error) {
 func DetectKeyType(pub crypto.PublicKey) string {
 	switch p := pub.(type) {
 	case *ecdsa.PublicKey:
-		if p.Curve == elliptic.P256() {
+		switch p.Curve {
+		case elliptic.P256():
 			return KeyTypeECDSAP256
-		} else if p.Curve == elliptic.P384() {
+		case elliptic.P384():
 			return KeyTypeECDSAP384
+		case elliptic.P521():
+			return KeyTypeECDSAP521
+		default:
+			return "ecdsa"
 		}
-		return "ecdsa"
 	case *rsa.PublicKey:
 		if p.N.BitLen() == 2048 {
 			return KeyTypeRSA2048
@@ -332,29 +474,10 @@ func SignServerCert(caCertPEM, caKeyPEM string, req CertSignRequest) (*CertSignR
 		notAfter = caCert.NotAfter // 不能超过 CA 到期时间
 	}
 
-	// 整理 SAN
-	dnsNames := make([]string, 0, len(req.SANDNS)+1)
-	if req.CommonName != "" && !strings.Contains(req.CommonName, " ") && net.ParseIP(req.CommonName) == nil {
-		dnsNames = append(dnsNames, req.CommonName)
-	}
-	for _, d := range req.SANDNS {
-		trimmed := strings.TrimSpace(d)
-		if trimmed != "" && !contains(dnsNames, trimmed) {
-			dnsNames = append(dnsNames, trimmed)
-		}
-	}
-
-	var ipAddresses []net.IP
-	if ip := net.ParseIP(req.CommonName); ip != nil {
-		ipAddresses = append(ipAddresses, ip)
-	}
-	for _, ipStr := range req.SANIP {
-		trimmed := strings.TrimSpace(ipStr)
-		if trimmed != "" {
-			if ip := net.ParseIP(trimmed); ip != nil {
-				ipAddresses = append(ipAddresses, ip)
-			}
-		}
+	// 整理 SAN（严格按输入写入，校验格式并去重；不隐式附带裸域）
+	dnsNames, ipAddresses, err := buildSANs(req.CommonName, req.SANDNS, req.SANIP)
+	if err != nil {
+		return nil, err
 	}
 
 	tmpl := x509.Certificate{
@@ -430,28 +553,9 @@ func GenerateCustomSelfSigned(req SelfSignedRequest) (*CertSignResult, error) {
 	notBefore := time.Now().Add(-1 * time.Hour)
 	notAfter := time.Now().Add(time.Duration(days) * 24 * time.Hour)
 
-	dnsNames := make([]string, 0, len(req.SANDNS)+1)
-	if req.CommonName != "" && !strings.Contains(req.CommonName, " ") && net.ParseIP(req.CommonName) == nil {
-		dnsNames = append(dnsNames, req.CommonName)
-	}
-	for _, d := range req.SANDNS {
-		trimmed := strings.TrimSpace(d)
-		if trimmed != "" && !contains(dnsNames, trimmed) {
-			dnsNames = append(dnsNames, trimmed)
-		}
-	}
-
-	var ipAddresses []net.IP
-	if ip := net.ParseIP(req.CommonName); ip != nil {
-		ipAddresses = append(ipAddresses, ip)
-	}
-	for _, ipStr := range req.SANIP {
-		trimmed := strings.TrimSpace(ipStr)
-		if trimmed != "" {
-			if ip := net.ParseIP(trimmed); ip != nil {
-				ipAddresses = append(ipAddresses, ip)
-			}
-		}
+	dnsNames, ipAddresses, err := buildSANs(req.CommonName, req.SANDNS, req.SANIP)
+	if err != nil {
+		return nil, err
 	}
 
 	tmpl := x509.Certificate{
@@ -623,6 +727,52 @@ func validatePublicKeyStrength(pub crypto.PublicKey) error {
 		return fmt.Errorf("不支持的证书公钥类型 %T", pub)
 	}
 	return nil
+}
+
+func buildSANs(commonName string, extraDNS, extraIP []string) ([]string, []net.IP, error) {
+	dnsNames := make([]string, 0, len(extraDNS)+1)
+	var ipAddresses []net.IP
+	seenIP := map[string]bool{}
+	addIP := func(ip net.IP) {
+		key := ip.String()
+		if !seenIP[key] {
+			seenIP[key] = true
+			ipAddresses = append(ipAddresses, ip)
+		}
+	}
+
+	cn := strings.TrimSpace(commonName)
+	if cn != "" {
+		if ip := net.ParseIP(cn); ip != nil {
+			addIP(ip)
+		} else if !strings.Contains(cn, " ") {
+			dnsNames = append(dnsNames, cn)
+		}
+	}
+	for _, d := range extraDNS {
+		trimmed := strings.TrimSpace(d)
+		if trimmed == "" {
+			continue
+		}
+		if !tlscert.DomainRe.MatchString(trimmed) || strings.Contains(trimmed, "..") {
+			return nil, nil, fmt.Errorf("无效的 SAN DNS 域名: %q", trimmed)
+		}
+		if !contains(dnsNames, trimmed) {
+			dnsNames = append(dnsNames, trimmed)
+		}
+	}
+	for _, ipStr := range extraIP {
+		trimmed := strings.TrimSpace(ipStr)
+		if trimmed == "" {
+			continue
+		}
+		ip := net.ParseIP(trimmed)
+		if ip == nil {
+			return nil, nil, fmt.Errorf("无效的 SAN IP 地址: %q", trimmed)
+		}
+		addIP(ip)
+	}
+	return dnsNames, ipAddresses, nil
 }
 
 func contains(arr []string, s string) bool {

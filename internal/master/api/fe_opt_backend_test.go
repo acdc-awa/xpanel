@@ -131,6 +131,14 @@ func (m *mockCfgService) SavePending(serverID uint64, configJSON string) error {
 	return nil
 }
 
+func (m *mockCfgService) GetPending(serverID uint64) (*models.PendingConfig, error) {
+	return nil, nil
+}
+
+func (m *mockCfgService) AppliedConfig(serverID uint64) string {
+	return ""
+}
+
 func TestAdminUpdateInbound_TieredPushSkipsNonXrayFields(t *testing.T) {
 	deps, db := setupTestDeps(t)
 	mockCfg := &mockCfgService{}

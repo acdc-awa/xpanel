@@ -247,12 +247,12 @@ func registerAPI(r *gin.Engine, d *Deps) {
 			admin.POST("/ca-certs", d.AdminCreateCACert)
 			admin.POST("/ca-certs/generate", d.AdminGenerateCACert)
 			admin.POST("/ca-certs/:id/issue", d.AdminIssueCertFromCA)
+			admin.PUT("/ca-certs/:id", d.AdminUpdateCACert)
 			admin.DELETE("/ca-certs/:id", d.AdminDeleteCACert)
 
 			admin.GET("/certs", d.AdminCerts)
 			admin.POST("/certs", d.AdminCreateCert)
 			admin.POST("/certs/self-signed", d.AdminGenerateSelfSignedCert)
-			admin.POST("/certs/:id/reissue", d.AdminReissueCert)
 			admin.PUT("/certs/:id", d.AdminUpdateCert)
 			admin.DELETE("/certs/:id", d.AdminDeleteCert)
 			admin.GET("/permission-groups", d.AdminPermissionGroups)

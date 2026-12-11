@@ -101,6 +101,8 @@ type Conn struct {
 	lastDBUpdate time.Time
 	// lastXrayState 上次上报的 xray 运行状态（内存缓存，用于避免高频心跳每帧查库判断跃迁）。
 	lastXrayState string
+	// lastXrayError 上次上报的 xray 告警文本（内存缓存，用于告警出现或清空时立即落库，不干等 30s 节流）。
+	lastXrayError string
 	// lastDiskHash 上次上报的磁盘配置哈希（内存缓存，用于避免高频心跳每帧查库判断偏离）。
 	lastDiskHash string
 	// lastDriftRepairAt 上次因磁盘偏离发起冷推修复的时刻（unix 秒，节流用）：偏离期间
@@ -774,10 +776,24 @@ func (h *Hub) handleHeartbeat(conn *Conn, msg *protocol.Message) {
 		updates["xray_state"] = hb.XrayState
 		updates["xray_failures"] = hb.XrayFailures
 		if hb.XrayLastError != "" {
-			updates["xray_last_error"] = truncateRunes(hb.XrayLastError, 500)
+			errText := truncateRunes(hb.XrayLastError, 500)
+			if errText != conn.lastXrayError {
+				stateChanged = true
+				conn.lastXrayError = errText
+			}
+			updates["xray_last_error"] = errText
 			if hb.XrayErrorAt > 0 {
 				updates["xray_error_at"] = time.Unix(hb.XrayErrorAt, 0)
 			}
+		} else {
+			// 新 agent 已上报 XrayState 且清空了 XrayLastError（重启成功或稳定运行过宽限期）：
+			// 同步清空库内历史告警，避免已恢复的警告永久滞留面板（旧 agent 不带 XrayState 不会进入此分支）。
+			if conn.lastXrayError != "" {
+				stateChanged = true
+				conn.lastXrayError = ""
+			}
+			updates["xray_last_error"] = ""
+			updates["xray_error_at"] = nil
 		}
 	}
 	if hb.DiskHash != "" {
@@ -1354,21 +1370,55 @@ func (h *Hub) refreshPending(serverID uint64, p *models.PendingConfig) *models.P
 	return p
 }
 
+// sameBusinessTagSet 比较两个入站 tag 集合的业务入站是否一致（忽略面板固定内建的 "api" 入站）。
+func sameBusinessTagSet(a, b map[string]bool) bool {
+	count := func(m map[string]bool) int {
+		n := 0
+		for k := range m {
+			if k != "" && k != "api" {
+				n++
+			}
+		}
+		return n
+	}
+	if count(a) != count(b) {
+		return false
+	}
+	for k := range a {
+		if k == "" || k == "api" {
+			continue
+		}
+		if !b[k] {
+			return false
+		}
+	}
+	return true
+}
+
 // buildSyncPayload 组装热更负载：用户集（按已生效结构过滤）+ 可选的整份配置（顺带落盘）。
 // 拆出来是为了让「按 tags(S_a) 过滤」与「何时附带配置」这两条不变量有独立的回归用例
 // （它们一旦退化，表现是整批同步中断或磁盘悄悄滞后，都不是一眼能看出来的）。
 func (h *Hub) buildSyncPayload(serverID uint64) (protocol.SyncUsersPayload, error) {
+	payload, _, err := h.buildSyncPlan(serverID)
+	return payload, err
+}
+
+// buildSyncPlan 在组装热更负载的同时检测 SYNCED 期是否发生入站结构变化（例如入站配额耗尽/重置、
+// 到期/恢复导致入站集合增减）。一旦检测到结构漂移，返回 coldPushCfg 交由 SyncUsers 升级为冷推重启，
+// 绝不把带新结构的配置塞给 WriteConfigIfValid 静默改盘。
+func (h *Hub) buildSyncPlan(serverID uint64) (protocol.SyncUsersPayload, string, error) {
 	usersMap, err := h.Config.GetValidUsers(serverID)
 	if err != nil {
-		return protocol.SyncUsersPayload{}, err
+		return protocol.SyncUsersPayload{}, "", err
 	}
 	// 不变量 I3：热更只使用「已生效结构 S_a」里的 tag。SYNCED 期由 GetValidUsers 的入站
 	// 可用性过滤保证与运行中结构同源；PENDING 期新结构里的新入站还不存在于运行中的 xray，
 	// 带着它下发会 handler not found 并整批中断（含末尾的 tag 清理）——恰恰砸在
 	// 「结构变更卡住、用户变更更要紧」的场景上。取不到 S_a（无待推送行）时不过滤。
-	if tags, ok := h.Config.AppliedTags(serverID); ok {
+	appliedTags, hasAppliedTags := h.Config.AppliedTags(serverID)
+	if hasAppliedTags {
 		for tag := range usersMap {
-			if !tags[tag] {
+			if !appliedTags[tag] {
 				delete(usersMap, tag)
 			}
 		}
@@ -1379,6 +1429,14 @@ func (h *Hub) buildSyncPayload(serverID uint64) (protocol.SyncUsersPayload, erro
 	// 不会把用户集回退到上一次冷更。PENDING 期间不附带：磁盘不能留下未经验证的结构。
 	// 内容与「主控记录的磁盘内容」一致且节点磁盘未偏离时不附带，避免让节点反复写盘 + 跑 -test。
 	if synced, ok := h.Config.SyncedConfig(serverID); ok {
+		if hasAppliedTags {
+			syncedTags := services.ParseInboundTags(synced)
+			if !sameBusinessTagSet(syncedTags, appliedTags) {
+				// SYNCED 期现场生成的入站 tag 集合与已生效结构不一致（结构已漂移）：
+				// 禁止通过 WriteConfigIfValid 静默落盘，改为升级冷推重启。
+				return payload, synced, nil
+			}
+		}
 		applied := h.Config.AppliedConfig(serverID)
 		diskHash := ""
 		if h.DB != nil {
@@ -1394,7 +1452,7 @@ func (h *Hub) buildSyncPayload(serverID uint64) (protocol.SyncUsersPayload, erro
 			payload.ConfigJSON = synced
 		}
 	}
-	return payload, nil
+	return payload, "", nil
 }
 
 // truncateRunes 按 rune 截断，避免切断多字节字符（模型列宽以字符计）。
@@ -1468,11 +1526,23 @@ func (h *Hub) SyncUsers(serverID uint64) error {
 	}
 	smu := h.serverSyncLock(serverID)
 	smu.Lock()
-	defer smu.Unlock()
-	payload, err := h.buildSyncPayload(serverID)
+	payload, coldPushCfg, err := h.buildSyncPlan(serverID)
 	if err != nil {
+		smu.Unlock()
 		return err
 	}
+	if coldPushCfg != "" {
+		if serr := h.Config.SavePending(serverID, coldPushCfg); serr != nil {
+			smu.Unlock()
+			return serr
+		}
+		log.Printf("nodegate: 节点 %d 热更检测到入站结构变化，自动升级为冷推重启", serverID)
+		// 释放 syncLock 后再执行冷推，避免与冷推成功后的异步补热更产生锁序环路。
+		smu.Unlock()
+		h.PushPending(serverID)
+		return nil
+	}
+	defer smu.Unlock()
 	res, err := h.Ask(serverID, protocol.MsgSyncUsers, payload, AskTimeout)
 	if err != nil {
 		return err

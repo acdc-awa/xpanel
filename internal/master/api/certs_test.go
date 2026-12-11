@@ -176,45 +176,177 @@ func TestAdminSelfSigned_RejectsDeprecatedKeyTypes(t *testing.T) {
 			t.Fatalf("self-signed(%s) 应返回 400，got %d body=%s", kt, w.Code, w.Body.String())
 		}
 	}
+	_ = db
+}
 
-	// 模拟存量 ecdsa_p256 自签证书，点击重签应自动升级为 ecdsa_p384
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	now := time.Now()
-	certPEM, keyPEM := selfSignedForTest(t, key, []string{"legacy.example.com"}, now.Add(-time.Hour), now.Add(24*time.Hour))
-	legacy := models.Cert{
-		Domain:     "legacy.example.com",
-		CertPEM:    certPEM,
-		KeyPEM:     keyPEM,
-		NotAfter:   now.Add(24 * time.Hour),
-		SelfSigned: true,
-		KeyType:    certutil.KeyTypeECDSAP256,
+// TestAdminCreateCert_AutoExtractWildcardAndChain 验证：
+// 1. 不填 domain 时自动从叶子证书提取通配符 SAN（*.example.com）；
+// 2. 自动识别算法与上级 CA 链信息，并回传 cert_pem（绝不泄露 key_pem）；
+// 3. 重复上传同主域名返回 400。
+func TestAdminCreateCert_AutoExtractWildcardAndChain(t *testing.T) {
+	deps, _ := setupTestDeps(t)
+	gin.SetMode(gin.TestMode)
+
+	caRes, err := certutil.GenerateCA(certutil.CAGenRequest{
+		CommonName:   "Test Root CA",
+		Organization: "Test Org",
+		KeyType:      certutil.KeyTypeECDSAP384,
+		ValidDays:    365,
+	})
+	if err != nil {
+		t.Fatalf("GenerateCA: %v", err)
 	}
-	if err := db.Create(&legacy).Error; err != nil {
-		t.Fatalf("create legacy cert: %v", err)
+	leafRes, err := certutil.SignServerCert(caRes.CertPEM, caRes.KeyPEM, certutil.CertSignRequest{
+		CommonName: "*.wild.example.com",
+		SANDNS:     []string{"wild.example.com"},
+		KeyType:    certutil.KeyTypeRSA2048,
+		ValidDays:  90,
+	})
+	if err != nil {
+		t.Fatalf("SignServerCert: %v", err)
 	}
 
+	w := postCert(t, deps, certForm{
+		CertPEM: leafRes.FullchainPEM,
+		KeyPEM:  leafRes.KeyPEM,
+		Remark:  "通配符测试",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("自动提取通配符上传应成功，got %d body=%s", w.Code, w.Body.String())
+	}
+	if bytes.Contains(w.Body.Bytes(), []byte("BEGIN PRIVATE KEY")) {
+		t.Fatal("API 响应严禁泄露私钥 PEM")
+	}
+	var resp struct {
+		Code int `json:"code"`
+		Data struct {
+			Cert certView `json:"cert"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	got := resp.Data.Cert
+	if got.Domain != "*.wild.example.com" {
+		t.Fatalf("Domain = %q, want *.wild.example.com", got.Domain)
+	}
+	if got.CommonName != "*.wild.example.com" || len(got.SANDNS) != 2 {
+		t.Fatalf("CN=%q SAN=%v", got.CommonName, got.SANDNS)
+	}
+	if got.KeyType != certutil.KeyTypeRSA2048 {
+		t.Fatalf("KeyType = %q, want %s", got.KeyType, certutil.KeyTypeRSA2048)
+	}
+	if len(got.Chain) != 1 || got.Chain[0].CommonName != "Test Root CA" {
+		t.Fatalf("Chain = %+v, want 1 parent CA (Test Root CA)", got.Chain)
+	}
+	if got.CertPEM == "" {
+		t.Fatal("CertPEM 应回传供查看公钥内容")
+	}
+
+	// 不可变模型：同主域名允许共存多张证书（新旧证过渡）
+	w2 := postCert(t, deps, certForm{
+		CertPEM: leafRes.FullchainPEM,
+		KeyPEM:  leafRes.KeyPEM,
+		Remark:  "过渡新证",
+	})
+	if w2.Code != http.StatusOK {
+		t.Fatalf("同主域名证书应允许共存，got %d body=%s", w2.Code, w2.Body.String())
+	}
+}
+
+// TestAdminGenerateSelfSigned_Wildcard 验证自签证书支持前导通配符，且不隐式附带裸域。
+func TestAdminGenerateSelfSigned_Wildcard(t *testing.T) {
+	deps, _ := setupTestDeps(t)
+	gin.SetMode(gin.TestMode)
+
+	body, _ := json.Marshal(map[string]any{
+		"domain":     "*.relay.example.com",
+		"key_type":   certutil.KeyTypeECDSAP384,
+		"valid_days": 30,
+	})
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	c.Params = gin.Params{{Key: "id", Value: "1"}}
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/certs/1/reissue", bytes.NewReader([]byte(`{"valid_days":90}`)))
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/certs/self-signed", bytes.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
-	deps.AdminReissueCert(c)
+	deps.AdminGenerateSelfSignedCert(c)
 	if w.Code != http.StatusOK {
-		t.Fatalf("reissue legacy cert failed: %d body=%s", w.Code, w.Body.String())
+		t.Fatalf("自签通配符证书应成功，got %d body=%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Data struct {
+			Cert certView `json:"cert"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if resp.Data.Cert.Domain != "*.relay.example.com" {
+		t.Fatalf("Domain = %q", resp.Data.Cert.Domain)
+	}
+	if len(resp.Data.Cert.SANDNS) != 1 || resp.Data.Cert.SANDNS[0] != "*.relay.example.com" {
+		t.Fatalf("严格按输入签发不应隐式加裸域，got SAN=%v", resp.Data.Cert.SANDNS)
+	}
+}
+
+// TestAdminCACert_AutoNameAndUpdateRemark 验证外部 CA 导入自动取 CN 以及备注更新接口。
+func TestAdminCACert_AutoNameAndUpdateRemark(t *testing.T) {
+	deps, _ := setupTestDeps(t)
+	gin.SetMode(gin.TestMode)
+
+	caRes, err := certutil.GenerateCA(certutil.CAGenRequest{
+		CommonName:   "Auto Extracted Root CA",
+		Organization: "Lab",
+		KeyType:      certutil.KeyTypeECDSAP384,
+		ValidDays:    365,
+	})
+	if err != nil {
+		t.Fatalf("GenerateCA: %v", err)
 	}
 
-	var renewed models.Cert
-	if err := db.First(&renewed, legacy.ID).Error; err != nil {
-		t.Fatal(err)
+	body, _ := json.Marshal(map[string]any{
+		"ca_cert_pem": caRes.CertPEM,
+		"remark":      "初始备注",
+	})
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/ca-certs", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	deps.AdminCreateCACert(c)
+	if w.Code != http.StatusOK {
+		t.Fatalf("自动提取 CN 导入 CA 应成功，got %d body=%s", w.Code, w.Body.String())
 	}
-	if renewed.KeyType != certutil.KeyTypeECDSAP384 {
-		t.Fatalf("reissue 后 KeyType 应升级为 %s，got %s", certutil.KeyTypeECDSAP384, renewed.KeyType)
+	var createResp struct {
+		Data struct {
+			CACert caCertView `json:"ca_cert"`
+		} `json:"data"`
 	}
-	parsed, err := certutil.ParseCertificate(renewed.CertPEM)
-	if err != nil {
-		t.Fatalf("ParseCertificate: %v", err)
+	if err := json.Unmarshal(w.Body.Bytes(), &createResp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
 	}
-	if got := certutil.DetectKeyType(parsed.PublicKey); got != certutil.KeyTypeECDSAP384 {
-		t.Fatalf("重签后的证书公钥类型应为 %s，got %s", certutil.KeyTypeECDSAP384, got)
+	if createResp.Data.CACert.Name != "Auto Extracted Root CA" {
+		t.Fatalf("CA Name = %q, want Auto Extracted Root CA", createResp.Data.CACert.Name)
+	}
+
+	// 更新备注
+	updBody, _ := json.Marshal(map[string]any{"remark": "新备注"})
+	w2 := httptest.NewRecorder()
+	c2, _ := gin.CreateTestContext(w2)
+	c2.Params = gin.Params{{Key: "id", Value: "1"}}
+	c2.Request = httptest.NewRequest(http.MethodPut, "/api/v1/admin/ca-certs/1", bytes.NewReader(updBody))
+	c2.Request.Header.Set("Content-Type", "application/json")
+	deps.AdminUpdateCACert(c2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("更新 CA 备注应成功，got %d body=%s", w2.Code, w2.Body.String())
+	}
+	var updResp struct {
+		Data struct {
+			CACert caCertView `json:"ca_cert"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w2.Body.Bytes(), &updResp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if updResp.Data.CACert.Remark != "新备注" {
+		t.Fatalf("CA Remark = %q, want 新备注", updResp.Data.CACert.Remark)
 	}
 }

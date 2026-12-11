@@ -91,6 +91,9 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := dropLegacyPendingCertIndex(db); err != nil {
 		return err
 	}
+	if err := dropLegacyCertDomainUniqueIndex(db); err != nil {
+		return err
+	}
 	if err := dropRetiredAccessControlTables(db); err != nil {
 		return err
 	}
@@ -1222,6 +1225,33 @@ func dropLegacyPendingCertIndex(db *gorm.DB) error {
 	}
 	if err := db.Migrator().DropIndex(&PendingCert{}, legacy); err != nil {
 		return fmt.Errorf("删除旧唯一索引 %s 失败: %w", legacy, err)
+	}
+	return nil
+}
+
+// dropLegacyCertDomainUniqueIndex 删除 certs.domain 上的历史唯一索引（旧口径：每域名仅允许一张证书）。
+//
+// 当前口径为不可变证书模型：允许同域名共存多张证书（上传/签发新证 → 入站切绑 → 旧证 0 引用后删除），
+// 节点磁盘目录按 cert-<id> 隔离。幂等：仅当 idx_certs_domain 仍为唯一索引时删除，随后由 AutoMigrate 重建普通索引。
+func dropLegacyCertDomainUniqueIndex(db *gorm.DB) error {
+	if !db.Migrator().HasTable(&Cert{}) {
+		return nil
+	}
+	indexes, err := db.Migrator().GetIndexes(&Cert{})
+	if err != nil {
+		return nil
+	}
+	for _, idx := range indexes {
+		isUnique, ok := idx.Unique()
+		if !ok || !isUnique {
+			continue
+		}
+		cols := idx.Columns()
+		if len(cols) == 1 && strings.EqualFold(cols[0], "domain") {
+			if err := db.Migrator().DropIndex(&Cert{}, idx.Name()); err != nil {
+				return fmt.Errorf("删除 certs.domain 旧唯一索引 %s 失败: %w", idx.Name(), err)
+			}
+		}
 	}
 	return nil
 }

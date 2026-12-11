@@ -777,7 +777,7 @@ export function getCACerts() {
   return http.get<ApiResp<{ items: CACertItem[] }>>('/admin/ca-certs')
 }
 
-export function createCACert(payload: { name: string; ca_cert_pem: string; ca_key_pem?: string; remark?: string }) {
+export function createCACert(payload: { name?: string; ca_cert_pem: string; ca_key_pem?: string; remark?: string }) {
   return http.post<ApiResp<{ ca_cert: CACertItem }>>('/admin/ca-certs', payload)
 }
 
@@ -809,6 +809,10 @@ export function issueCertFromCA(
   return http.post<ApiResp<{ cert: CertItem }>>(`/admin/ca-certs/${id}/issue`, payload)
 }
 
+export function updateCACert(id: number, payload: { remark: string }) {
+  return http.put<ApiResp<{ ca_cert: CACertItem }>>(`/admin/ca-certs/${id}`, payload)
+}
+
 export function deleteCACert(id: number) {
   return http.delete<ApiResp<{ ok: boolean }>>(`/admin/ca-certs/${id}`)
 }
@@ -818,7 +822,7 @@ export function getCerts() {
 }
 
 export interface CertPayload {
-  domain: string
+  domain?: string
   cert_pem: string
   key_pem: string
   remark?: string
@@ -844,11 +848,7 @@ export function generateSelfSignedCert(payload: SelfSignedCertPayload) {
   return http.post<ApiResp<{ cert: CertItem }>>('/admin/certs/self-signed', payload)
 }
 
-export function reissueCert(id: number, payload?: { valid_days?: number }) {
-  return http.post<ApiResp<{ cert: CertItem }>>(`/admin/certs/${id}/reissue`, payload || {})
-}
-
-export function updateCert(id: number, payload: Partial<CertPayload>) {
+export function updateCert(id: number, payload: { remark: string }) {
   return http.put<ApiResp<{ cert: CertItem }>>(`/admin/certs/${id}`, payload)
 }
 

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/acdc-awa/xpanel-node/pkg/protocol"
+	"github.com/acdc-awa/xpanel-node/pkg/tlscert"
 	"github.com/acdc-awa/xpanel/internal/contracts"
 	"github.com/acdc-awa/xpanel/internal/master/protocols"
 	"github.com/acdc-awa/xpanel/internal/models"
@@ -140,9 +141,9 @@ func certDomainFor(inb *models.Inbound, ctx *GenerateContext) (string, bool) {
 	return domain, true
 }
 
-// certFilePath 托管证书固定路径（与 agent push_cert 落盘一致，见 05 号文档 §4）。
+// certFilePath 托管证书固定路径（与 agent push_cert 落盘一致，通配符经 CertDirName 映射）。
 func certFilePath(domain, file string) string {
-	return "/etc/xray/certs/" + domain + "/" + file
+	return "/etc/xray/certs/" + tlscert.CertDirName(domain) + "/" + file
 }
 
 // ValidateInbound 校验入站 JSON 基本有效性，并对 xmux 做语义预检。
@@ -1043,10 +1044,15 @@ func buildInbound(inb *models.Inbound, usersByTag map[string][]protocol.User, ct
 			}
 		}
 
-		// 3. 严格零客户端物理跳过防御（杜绝 Xray -test 因 clients 为空报错）
-		// 在真实编排上下文（ctx != nil）下执行跳过；在 ctx == nil 的底层单元测试中保留空列表以支持透传断言
-		if ctx != nil && len(aggregatedUsers) == 0 {
-			log.Printf("[xray-generate] 入站 %s (id=%d) 无有效认证用户或连入出站，物理跳过以防 Xray 启动报错", inb.Tag, inb.ID)
+		// 3. 零用户入站处理：
+		//    VLESS 与 Hysteria 2 在空 clients/users 下均由 Xray-core 源码确认严格 fail-closed
+		//    （VLESS validator 返回 nil 拒连；Hysteria 2 剥离 auth 后空 validator 拒连），
+		//    且均支持 gRPC AddUser 动态热注。新建入站直接写入配置并冷推重启监听，
+		//    后续绑定接入点走纯 gRPC 热更 + 落盘，不再卡在"从未监听"。
+		//    其余协议若无有效认证凭据，仍保持物理跳过防御。
+		if ctx != nil && len(aggregatedUsers) == 0 &&
+			inb.Protocol != models.ProtocolVless && inb.Protocol != models.ProtocolHysteria {
+			log.Printf("[xray-generate] 入站 %s (id=%d, protocol=%s) 无有效认证用户或连入出站，物理跳过以防开放代理或启动报错", inb.Tag, inb.ID, inb.Protocol)
 			return nil, nil
 		}
 

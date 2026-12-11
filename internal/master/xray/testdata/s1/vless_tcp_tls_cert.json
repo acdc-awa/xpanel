@@ -34,8 +34,7 @@
               "certificateFile": "/etc/xray/certs/t.example.com/fullchain.pem",
               "keyFile": "/etc/xray/certs/t.example.com/key.pem"
             }
-          ],
-          "serverName": "t.example.com"
+          ]
         }
       },
       "tag": "vless-tls"

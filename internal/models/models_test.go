@@ -97,14 +97,14 @@ func TestT1MigrateInboundExtensions(t *testing.T) {
 func TestT1CertModel(t *testing.T) {
 	db := testDB(t)
 
-	// Domain 唯一索引
+	// 不可变模型允许同 domain 共存多张证书（新旧证过渡）
 	c1 := Cert{Domain: "a.example.com", CertPEM: "c1", KeyPEM: "k1"}
 	c2 := Cert{Domain: "a.example.com", CertPEM: "c2", KeyPEM: "k2"}
 	if err := db.Create(&c1).Error; err != nil {
 		t.Fatalf("create c1: %v", err)
 	}
-	if err := db.Create(&c2).Error; err == nil {
-		t.Fatal("同 domain 应被唯一索引拒绝")
+	if err := db.Create(&c2).Error; err != nil {
+		t.Fatalf("同 domain 应允许共存: %v", err)
 	}
 
 	// 读取含 NotAfter

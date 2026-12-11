@@ -15,22 +15,28 @@ import (
 
 // caCertView CA 证书对外展示结构（私钥不回传）。
 type caCertView struct {
-	ID           uint64 `json:"id"`
-	Name         string `json:"name"`
-	CommonName   string `json:"common_name"`
-	Organization string `json:"organization"`
-	Country      string `json:"country"`
-	CACertPEM    string `json:"ca_cert_pem"`
-	HasKey       bool   `json:"has_key"` // 是否可签发证书
-	NotAfter     string `json:"not_after"`
-	KeyType      string `json:"key_type"`
-	Remark       string `json:"remark"`
-	IssuedCount  int64  `json:"issued_count"` // 已签发证书数
-	CreatedAt    string `json:"created_at"`
+	ID                 uint64              `json:"id"`
+	Name               string              `json:"name"`
+	CommonName         string              `json:"common_name"`
+	Organization       string              `json:"organization"`
+	Country            string              `json:"country"`
+	CACertPEM          string              `json:"ca_cert_pem"`
+	HasKey             bool                `json:"has_key"` // 是否可签发证书
+	NotBefore          string              `json:"not_before,omitempty"`
+	NotAfter           string              `json:"not_after"`
+	KeyType            string              `json:"key_type"`
+	SignatureAlgorithm string              `json:"signature_algorithm,omitempty"`
+	SerialNumber       string              `json:"serial_number,omitempty"`
+	IssuerCN           string              `json:"issuer_cn,omitempty"`
+	IssuerO            string              `json:"issuer_o,omitempty"`
+	Chain              []certChainItemView `json:"chain,omitempty"`
+	Remark             string              `json:"remark"`
+	IssuedCount        int64               `json:"issued_count"` // 已签发证书数
+	CreatedAt          string              `json:"created_at"`
 }
 
 func toCACertView(ca *models.CACert, issuedCount int64) caCertView {
-	return caCertView{
+	v := caCertView{
 		ID:           ca.ID,
 		Name:         ca.Name,
 		CommonName:   ca.CommonName,
@@ -44,11 +50,38 @@ func toCACertView(ca *models.CACert, issuedCount int64) caCertView {
 		IssuedCount:  issuedCount,
 		CreatedAt:    ca.CreatedAt.Format("2006-01-02 15:04"),
 	}
+	if details, err := certutil.InspectCertChain(ca.CACertPEM); err == nil && details != nil {
+		v.SignatureAlgorithm = details.SignatureAlgorithm
+		v.SerialNumber = details.SerialNumber
+		v.IssuerCN = details.IssuerCN
+		v.IssuerO = details.IssuerO
+		if !details.NotBefore.IsZero() {
+			v.NotBefore = details.NotBefore.Format("2006-01-02 15:04")
+		}
+		if v.KeyType == "" {
+			v.KeyType = details.KeyType
+		}
+		if len(details.Chain) > 0 {
+			v.Chain = make([]certChainItemView, 0, len(details.Chain))
+			for _, item := range details.Chain {
+				v.Chain = append(v.Chain, certChainItemView{
+					CommonName:   item.CommonName,
+					Organization: item.Organization,
+					IssuerCN:     item.IssuerCN,
+					KeyType:      item.KeyType,
+					NotBefore:    item.NotBefore.Format("2006-01-02 15:04"),
+					NotAfter:     item.NotAfter.Format("2006-01-02 15:04"),
+					IsCA:         item.IsCA,
+				})
+			}
+		}
+	}
+	return v
 }
 
-// createCACertForm 导入外部 CA 表单
+// createCACertForm 导入外部 CA 表单（Name 选填：留空自动取证书 CN/组织名）。
 type createCACertForm struct {
-	Name      string `json:"name" binding:"required,max=128"`
+	Name      string `json:"name" binding:"max=128"`
 	CACertPEM string `json:"ca_cert_pem" binding:"required"`
 	CAKeyPEM  string `json:"ca_key_pem"` // 可选；有私钥即可签发，无私钥仅验签
 	Remark    string `json:"remark"`
@@ -114,12 +147,6 @@ func (d *Deps) AdminCreateCACert(c *gin.Context) {
 	if !util.BindJSON(c, &req) {
 		return
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		util.BadRequest(c, "CA 标识名称不能为空")
-		return
-	}
-
 	// 解析与校验 CA 证书
 	info, err := certutil.ParseCACertInfo(req.CACertPEM)
 	if err != nil {
@@ -128,6 +155,18 @@ func (d *Deps) AdminCreateCACert(c *gin.Context) {
 	}
 	if !info.IsCA {
 		util.BadRequest(c, "该证书缺少 CA 标记（BasicConstraints.IsCA=true），无法作为根 CA")
+		return
+	}
+
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = strings.TrimSpace(info.CommonName)
+	}
+	if name == "" {
+		name = strings.TrimSpace(info.Organization)
+	}
+	if name == "" {
+		util.BadRequest(c, "无法从 CA 证书中提取 CN 或组织名称，请检查证书内容")
 		return
 	}
 
@@ -247,9 +286,9 @@ func (d *Deps) AdminIssueCertFromCA(c *gin.Context) {
 		util.BadRequest(c, "域名不能为空")
 		return
 	}
-	// 与上传/自签路径一致：domain 会落成节点上的目录名，必须是合法域名/IP。
-	if !tlscert.DomainRe.MatchString(domain) {
-		util.BadRequest(c, "域名格式无效（仅允许字母数字 . -）")
+	// 与上传/自签路径一致：domain 会落成节点上的目录名，必须是合法域名/IP/前导通配符。
+	if !tlscert.DomainRe.MatchString(domain) || strings.Contains(domain, "..") {
+		util.BadRequest(c, "域名格式无效（仅允许字母数字 . - 及前导 *.）")
 		return
 	}
 
@@ -281,10 +320,6 @@ func (d *Deps) AdminIssueCertFromCA(c *gin.Context) {
 	}
 
 	if err := d.DB.Create(&cert).Error; err != nil {
-		if db.IsUniqueViolation(err, "certs.domain") {
-			util.BadRequest(c, "该域名证书已存在")
-			return
-		}
 		util.ServerError(c, "保存证书记录失败")
 		return
 	}
@@ -295,6 +330,36 @@ func (d *Deps) AdminIssueCertFromCA(c *gin.Context) {
 	view := toCertView(&cert)
 	view.CAName = ca.Name
 	util.OK(c, gin.H{"cert": view})
+}
+
+// AdminUpdateCACert PUT /api/v1/admin/ca-certs/:id —— 更新 CA 备注
+func (d *Deps) AdminUpdateCACert(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		util.BadRequest(c, "无效的 ID")
+		return
+	}
+	var ca models.CACert
+	if err := d.DB.First(&ca, id).Error; err != nil {
+		util.Fail(c, 404, "CA 证书不存在")
+		return
+	}
+	var req struct {
+		Remark *string `json:"remark"`
+	}
+	if !util.BindJSON(c, &req) {
+		return
+	}
+	if req.Remark != nil {
+		if err := d.DB.Model(&ca).Update("remark", strings.TrimSpace(*req.Remark)).Error; err != nil {
+			util.ServerError(c, "更新 CA 备注失败")
+			return
+		}
+		ca.Remark = strings.TrimSpace(*req.Remark)
+	}
+	var count int64
+	d.DB.Model(&models.Cert{}).Where("ca_id = ?", id).Count(&count)
+	util.OK(c, gin.H{"ca_cert": toCACertView(&ca, count)})
 }
 
 // AdminDeleteCACert DELETE /api/v1/admin/ca-certs/:id —— 删除 CA 证书（有签发记录时拒绝）

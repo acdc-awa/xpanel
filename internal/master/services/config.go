@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -86,7 +87,7 @@ func buildGenerateContext(db *gorm.DB, source *models.Server, inbounds []models.
 		}
 		var caIDs []uint64
 		for _, c := range certs {
-			ctx.CertDomains[c.ID] = c.Domain
+			ctx.CertDomains[c.ID] = contracts.CertStorageKey(c.ID)
 			certDomains[c.ID] = c.Domain
 			if c.PinSHA256 != "" {
 				certPins[c.ID] = c.PinSHA256
@@ -121,7 +122,12 @@ func buildGenerateContext(db *gorm.DB, source *models.Server, inbounds []models.
 			rt := contracts.RefTarget{Inbound: t, ServerHost: srv.Host}
 			if t.CertID != nil {
 				rt.CertPin = certPins[*t.CertID]
-				rt.TargetCertDomain = certDomains[*t.CertID]
+				targetDomain := certDomains[*t.CertID]
+				// 机间 TLS SNI 不能发送裸通配符 *.example.com（RFC 6066 禁止），派生具体子域用于握手校验。
+				if suffix, ok := strings.CutPrefix(targetDomain, "*."); ok && suffix != "" {
+					targetDomain = "relay." + suffix
+				}
+				rt.TargetCertDomain = targetDomain
 				caID := certCAIDs[*t.CertID]
 				caPEM := certCAs[*t.CertID]
 				if caID != 0 && caPEM != "" {

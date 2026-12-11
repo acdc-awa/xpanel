@@ -141,9 +141,12 @@ func normalizeCipherSuites(stream map[string]any) {
 
 // stripInboundClientOnlyTLS 删除入站 TLS 配置里「只对客户端有意义」的字段。
 //
-// 这三类字段在服务端入站上没有任何消费方：
+// 这类字段在服务端入站上没有任何消费方：
+//   - serverName：Go crypto/tls 服务端只根据客户端 ClientHello SNI 选证书，不读 tls.Config.ServerName；
+//     DB 原文保留供用户订阅与机间出站消费，生成服务端配置时剥离避免仅改 SNI 引发无意义重启；
 //   - usage=verify 的证书：服务端只做 encipherment，verify 是客户端校验远端用的；
-//   - disableSystemRoot / pinnedPeerCertSha256 / verifyPeerCertByName：都是客户端校验远端的参数。
+//   - disableSystemRoot / pinnedPeerCertSha256 / verifyPeerCertByName / fingerprint /
+//     echConfigList / useSystemCA：均为客户端校验或握手参数。
 //
 // 机间出站的验证参数由 protocols.ApplyPeerTLSValidation 按目标证书派生（有托管 CA 走 CA
 // 验签，否则走证书指纹 Pin），不读取入站上的这些值；用户订阅也不透传它们。
@@ -153,6 +156,7 @@ func stripInboundClientOnlyTLS(stream map[string]any) {
 	if !ok {
 		return
 	}
+	delete(tls, "serverName")
 	delete(tls, "disableSystemRoot")
 	delete(tls, "pinnedPeerCertSha256")
 	delete(tls, "verifyPeerCertByName")
@@ -288,6 +292,9 @@ func stripInboundClientOnlyMasks(stream map[string]any) {
 	} else {
 		fm["udp"] = kept
 	}
+	if len(fm) == 0 {
+		delete(stream, "finalmask")
+	}
 }
 
 // xhttpInboundClientOnlyKeys 是 xhttpSettings 里只被客户端 dialer 消费的键。
@@ -322,6 +329,9 @@ func stripInboundClientOnlyXHTTP(stream map[string]any) {
 	if extra, ok := x["extra"].(map[string]any); ok {
 		for _, k := range xhttpInboundClientOnlyKeys {
 			delete(extra, k)
+		}
+		if len(extra) == 0 {
+			delete(x, "extra")
 		}
 	}
 }

@@ -10,10 +10,10 @@ import (
 
 	"github.com/acdc-awa/xpanel-node/pkg/protocol"
 	"github.com/acdc-awa/xpanel-node/pkg/tlscert"
+	"github.com/acdc-awa/xpanel/internal/contracts"
 	"github.com/acdc-awa/xpanel/internal/master/nodegate"
 	"github.com/acdc-awa/xpanel/internal/models"
 	"github.com/acdc-awa/xpanel/internal/pkg/certutil"
-	"github.com/acdc-awa/xpanel/internal/pkg/db"
 	"github.com/acdc-awa/xpanel/internal/pkg/util"
 )
 
@@ -25,25 +25,47 @@ type certRefView struct {
 	InboundTag string `json:"inbound_tag"`
 }
 
-// certView 证书对外结构（PEM 不回传，防私钥泄露）。
+// certChainItemView 证书链中的上级 CA 简要信息。
+type certChainItemView struct {
+	CommonName   string `json:"common_name"`
+	Organization string `json:"organization,omitempty"`
+	IssuerCN     string `json:"issuer_cn,omitempty"`
+	KeyType      string `json:"key_type,omitempty"`
+	NotBefore    string `json:"not_before,omitempty"`
+	NotAfter     string `json:"not_after,omitempty"`
+	IsCA         bool   `json:"is_ca"`
+}
+
+// certView 证书对外结构（私钥 KeyPEM 永不回传；CertPEM 为公钥证书链，允许查看与导出）。
 type certView struct {
-	ID         uint64        `json:"id"`
-	Domain     string        `json:"domain"`
-	NotAfter   string        `json:"not_after"`
-	PinSHA256  string        `json:"pin_sha256"`  // leaf DER SHA-256（hex），链式代理自动 pin
-	SelfSigned bool          `json:"self_signed"` // 面板一键生成的自签证书
-	CAID       *uint64       `json:"ca_id,omitempty"`
-	CAName     string        `json:"ca_name,omitempty"`
-	KeyType    string        `json:"key_type,omitempty"`
-	Remark     string        `json:"remark"`
-	Refs       []certRefView `json:"refs"` // 引用该证书的入站（服务器/标签）
-	CreatedAt  string        `json:"created_at"`
+	ID                 uint64              `json:"id"`
+	Domain             string              `json:"domain"`
+	CommonName         string              `json:"common_name,omitempty"`
+	SANDNS             []string            `json:"san_dns,omitempty"`
+	SANIP              []string            `json:"san_ip,omitempty"`
+	CertPEM            string              `json:"cert_pem,omitempty"`
+	NotBefore          string              `json:"not_before,omitempty"`
+	NotAfter           string              `json:"not_after"`
+	PinSHA256          string              `json:"pin_sha256"`  // leaf DER SHA-256（hex），链式代理自动 pin
+	SelfSigned         bool                `json:"self_signed"` // 面板一键生成的自签证书
+	CAID               *uint64             `json:"ca_id,omitempty"`
+	CAName             string              `json:"ca_name,omitempty"`
+	KeyType            string              `json:"key_type,omitempty"`
+	SignatureAlgorithm string              `json:"signature_algorithm,omitempty"`
+	SerialNumber       string              `json:"serial_number,omitempty"`
+	IssuerCN           string              `json:"issuer_cn,omitempty"`
+	IssuerO            string              `json:"issuer_o,omitempty"`
+	Chain              []certChainItemView `json:"chain,omitempty"`
+	Remark             string              `json:"remark"`
+	Refs               []certRefView       `json:"refs"` // 引用该证书的入站（服务器/标签）
+	CreatedAt          string              `json:"created_at"`
 }
 
 func toCertView(c *models.Cert) certView {
-	return certView{
+	v := certView{
 		ID:         c.ID,
 		Domain:     c.Domain,
+		CertPEM:    c.CertPEM,
 		NotAfter:   c.NotAfter.Format("2006-01-02 15:04"),
 		PinSHA256:  c.PinSHA256,
 		SelfSigned: c.SelfSigned,
@@ -52,11 +74,41 @@ func toCertView(c *models.Cert) certView {
 		Remark:     c.Remark,
 		CreatedAt:  c.CreatedAt.Format("2006-01-02 15:04"),
 	}
+	if details, err := certutil.InspectCertChain(c.CertPEM); err == nil && details != nil {
+		v.CommonName = details.CommonName
+		v.SANDNS = details.SANDNS
+		v.SANIP = details.SANIP
+		v.SignatureAlgorithm = details.SignatureAlgorithm
+		v.SerialNumber = details.SerialNumber
+		v.IssuerCN = details.IssuerCN
+		v.IssuerO = details.IssuerO
+		if !details.NotBefore.IsZero() {
+			v.NotBefore = details.NotBefore.Format("2006-01-02 15:04")
+		}
+		if v.KeyType == "" {
+			v.KeyType = details.KeyType
+		}
+		if len(details.Chain) > 0 {
+			v.Chain = make([]certChainItemView, 0, len(details.Chain))
+			for _, item := range details.Chain {
+				v.Chain = append(v.Chain, certChainItemView{
+					CommonName:   item.CommonName,
+					Organization: item.Organization,
+					IssuerCN:     item.IssuerCN,
+					KeyType:      item.KeyType,
+					NotBefore:    item.NotBefore.Format("2006-01-02 15:04"),
+					NotAfter:     item.NotAfter.Format("2006-01-02 15:04"),
+					IsCA:         item.IsCA,
+				})
+			}
+		}
+	}
+	return v
 }
 
-// certForm 证书创建/更新表单。
+// certForm 证书创建表单（Domain 选填：留空时自动从叶子证书 CN/SAN 提取）。
 type certForm struct {
-	Domain  string `json:"domain" binding:"required,max=128"`
+	Domain  string `json:"domain" binding:"max=128"`
 	CertPEM string `json:"cert_pem" binding:"required"`
 	KeyPEM  string `json:"key_pem" binding:"required"`
 	Remark  string `json:"remark"`
@@ -129,38 +181,54 @@ func (d *Deps) AdminCerts(c *gin.Context) {
 	util.OK(c, gin.H{"items": items})
 }
 
-// AdminCreateCert POST /api/v1/admin/certs —— 上传证书：校验 PEM 匹配 + 提取 NotAfter，
+// AdminCreateCert POST /api/v1/admin/certs —— 上传证书：校验 PEM 匹配 + 自动提取 CN/SAN 与算法，
 // 保存后推送到引用该证书的节点（push_cert）。
 func (d *Deps) AdminCreateCert(c *gin.Context) {
 	var req certForm
 	if !util.BindJSON(c, &req) {
 		return
 	}
-	if !tlscert.DomainRe.MatchString(req.Domain) {
-		util.BadRequest(c, "域名格式无效（仅允许字母数字 . -）")
+	certPEM := strings.TrimSpace(req.CertPEM)
+	keyPEM := strings.TrimSpace(req.KeyPEM)
+
+	domain := strings.TrimSpace(req.Domain)
+	if domain == "" {
+		extracted, err := certutil.ExtractPrimaryDomain(certPEM)
+		if err != nil {
+			util.BadRequest(c, err.Error())
+			return
+		}
+		domain = extracted
+	}
+	if !tlscert.DomainRe.MatchString(domain) || strings.Contains(domain, "..") {
+		util.BadRequest(c, "域名格式无效（仅允许字母数字 . - 及前导 *.）")
 		return
 	}
-	notAfter, err := tlscert.NotAfter(req.CertPEM)
+	notAfter, err := tlscert.NotAfter(certPEM)
 	if err != nil {
 		util.BadRequest(c, "证书解析失败: "+err.Error())
 		return
 	}
-	if err := tlscert.ValidatePair(req.CertPEM, req.KeyPEM); err != nil {
+	if err := tlscert.ValidatePair(certPEM, keyPEM); err != nil {
 		util.BadRequest(c, err.Error())
 		return
 	}
-	if err := certutil.ValidateServerCert(req.CertPEM, req.Domain); err != nil {
+	if err := certutil.ValidateServerCert(certPEM, domain); err != nil {
 		util.BadRequest(c, err.Error())
 		return
 	}
-	pin, err := tlscert.PinSHA256Hex(req.CertPEM)
+	pin, err := tlscert.PinSHA256Hex(certPEM)
 	if err != nil {
 		util.BadRequest(c, "pin 计算失败: "+err.Error())
 		return
 	}
+	keyType := ""
+	if details, err := certutil.InspectCertChain(certPEM); err == nil && details != nil {
+		keyType = details.KeyType
+	}
 	cert := models.Cert{
-		Domain: req.Domain, CertPEM: req.CertPEM, KeyPEM: req.KeyPEM,
-		NotAfter: notAfter, PinSHA256: pin, Remark: req.Remark,
+		Domain: domain, CertPEM: certPEM, KeyPEM: keyPEM,
+		NotAfter: notAfter, PinSHA256: pin, KeyType: keyType, Remark: strings.TrimSpace(req.Remark),
 	}
 	if err := d.DB.Create(&cert).Error; err != nil {
 		util.ServerError(c, "创建失败")
@@ -186,8 +254,8 @@ func (d *Deps) AdminGenerateSelfSignedCert(c *gin.Context) {
 		return
 	}
 	domain := strings.TrimSpace(req.Domain)
-	if !tlscert.DomainRe.MatchString(domain) {
-		util.BadRequest(c, "域名格式无效（仅允许字母数字 . -）")
+	if !tlscert.DomainRe.MatchString(domain) || strings.Contains(domain, "..") {
+		util.BadRequest(c, "域名格式无效（仅允许字母数字 . - 及前导 *.）")
 		return
 	}
 	genRes, err := certutil.GenerateCustomSelfSigned(certutil.SelfSignedRequest{
@@ -214,10 +282,6 @@ func (d *Deps) AdminGenerateSelfSignedCert(c *gin.Context) {
 		Remark:     req.Remark,
 	}
 	if err := d.DB.Create(&cert).Error; err != nil {
-		if db.IsUniqueViolation(err, "certs.domain") {
-			util.BadRequest(c, "该域名证书已存在")
-			return
-		}
 		util.ServerError(c, "创建失败")
 		return
 	}
@@ -225,7 +289,7 @@ func (d *Deps) AdminGenerateSelfSignedCert(c *gin.Context) {
 	util.OK(c, gin.H{"cert": toCertView(&cert)})
 }
 
-// AdminUpdateCert PUT /api/v1/admin/certs/:id —— 更新备注或换证（重传 PEM 时重新校验并推送）。
+// AdminUpdateCert PUT /api/v1/admin/certs/:id —— 仅更新证书备注（证书本身不可变，到期换证请上传/签发新证并切换入站绑定）。
 func (d *Deps) AdminUpdateCert(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -238,178 +302,19 @@ func (d *Deps) AdminUpdateCert(c *gin.Context) {
 		return
 	}
 	var req struct {
-		CertPEM *string `json:"cert_pem"`
-		KeyPEM  *string `json:"key_pem"`
-		Remark  *string `json:"remark"`
+		Remark *string `json:"remark"`
 	}
 	if !util.BindJSON(c, &req) {
 		return
 	}
-	updates := map[string]any{}
 	if req.Remark != nil {
-		updates["remark"] = *req.Remark
-	}
-	// 换证：cert/key 必须成对提供，重新校验 + 更新 NotAfter + 推送
-	if (req.CertPEM != nil) != (req.KeyPEM != nil) {
-		util.BadRequest(c, "换证需同时提供 cert_pem 与 key_pem")
-		return
-	}
-	if req.CertPEM != nil {
-		notAfter, err := tlscert.NotAfter(*req.CertPEM)
-		if err != nil {
-			util.BadRequest(c, "证书解析失败: "+err.Error())
-			return
-		}
-		if err := tlscert.ValidatePair(*req.CertPEM, *req.KeyPEM); err != nil {
-			util.BadRequest(c, err.Error())
-			return
-		}
-		if err := certutil.ValidateServerCert(*req.CertPEM, cert.Domain); err != nil {
-			util.BadRequest(c, err.Error())
-			return
-		}
-		pin, err := tlscert.PinSHA256Hex(*req.CertPEM)
-		if err != nil {
-			util.BadRequest(c, "pin 计算失败: "+err.Error())
-			return
-		}
-		updates["cert_pem"] = *req.CertPEM
-		updates["key_pem"] = *req.KeyPEM
-		updates["not_after"] = notAfter
-		updates["pin_sha256"] = pin
-		updates["self_signed"] = false // 手工换证后不再是面板生成的自签证书
-		// 换证后旧 CA 关系不再可信（新证书未必由同一 CA 签发；ca_id 在库内无法验证）。
-		// 保留会让机间出站继续按旧 CA 做校验（disableSystemRoot=true 时没有回退），因此清空，
-		// 由管理员重新上传/重签时显式恢复。受影响出站在下方 reenqueue 重推。
-		updates["ca_id"] = nil
-	}
-	if len(updates) > 0 {
-		if err := d.DB.Model(&cert).Updates(updates).Error; err != nil {
+		trimmed := strings.TrimSpace(*req.Remark)
+		if err := d.DB.Model(&cert).Update("remark", trimmed).Error; err != nil {
 			util.ServerError(c, "更新失败")
 			return
 		}
-		d.DB.First(&cert, id)
-		d.pushCertToUsers(&cert)
-		if req.CertPEM != nil {
-			// 换证联动：pin 变化 → 引用该证书入站的中转出站配置必须重推（pin 注入在出站侧）
-			d.reenqueueRelayConfigsForCert(cert.ID)
-		}
+		cert.Remark = trimmed
 	}
-	util.OK(c, gin.H{"cert": toCertView(&cert)})
-}
-
-// certSANs 读取证书里的 SAN（DNS / IP），重签时原样复用。
-// 解析失败返回空：重签退化为「仅 CN」而不是直接失败（与旧行为一致）。
-func certSANs(certPEM string) (dnsNames []string, ipStrings []string) {
-	c, err := certutil.ParseCertificate(certPEM)
-	if err != nil {
-		return nil, nil
-	}
-	for _, n := range c.DNSNames {
-		if n != "" {
-			dnsNames = append(dnsNames, n)
-		}
-	}
-	for _, ip := range c.IPAddresses {
-		ipStrings = append(ipStrings, ip.String())
-	}
-	return dnsNames, ipStrings
-}
-
-// AdminReissueCert POST /api/v1/admin/certs/:id/reissue —— 证书一键重签 / 续期
-func (d *Deps) AdminReissueCert(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		util.BadRequest(c, "无效的 ID")
-		return
-	}
-	var cert models.Cert
-	if err := d.DB.First(&cert, id).Error; err != nil {
-		util.Fail(c, 404, "证书不存在")
-		return
-	}
-
-	var req struct {
-		ValidDays int `json:"valid_days"`
-	}
-	_ = c.ShouldBindJSON(&req)
-
-	// 重签沿用原证书的 SAN（多域名 / IP 证书续期后不能退化成单域名）。
-	sanDNS, sanIP := certSANs(cert.CertPEM)
-
-	// 若存量证书使用已废除算法（如 ecdsa_p256 / ed25519），重签时自动升级到默认算法（ecdsa_p384）。
-	reissueKeyType := cert.KeyType
-	if !certutil.IsSupportedGenKeyType(reissueKeyType) {
-		reissueKeyType = certutil.DefaultKeyType
-	}
-
-	if cert.CAID != nil && *cert.CAID != 0 {
-		var ca models.CACert
-		if err := d.DB.First(&ca, *cert.CAID).Error; err != nil {
-			util.BadRequest(c, "关联的 CA 根证书已不存在")
-			return
-		}
-		if !ca.HasKey || ca.CAKeyPEM == "" {
-			util.BadRequest(c, "关联的 CA 不持有私钥，无法重签")
-			return
-		}
-		days := req.ValidDays
-		if days <= 0 {
-			days = 365
-		}
-		signRes, err := certutil.SignServerCert(ca.CACertPEM, ca.CAKeyPEM, certutil.CertSignRequest{
-			CommonName: cert.Domain,
-			SANDNS:     sanDNS,
-			SANIP:      sanIP,
-			KeyType:    reissueKeyType,
-			ValidDays:  days,
-		})
-		if err != nil {
-			util.BadRequest(c, "重签证书失败: "+err.Error())
-			return
-		}
-		cert.CertPEM = signRes.FullchainPEM
-		cert.KeyPEM = signRes.KeyPEM
-		cert.NotAfter = signRes.NotAfter
-		cert.PinSHA256 = signRes.PinSHA256
-		cert.KeyType = signRes.KeyType
-		if err := d.DB.Save(&cert).Error; err != nil {
-			util.ServerError(c, "保存证书失败")
-			return
-		}
-	} else if cert.SelfSigned {
-		days := req.ValidDays
-		if days <= 0 {
-			days = 3650
-		}
-		selfRes, err := certutil.GenerateCustomSelfSigned(certutil.SelfSignedRequest{
-			CommonName: cert.Domain,
-			SANDNS:     sanDNS,
-			SANIP:      sanIP,
-			KeyType:    reissueKeyType,
-			ValidDays:  days,
-		})
-		if err != nil {
-			util.BadRequest(c, "重新生成自签证书失败: "+err.Error())
-			return
-		}
-		cert.CertPEM = selfRes.FullchainPEM
-		cert.KeyPEM = selfRes.KeyPEM
-		cert.NotAfter = selfRes.NotAfter
-		cert.PinSHA256 = selfRes.PinSHA256
-		cert.KeyType = selfRes.KeyType
-		if err := d.DB.Save(&cert).Error; err != nil {
-			util.ServerError(c, "保存证书失败")
-			return
-		}
-	} else {
-		util.BadRequest(c, "外部导入的证书请使用「上传换证」功能更新")
-		return
-	}
-
-	d.pushCertToUsers(&cert)
-	d.reenqueueRelayConfigsForCert(cert.ID)
-
 	view := toCertView(&cert)
 	if cert.CAID != nil {
 		var ca models.CACert
@@ -420,31 +325,7 @@ func (d *Deps) AdminReissueCert(c *gin.Context) {
 	util.OK(c, gin.H{"cert": view})
 }
 
-// reenqueueRelayConfigsForCert 换证/重签后重推中转配置：
-// 找到引用该证书的入站 → 找出所有 InboundRef 指向这些入站的出站所在服务器 → 重新生成并推送。
-// 落地节点自身无需重推配置（证书路径不变，push_cert 已更新文件内容，xray 热重载）。
-func (d *Deps) reenqueueRelayConfigsForCert(certID uint64) {
-	var inbounds []models.Inbound
-	if err := d.DB.Select("id").Where("cert_id = ?", certID).Find(&inbounds).Error; err != nil || len(inbounds) == 0 {
-		return
-	}
-	inboundIDs := make([]uint64, 0, len(inbounds))
-	for _, inb := range inbounds {
-		inboundIDs = append(inboundIDs, inb.ID)
-	}
-	var relayOutbounds []models.ServerOutbound
-	if err := d.DB.Select("server_id").Distinct("server_id").
-		Where("inbound_ref IN ?", inboundIDs).Find(&relayOutbounds).Error; err != nil {
-		return
-	}
-	for _, ob := range relayOutbounds {
-		if err := d.enqueueConfig(ob.ServerID); err != nil {
-			log.Printf("certs: 换证联动重推服务器 %d 配置失败: %v", ob.ServerID, err)
-		}
-	}
-}
-
-// AdminDeleteCert DELETE /api/v1/admin/certs/:id —— 有入站引用时拒绝。
+// AdminDeleteCert DELETE /api/v1/admin/certs/:id —— 有入站引用时拒绝（仅 0 引用可删）。
 func (d *Deps) AdminDeleteCert(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -503,7 +384,7 @@ func (d *Deps) pushCertToServer(serverID, certID uint64) error {
 		return fmt.Errorf("证书 %d 不存在: %w", certID, err)
 	}
 	res, err := d.Hub.Ask(serverID, protocol.MsgPushCert,
-		protocol.PushCertPayload{Domain: cert.Domain, CertPEM: cert.CertPEM, KeyPEM: cert.KeyPEM},
+		protocol.PushCertPayload{Domain: contracts.CertStorageKey(cert.ID), CertPEM: cert.CertPEM, KeyPEM: cert.KeyPEM},
 		nodegate.AskTimeout)
 	if err != nil {
 		d.markPendingCert(serverID, certID)
@@ -574,19 +455,22 @@ func (d *Deps) ReconcileServerCerts(serverID uint64) {
 	d.SyncServerCerts(serverID)
 }
 
-// serverCertDomains 该服务器入站引用的证书域名全集（含禁用入站：文件保留，重新启用时无需再推）。
+// serverCertDomains 该服务器入站引用的证书落盘目录键全集（含禁用入站：文件保留，重新启用时无需再推）。
 func (d *Deps) serverCertDomains(serverID uint64) []string {
 	var certIDs []uint64
 	if err := d.DB.Model(&models.Inbound{}).
 		Where("server_id = ? AND cert_id IS NOT NULL", serverID).
+		Distinct("cert_id").
 		Pluck("cert_id", &certIDs).Error; err != nil || len(certIDs) == 0 {
 		return nil
 	}
-	var domains []string
-	if err := d.DB.Model(&models.Cert{}).Where("id IN ?", certIDs).Pluck("domain", &domains).Error; err != nil {
-		return nil
+	keys := make([]string, 0, len(certIDs))
+	for _, id := range certIDs {
+		if id != 0 {
+			keys = append(keys, contracts.CertStorageKey(id))
+		}
 	}
-	return domains
+	return keys
 }
 
 // SyncServerCerts 让节点上的托管证书目录与当前引用集合对齐（GC 解绑/删除后的遗留目录）。

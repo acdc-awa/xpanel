@@ -35,8 +35,7 @@
         "tlsSettings": {
           "alpn": [
             "h3"
-          ],
-          "serverName": "hy.example.com"
+          ]
         }
       },
       "tag": "hy2-partial"

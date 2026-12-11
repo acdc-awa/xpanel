@@ -483,6 +483,16 @@ export interface CertRef {
   inbound_tag: string
 }
 
+export interface CertChainItem {
+  common_name: string
+  organization?: string
+  issuer_cn?: string
+  key_type?: string
+  not_before?: string
+  not_after?: string
+  is_ca: boolean
+}
+
 export interface CACertItem {
   id: number
   name: string
@@ -491,8 +501,14 @@ export interface CACertItem {
   country: string
   ca_cert_pem: string
   has_key: boolean
+  not_before?: string
   not_after: string
   key_type: string
+  signature_algorithm?: string
+  serial_number?: string
+  issuer_cn?: string
+  issuer_o?: string
+  chain?: CertChainItem[]
   remark: string
   issued_count: number
   created_at: string
@@ -501,12 +517,22 @@ export interface CACertItem {
 export interface CertItem {
   id: number
   domain: string
+  common_name?: string
+  san_dns?: string[]
+  san_ip?: string[]
+  cert_pem?: string
+  not_before?: string
   not_after: string
   pin_sha256: string // leaf DER SHA-256（hex），链式代理 TLS 中转出站自动 pin
   self_signed: boolean // 面板一键生成的自签证书
   ca_id?: number
   ca_name?: string
   key_type?: string
+  signature_algorithm?: string
+  serial_number?: string
+  issuer_cn?: string
+  issuer_o?: string
+  chain?: CertChainItem[]
   remark: string
   refs: CertRef[] // 引用该证书的入站位置（服务器/入站标签）
   created_at: string
