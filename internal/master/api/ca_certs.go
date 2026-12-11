@@ -60,7 +60,7 @@ type generateCACertForm struct {
 	CommonName   string `json:"common_name"`
 	Organization string `json:"organization"`
 	Country      string `json:"country"`
-	KeyType      string `json:"key_type"`   // 默认 ecdsa_p256
+	KeyType      string `json:"key_type"`   // 默认 ecdsa_p384
 	ValidDays    int    `json:"valid_days"` // 默认 3650
 	Remark       string `json:"remark"`
 }
@@ -72,7 +72,7 @@ type issueCertFromCAForm struct {
 	SANIP        []string `json:"san_ip"`
 	Organization string   `json:"organization"`
 	Country      string   `json:"country"`
-	KeyType      string   `json:"key_type"`   // 默认 ecdsa_p256
+	KeyType      string   `json:"key_type"`   // 默认 ecdsa_p384
 	ValidDays    int      `json:"valid_days"` // 默认 365
 	Remark       string   `json:"remark"`
 }

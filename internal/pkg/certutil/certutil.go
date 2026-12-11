@@ -22,21 +22,36 @@ import (
 	"github.com/acdc-awa/xpanel-node/pkg/tlscert"
 )
 
-// 支持的密钥类型常量
+// 支持生成的密钥类型常量（ECDSA P-256 与 Ed25519 已废除，不再允许用于生成新证书）
 const (
-	KeyTypeECDSAP256 = "ecdsa_p256"
 	KeyTypeECDSAP384 = "ecdsa_p384"
 	KeyTypeRSA2048   = "rsa_2048"
 	KeyTypeRSA4096   = "rsa_4096"
+
+	// DefaultKeyType 面板生成证书时的默认密钥算法
+	DefaultKeyType = KeyTypeECDSAP384
+
+	// 以下算法已废除，仅保留用于 DetectKeyType 识别外部导入的已有证书
+	KeyTypeECDSAP256 = "ecdsa_p256"
 	KeyTypeEd25519   = "ed25519"
 )
+
+// IsSupportedGenKeyType 判断密钥类型是否允许用于生成新证书。
+func IsSupportedGenKeyType(keyType string) bool {
+	switch strings.ToLower(strings.TrimSpace(keyType)) {
+	case KeyTypeECDSAP384, KeyTypeRSA2048, KeyTypeRSA4096:
+		return true
+	default:
+		return false
+	}
+}
 
 // CAGenRequest 生成根 CA 请求
 type CAGenRequest struct {
 	CommonName   string `json:"common_name"`
 	Organization string `json:"organization"`
 	Country      string `json:"country"`
-	KeyType      string `json:"key_type"`   // 默认 ecdsa_p256
+	KeyType      string `json:"key_type"`   // 默认 ecdsa_p384
 	ValidDays    int    `json:"valid_days"` // 默认 3650 (10年)
 }
 
@@ -58,7 +73,7 @@ type CertSignRequest struct {
 	SANIP        []string `json:"san_ip"`  // IPAddresses
 	Organization string   `json:"organization"`
 	Country      string   `json:"country"`
-	KeyType      string   `json:"key_type"`   // 默认 ecdsa_p256
+	KeyType      string   `json:"key_type"`   // 默认 ecdsa_p384
 	ValidDays    int      `json:"valid_days"` // 默认 365
 }
 
@@ -79,7 +94,7 @@ type SelfSignedRequest struct {
 	SANIP        []string `json:"san_ip"`
 	Organization string   `json:"organization"`
 	Country      string   `json:"country"`
-	KeyType      string   `json:"key_type"`   // 默认 ecdsa_p256
+	KeyType      string   `json:"key_type"`   // 默认 ecdsa_p384
 	ValidDays    int      `json:"valid_days"` // 默认 3650
 }
 
@@ -97,15 +112,9 @@ type CAInfo struct {
 func generateKeyPair(keyType string) (crypto.PrivateKey, crypto.PublicKey, string, error) {
 	norm := strings.ToLower(strings.TrimSpace(keyType))
 	if norm == "" {
-		norm = KeyTypeECDSAP256
+		norm = DefaultKeyType
 	}
 	switch norm {
-	case KeyTypeECDSAP256:
-		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			return nil, nil, "", err
-		}
-		return k, &k.PublicKey, KeyTypeECDSAP256, nil
 	case KeyTypeECDSAP384:
 		k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 		if err != nil {
@@ -124,12 +133,8 @@ func generateKeyPair(keyType string) (crypto.PrivateKey, crypto.PublicKey, strin
 			return nil, nil, "", err
 		}
 		return k, &k.PublicKey, KeyTypeRSA4096, nil
-	case KeyTypeEd25519:
-		pub, priv, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			return nil, nil, "", err
-		}
-		return priv, pub, KeyTypeEd25519, nil
+	case KeyTypeECDSAP256, KeyTypeEd25519:
+		return nil, nil, "", fmt.Errorf("密钥算法 %s 已废除，请改用 ECDSA P-384 或 RSA", keyType)
 	default:
 		return nil, nil, "", fmt.Errorf("不支持的密钥类型: %s", keyType)
 	}

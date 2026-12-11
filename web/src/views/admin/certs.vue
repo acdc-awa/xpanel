@@ -49,11 +49,9 @@ const certTabs = [
 
 // ===== 密钥算法选项 =====
 const keyTypeOptions = [
-  { label: 'ECDSA P-256 (推荐，现代高效)', value: 'ecdsa_p256' },
-  { label: 'ECDSA P-384 (高强度椭圆曲线)', value: 'ecdsa_p384' },
+  { label: 'ECDSA P-384 (推荐，高强度椭圆曲线)', value: 'ecdsa_p384' },
   { label: 'RSA 2048 (传统高兼容)', value: 'rsa_2048' },
   { label: 'RSA 4096 (高强度 RSA)', value: 'rsa_4096' },
-  { label: 'Ed25519 (轻量高速)', value: 'ed25519' },
 ]
 
 // ================= TLS 服务端证书 =================
@@ -169,7 +167,7 @@ const ssForm = reactive({
   san_ip: '',
   organization: '',
   country: '',
-  key_type: 'ecdsa_p256',
+  key_type: 'ecdsa_p384',
   valid_days: 3650,
   remark: '',
 })
@@ -187,7 +185,7 @@ function openSelfSigned() {
   ssForm.san_ip = ''
   ssForm.organization = 'xray-panel relay'
   ssForm.country = ''
-  ssForm.key_type = 'ecdsa_p256'
+  ssForm.key_type = 'ecdsa_p384'
   ssForm.valid_days = 3650
   ssForm.remark = ''
   ssOpen.value = true
@@ -234,7 +232,7 @@ const issueForm = reactive({
   san_ip: '',
   organization: '',
   country: '',
-  key_type: 'ecdsa_p256',
+  key_type: 'ecdsa_p384',
   valid_days: 365,
   remark: '',
 })
@@ -252,7 +250,7 @@ function openIssue(preselectedCaId = 0) {
   issueForm.san_ip = ''
   issueForm.organization = ''
   issueForm.country = ''
-  issueForm.key_type = 'ecdsa_p256'
+  issueForm.key_type = 'ecdsa_p384'
   issueForm.valid_days = 365
   issueForm.remark = ''
   issueOpen.value = true
@@ -302,7 +300,7 @@ const genCAForm = reactive({
   common_name: '',
   organization: '',
   country: '',
-  key_type: 'ecdsa_p256',
+  key_type: 'ecdsa_p384',
   valid_days: 3650,
   remark: '',
 })
@@ -312,7 +310,7 @@ function openGenerateCA() {
   genCAForm.common_name = ''
   genCAForm.organization = 'Internal Security CA'
   genCAForm.country = 'CN'
-  genCAForm.key_type = 'ecdsa_p256'
+  genCAForm.key_type = 'ecdsa_p384'
   genCAForm.valid_days = 3650
   genCAForm.remark = ''
   genCAOpen.value = true

@@ -24,7 +24,7 @@ func TestAdminCACertLifecycle(t *testing.T) {
 		CommonName:   "Test Root CA",
 		Organization: "Test Org",
 		Country:      "CN",
-		KeyType:      "ecdsa_p256",
+		KeyType:      "ecdsa_p384",
 		ValidDays:    365,
 		Remark:       "自动化测试 CA",
 	}
@@ -59,7 +59,7 @@ func TestAdminCACertLifecycle(t *testing.T) {
 		SANDNS:       []string{"relay.example.com", "*.relay.example.com"},
 		SANIP:        []string{"127.0.0.1"},
 		Organization: "Relay Node",
-		KeyType:      "ecdsa_p256",
+		KeyType:      "ecdsa_p384",
 		ValidDays:    90,
 		Remark:       "中转落地证书",
 	}
@@ -153,7 +153,7 @@ func TestAdminCreateCACert_PureVerifyMode(t *testing.T) {
 	// 先在内存里生成一个纯 CA，仅导入其公钥
 	caGen, err := certutil.GenerateCA(certutil.CAGenRequest{
 		CommonName: "Third-party CA",
-		KeyType:    "ecdsa_p256",
+		KeyType:    "ecdsa_p384",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +207,7 @@ func TestAdminReissueCertPreservesSANs(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	caRes, err := certutil.GenerateCA(certutil.CAGenRequest{
-		CommonName: "SAN Test CA", KeyType: "ecdsa_p256", ValidDays: 365,
+		CommonName: "SAN Test CA", KeyType: "ecdsa_p384", ValidDays: 365,
 	})
 	if err != nil {
 		t.Fatalf("generate CA: %v", err)
@@ -223,7 +223,7 @@ func TestAdminReissueCertPreservesSANs(t *testing.T) {
 		CommonName: "main.example.com",
 		SANDNS:     []string{"main.example.com", "*.example.com"},
 		SANIP:      []string{"10.0.0.8"},
-		KeyType:    "ecdsa_p256",
+		KeyType:    "ecdsa_p384",
 		ValidDays:  30,
 	})
 	if err != nil {
@@ -278,7 +278,7 @@ func TestAdminUpdateCertClearsCAID(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	caRes, err := certutil.GenerateCA(certutil.CAGenRequest{
-		CommonName: "Clear CA", KeyType: "ecdsa_p256", ValidDays: 365,
+		CommonName: "Clear CA", KeyType: "ecdsa_p384", ValidDays: 365,
 	})
 	if err != nil {
 		t.Fatalf("generate CA: %v", err)
@@ -289,7 +289,7 @@ func TestAdminUpdateCertClearsCAID(t *testing.T) {
 	}
 	db.Create(&ca)
 	signRes, err := certutil.SignServerCert(ca.CACertPEM, ca.CAKeyPEM, certutil.CertSignRequest{
-		CommonName: "old.example.com", KeyType: "ecdsa_p256", ValidDays: 30,
+		CommonName: "old.example.com", KeyType: "ecdsa_p384", ValidDays: 30,
 	})
 	if err != nil {
 		t.Fatalf("sign: %v", err)
@@ -302,7 +302,7 @@ func TestAdminUpdateCertClearsCAID(t *testing.T) {
 
 	// 换证：上传一张同域名的新证书。
 	newCert, err := certutil.GenerateCustomSelfSigned(certutil.SelfSignedRequest{
-		CommonName: "old.example.com", KeyType: "ecdsa_p256", ValidDays: 90,
+		CommonName: "old.example.com", KeyType: "ecdsa_p384", ValidDays: 90,
 	})
 	if err != nil {
 		t.Fatalf("generate new cert: %v", err)

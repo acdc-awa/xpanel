@@ -17,7 +17,7 @@ type CACert struct {
 	CAKeyPEM     string    `gorm:"type:text" json:"-"`                   // CA 私钥 PEM（json:"-" 防泄露）
 	HasKey       bool      `gorm:"default:false" json:"has_key"`         // 是否持有私钥（可签发）
 	NotAfter     time.Time `json:"not_after"`
-	KeyType      string    `gorm:"size:32" json:"key_type"`              // ecdsa_p256, rsa_2048, etc.
+	KeyType      string    `gorm:"size:32" json:"key_type"`              // ecdsa_p384, rsa_2048, rsa_4096, etc.
 	Remark       string    `gorm:"size:255" json:"remark"`
 	CreatedAt    time.Time `json:"created_at"`
 }

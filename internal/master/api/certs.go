@@ -337,6 +337,12 @@ func (d *Deps) AdminReissueCert(c *gin.Context) {
 	// 重签沿用原证书的 SAN（多域名 / IP 证书续期后不能退化成单域名）。
 	sanDNS, sanIP := certSANs(cert.CertPEM)
 
+	// 若存量证书使用已废除算法（如 ecdsa_p256 / ed25519），重签时自动升级到默认算法（ecdsa_p384）。
+	reissueKeyType := cert.KeyType
+	if !certutil.IsSupportedGenKeyType(reissueKeyType) {
+		reissueKeyType = certutil.DefaultKeyType
+	}
+
 	if cert.CAID != nil && *cert.CAID != 0 {
 		var ca models.CACert
 		if err := d.DB.First(&ca, *cert.CAID).Error; err != nil {
@@ -355,7 +361,7 @@ func (d *Deps) AdminReissueCert(c *gin.Context) {
 			CommonName: cert.Domain,
 			SANDNS:     sanDNS,
 			SANIP:      sanIP,
-			KeyType:    cert.KeyType,
+			KeyType:    reissueKeyType,
 			ValidDays:  days,
 		})
 		if err != nil {
@@ -366,6 +372,7 @@ func (d *Deps) AdminReissueCert(c *gin.Context) {
 		cert.KeyPEM = signRes.KeyPEM
 		cert.NotAfter = signRes.NotAfter
 		cert.PinSHA256 = signRes.PinSHA256
+		cert.KeyType = signRes.KeyType
 		if err := d.DB.Save(&cert).Error; err != nil {
 			util.ServerError(c, "保存证书失败")
 			return
@@ -379,7 +386,7 @@ func (d *Deps) AdminReissueCert(c *gin.Context) {
 			CommonName: cert.Domain,
 			SANDNS:     sanDNS,
 			SANIP:      sanIP,
-			KeyType:    cert.KeyType,
+			KeyType:    reissueKeyType,
 			ValidDays:  days,
 		})
 		if err != nil {
@@ -390,6 +397,7 @@ func (d *Deps) AdminReissueCert(c *gin.Context) {
 		cert.KeyPEM = selfRes.KeyPEM
 		cert.NotAfter = selfRes.NotAfter
 		cert.PinSHA256 = selfRes.PinSHA256
+		cert.KeyType = selfRes.KeyType
 		if err := d.DB.Save(&cert).Error; err != nil {
 			util.ServerError(c, "保存证书失败")
 			return

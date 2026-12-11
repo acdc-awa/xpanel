@@ -18,10 +18,9 @@ import (
 
 func TestGenerateCA_AllKeyTypes(t *testing.T) {
 	keyTypes := []string{
-		KeyTypeECDSAP256,
 		KeyTypeECDSAP384,
 		KeyTypeRSA2048,
-		KeyTypeEd25519,
+		KeyTypeRSA4096,
 	}
 
 	for _, kt := range keyTypes {
@@ -69,13 +68,47 @@ func TestGenerateCA_AllKeyTypes(t *testing.T) {
 	}
 }
 
+func TestDeprecatedKeyTypesRejected(t *testing.T) {
+	// 空 KeyType 默认回落到 ECDSA P-384
+	defCA, err := GenerateCA(CAGenRequest{CommonName: "Default CA", ValidDays: 365})
+	if err != nil {
+		t.Fatalf("GenerateCA default failed: %v", err)
+	}
+	if defCA.KeyType != KeyTypeECDSAP384 {
+		t.Fatalf("default CA key type want %s, got %s", KeyTypeECDSAP384, defCA.KeyType)
+	}
+	defSS, err := GenerateCustomSelfSigned(SelfSignedRequest{CommonName: "default.local", ValidDays: 365})
+	if err != nil {
+		t.Fatalf("GenerateCustomSelfSigned default failed: %v", err)
+	}
+	if defSS.KeyType != KeyTypeECDSAP384 {
+		t.Fatalf("default self-signed key type want %s, got %s", KeyTypeECDSAP384, defSS.KeyType)
+	}
+
+	// 已废除的 ECDSA P-256 与 Ed25519 在所有生成路径均应被拒绝
+	for _, kt := range []string{KeyTypeECDSAP256, KeyTypeEd25519} {
+		if IsSupportedGenKeyType(kt) {
+			t.Errorf("IsSupportedGenKeyType(%q) should be false", kt)
+		}
+		if _, err := GenerateCA(CAGenRequest{CommonName: "Bad CA", KeyType: kt}); err == nil {
+			t.Errorf("GenerateCA(%s) should fail", kt)
+		}
+		if _, err := GenerateCustomSelfSigned(SelfSignedRequest{CommonName: "bad.local", KeyType: kt}); err == nil {
+			t.Errorf("GenerateCustomSelfSigned(%s) should fail", kt)
+		}
+		if _, err := SignServerCert(defCA.CertPEM, defCA.KeyPEM, CertSignRequest{CommonName: "bad.local", KeyType: kt}); err == nil {
+			t.Errorf("SignServerCert(%s) should fail", kt)
+		}
+	}
+}
+
 func TestSignServerCert_VerifyAgainstCA(t *testing.T) {
 	// 1. 生成 CA
 	ca, err := GenerateCA(CAGenRequest{
 		CommonName:   "Corp Root CA",
 		Organization: "Corp Inc",
 		Country:      "US",
-		KeyType:      KeyTypeECDSAP256,
+		KeyType:      KeyTypeECDSAP384,
 		ValidDays:    3650,
 	})
 	if err != nil {
@@ -89,7 +122,7 @@ func TestSignServerCert_VerifyAgainstCA(t *testing.T) {
 		SANIP:        []string{"192.168.1.100", "10.0.0.1"},
 		Organization: "Corp Nodes",
 		Country:      "US",
-		KeyType:      KeyTypeECDSAP256,
+		KeyType:      KeyTypeECDSAP384,
 		ValidDays:    180,
 	}
 
@@ -189,7 +222,7 @@ func TestGenerateCustomSelfSigned(t *testing.T) {
 func TestValidateCAPair_PublicKeyOnly(t *testing.T) {
 	ca, err := GenerateCA(CAGenRequest{
 		CommonName: "Public Only CA",
-		KeyType:    KeyTypeECDSAP256,
+		KeyType:    KeyTypeECDSAP384,
 	})
 	if err != nil {
 		t.Fatalf("GenerateCA failed: %v", err)
@@ -274,11 +307,11 @@ func TestSignServerCert_RejectsExpiredCA(t *testing.T) {
 
 // TestSignServerCert_RejectsMismatchedCAKey：证书与私钥不是一对时不能签发。
 func TestSignServerCert_RejectsMismatchedCAKey(t *testing.T) {
-	ca, err := GenerateCA(CAGenRequest{CommonName: "Pair CA", KeyType: KeyTypeECDSAP256})
+	ca, err := GenerateCA(CAGenRequest{CommonName: "Pair CA", KeyType: KeyTypeECDSAP384})
 	if err != nil {
 		t.Fatalf("GenerateCA: %v", err)
 	}
-	other, err := GenerateCA(CAGenRequest{CommonName: "Other CA", KeyType: KeyTypeECDSAP256})
+	other, err := GenerateCA(CAGenRequest{CommonName: "Other CA", KeyType: KeyTypeECDSAP384})
 	if err != nil {
 		t.Fatalf("GenerateCA: %v", err)
 	}
@@ -289,7 +322,7 @@ func TestSignServerCert_RejectsMismatchedCAKey(t *testing.T) {
 
 // TestValidateServerCert 覆盖下发前的语义闸门：SAN 覆盖、有效期、密钥强度。
 func TestValidateServerCert(t *testing.T) {
-	ca, err := GenerateCA(CAGenRequest{CommonName: "Validate CA", KeyType: KeyTypeECDSAP256})
+	ca, err := GenerateCA(CAGenRequest{CommonName: "Validate CA", KeyType: KeyTypeECDSAP384})
 	if err != nil {
 		t.Fatalf("GenerateCA: %v", err)
 	}

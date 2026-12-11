@@ -134,7 +134,7 @@ func TestAdminIssueCertFromCA_RejectsBadDomain(t *testing.T) {
 	deps, db := setupTestDeps(t)
 	gin.SetMode(gin.TestMode)
 
-	ca, err := certutil.GenerateCA(certutil.CAGenRequest{CommonName: "Issue CA", KeyType: certutil.KeyTypeECDSAP256})
+	ca, err := certutil.GenerateCA(certutil.CAGenRequest{CommonName: "Issue CA", KeyType: certutil.KeyTypeECDSAP384})
 	if err != nil {
 		t.Fatalf("GenerateCA: %v", err)
 	}
@@ -153,5 +153,68 @@ func TestAdminIssueCertFromCA_RejectsBadDomain(t *testing.T) {
 	deps.AdminIssueCertFromCA(c)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("非法域名应 400，got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+// TestAdminSelfSigned_RejectsDeprecatedKeyTypes：确认自签接口拒绝已废除算法，
+// 且存量旧算法证书重签时自动升级到 ecdsa_p384。
+func TestAdminSelfSigned_RejectsDeprecatedKeyTypes(t *testing.T) {
+	deps, db := setupTestDeps(t)
+	gin.SetMode(gin.TestMode)
+
+	for _, kt := range []string{certutil.KeyTypeECDSAP256, certutil.KeyTypeEd25519} {
+		body, _ := json.Marshal(map[string]any{
+			"domain":   "deprecated.example.com",
+			"key_type": kt,
+		})
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/certs/self-signed", bytes.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		deps.AdminGenerateSelfSignedCert(c)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("self-signed(%s) 应返回 400，got %d body=%s", kt, w.Code, w.Body.String())
+		}
+	}
+
+	// 模拟存量 ecdsa_p256 自签证书，点击重签应自动升级为 ecdsa_p384
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	now := time.Now()
+	certPEM, keyPEM := selfSignedForTest(t, key, []string{"legacy.example.com"}, now.Add(-time.Hour), now.Add(24*time.Hour))
+	legacy := models.Cert{
+		Domain:     "legacy.example.com",
+		CertPEM:    certPEM,
+		KeyPEM:     keyPEM,
+		NotAfter:   now.Add(24 * time.Hour),
+		SelfSigned: true,
+		KeyType:    certutil.KeyTypeECDSAP256,
+	}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatalf("create legacy cert: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "id", Value: "1"}}
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/certs/1/reissue", bytes.NewReader([]byte(`{"valid_days":90}`)))
+	c.Request.Header.Set("Content-Type", "application/json")
+	deps.AdminReissueCert(c)
+	if w.Code != http.StatusOK {
+		t.Fatalf("reissue legacy cert failed: %d body=%s", w.Code, w.Body.String())
+	}
+
+	var renewed models.Cert
+	if err := db.First(&renewed, legacy.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if renewed.KeyType != certutil.KeyTypeECDSAP384 {
+		t.Fatalf("reissue 后 KeyType 应升级为 %s，got %s", certutil.KeyTypeECDSAP384, renewed.KeyType)
+	}
+	parsed, err := certutil.ParseCertificate(renewed.CertPEM)
+	if err != nil {
+		t.Fatalf("ParseCertificate: %v", err)
+	}
+	if got := certutil.DetectKeyType(parsed.PublicKey); got != certutil.KeyTypeECDSAP384 {
+		t.Fatalf("重签后的证书公钥类型应为 %s，got %s", certutil.KeyTypeECDSAP384, got)
 	}
 }
