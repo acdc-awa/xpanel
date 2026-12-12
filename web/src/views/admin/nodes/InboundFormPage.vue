@@ -47,9 +47,15 @@ const saving = ref(false)
 const deleting = ref(false)
 
 const formServerId = ref(0)
+const serverSubmitted = ref(false)
 const formType = ref('user')
 const formCertId = ref(0)
 const inboundChange = ref<InboundEditorChangePayload | null>(null)
+const editorRef = ref<InstanceType<typeof InboundConfigEditor> | null>(null)
+
+const serverFieldError = computed(() =>
+  serverSubmitted.value && !formServerId.value ? '请选择所属服务器' : undefined,
+)
 
 const serverOptions = computed(() =>
   servers.value.map((s) => ({ label: `${s.name} (${s.host})`, value: s.id })),
@@ -142,6 +148,7 @@ watch(
 )
 
 async function handleSave() {
+  serverSubmitted.value = true
   const c = inboundChange.value
   if (!c) {
     toast.warning('请先在表单中编辑入站配置')
@@ -149,6 +156,12 @@ async function handleSave() {
   }
   if (!formServerId.value) {
     toast.warning('请选择所属服务器')
+    await editorRef.value?.validateForSubmit()
+    return
+  }
+  const ok = await editorRef.value?.validateForSubmit()
+  if (ok === false) {
+    toast.warning('请先补全漏填项或修正标红字段')
     return
   }
   if (!c.tag.trim()) {
@@ -247,7 +260,9 @@ async function handleDelete() {
         <CsContainer v-if="!isEdit" header="所属服务器">
           <CsFormField
             label="目标服务器"
+            required
             description="选择要承载该入站监听的服务器，托管证书列表将随之联动。"
+            :error-text="serverFieldError"
           >
             <CsSelect
               v-model="formServerId"
@@ -259,6 +274,7 @@ async function handleDelete() {
         </CsContainer>
 
         <InboundConfigEditor
+          ref="editorRef"
           :key="isEdit ? `edit-${inboundId}` : `create-${formServerId}`"
           :model-value="editorModel"
           :protocol="inbound?.protocol || 'vless'"

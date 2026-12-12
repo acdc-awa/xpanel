@@ -20,6 +20,7 @@ import {
   protocolDisplayName,
 } from '@/utils/protocol'
 import type { TunnelConfig } from '../types'
+import { useInboundValidation } from '../validation-context'
 
 const props = defineProps<{
   modelValue: TunnelConfig
@@ -32,6 +33,7 @@ const emit = defineEmits<{
 
 const candidateInbounds = ref<InboundItem[]>([])
 const serverMap = ref<Record<number, string>>({})
+const { fieldError, touchField } = useInboundValidation()
 
 // 草稿不是独立的模式：引用入站但未选择目标即草稿，画布上连接落地入站后自动补全。
 const targetModeOptions = [
@@ -222,15 +224,16 @@ const referenceHint = computed(() => {
       </div>
 
       <div v-else class="form-grid-2">
-        <CsFormItem label="目标地址">
+        <CsFormItem label="目标地址" required :error="fieldError('tunnel.target_address')">
           <CsInput
             :model-value="modelValue.target_address"
             placeholder="目标 IP 或域名"
             class="mono"
             @update:model-value="(v: string) => updateField('target_address', v)"
+            @blur="touchField('tunnel.target_address')"
           />
         </CsFormItem>
-        <CsFormItem label="目标端口">
+        <CsFormItem label="目标端口" required :error="fieldError('tunnel.target_port')">
           <CsInputNumber
             :model-value="modelValue.target_port || undefined"
             :min="1"
@@ -239,6 +242,7 @@ const referenceHint = computed(() => {
             style="width: 100%"
             class="mono"
             @update:model-value="(v: number | null) => updateField('target_port', Number(v || 0))"
+            @blur="touchField('tunnel.target_port')"
           />
         </CsFormItem>
       </div>

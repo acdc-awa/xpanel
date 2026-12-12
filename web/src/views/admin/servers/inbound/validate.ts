@@ -1,4 +1,5 @@
 import type { HysteriaConfig, QuicParamsFields, XhttpConfig } from './types'
+import type { FieldIssue } from './validation-context'
 
 // xray 的 Int32Range 只接受 "a-b" 字符串或整数；写成 {from,to} 对象会让整份配置
 // 反序列化失败（-test 报 Invalid integer range）。这里统一按字符串校验。
@@ -90,50 +91,69 @@ function bandwidthError(raw: string, label: string): string {
   return ''
 }
 
-export function validateXhttp(c: XhttpConfig): string[] {
-  const errs: string[] = []
-  const push = (m: string) => {
-    if (m) errs.push(m)
+export function validateXhttp(c: XhttpConfig): FieldIssue[] {
+  const issues: FieldIssue[] = []
+  const err = (field: string, message: string, kind: 'required' | 'format' = 'format') => {
+    if (message) issues.push({ field, tab: 'transport', severity: 'error', kind, message })
   }
-  push(rangeError(c.xPaddingBytes, 'XHTTP 填充区间', 1))
+
+  err('xhttp.xPaddingBytes', rangeError(c.xPaddingBytes, 'XHTTP 填充区间', 1))
   if (c.paddingObfsMode) {
-    if (!c.xPaddingBytes.trim()) errs.push('自定义填充规则已开启：必须填写填充长度区间（如 100-1000）')
-    if (!c.paddingKey.trim()) errs.push('自定义填充规则已开启：必须填写填充键名（如 x_padding）')
-    if (!c.paddingHeader.trim()) errs.push('自定义填充规则已开启：必须填写填充请求头（如 X-Padding）')
-    if (!c.paddingPlacement) errs.push('自定义填充规则已开启：必须选择填充位置')
-    if (!c.paddingMethod) errs.push('自定义填充规则已开启：必须选择填充生成方式')
+    if (!c.xPaddingBytes.trim()) {
+      err('xhttp.xPaddingBytes', '自定义填充规则已开启：必须填写填充长度区间（如 100-1000）', 'required')
+    }
+    if (!c.paddingKey.trim()) {
+      err('xhttp.paddingKey', '自定义填充规则已开启：必须填写填充键名（如 x_padding）', 'required')
+    }
+    if (!c.paddingHeader.trim()) {
+      err('xhttp.paddingHeader', '自定义填充规则已开启：必须填写填充请求头（如 X-Padding）', 'required')
+    }
+    if (!c.paddingPlacement) {
+      err('xhttp.paddingPlacement', '自定义填充规则已开启：必须选择填充位置', 'required')
+    }
+    if (!c.paddingMethod) {
+      err('xhttp.paddingMethod', '自定义填充规则已开启：必须选择填充生成方式', 'required')
+    }
   }
   if (c.sessionIDTable.trim()) {
-    push(rangeError(c.sessionIDLength, '会话 ID 长度', 1))
+    err('xhttp.sessionIDLength', rangeError(c.sessionIDLength, '会话 ID 长度', 1))
   }
-  push(rangeError(c.scStreamUpServerSecs, '上行流服务端保持时长', 0))
+  const streamUpSecs = (c.scStreamUpServerSecs || '').trim()
+  if (streamUpSecs && streamUpSecs !== '-1') {
+    err(
+      'xhttp.scStreamUpServerSecs',
+      rangeError(streamUpSecs, '上行流服务端保持时长', 0)
+        ? `上行流服务端保持时长：请填写 -1（关闭）、非负整数或 "最小-最大" 区间（0–${XRAY_INT32_MAX}）`
+        : '',
+    )
+  }
   if (c.serverMaxHeaderBytes !== undefined && c.serverMaxHeaderBytes !== null && c.serverMaxHeaderBytes < 0) {
-    errs.push('服务端最大请求头字节数不能为负数')
+    err('xhttp.serverMaxHeaderBytes', '服务端最大请求头字节数不能为负数')
   }
   if (c.scMaxBufferedPosts !== undefined && c.scMaxBufferedPosts !== null && c.scMaxBufferedPosts < 0) {
-    errs.push('服务端最大缓冲请求数不能为负数')
+    err('xhttp.scMaxBufferedPosts', '服务端最大缓冲请求数不能为负数')
   }
   // ---- 分模式参数（以下每条都对应 xray Build() 的硬校验，违反=整份配置被拒） ----
-  push(rangeError(c.scMaxEachPostBytes, '单 POST 最大字节', 1))
-  push(rangeError(c.scMinPostsIntervalMs, 'POST 最小间隔', 0))
-  push(rangeError(c.uplinkChunkSize, '上行分片大小', 64))
+  err('xhttp.scMaxEachPostBytes', rangeError(c.scMaxEachPostBytes, '单 POST 最大字节', 1))
+  err('xhttp.scMinPostsIntervalMs', rangeError(c.scMinPostsIntervalMs, 'POST 最小间隔', 0))
+  err('xhttp.uplinkChunkSize', rangeError(c.uplinkChunkSize, '上行分片大小', 64))
 
   const headerKeys = c.headers.map((h) => h.key.trim()).filter(Boolean)
   if (headerKeys.some((k) => k.toLowerCase() === 'host')) {
-    errs.push('请求头里不能包含 Host（大小写不敏感），Host 请填到独立的 Host 字段')
+    err('xhttp.headers', '请求头里不能包含 Host（大小写不敏感），Host 请填到独立的 Host 字段')
   }
   const dupHeader = headerKeys.find((k, i) => headerKeys.findIndex((x) => x.toLowerCase() === k.toLowerCase()) !== i)
-  if (dupHeader) errs.push(`请求头重复：${dupHeader}`)
+  if (dupHeader) err('xhttp.headers', `请求头重复：${dupHeader}`)
 
   const method = (c.uplinkHTTPMethod || '').trim().toUpperCase()
   if (method && !['GET', 'POST', 'PUT', 'PATCH'].includes(method)) {
-    errs.push('上行 HTTP 方法只支持 GET / POST / PUT / PATCH')
+    err('xhttp.uplinkHTTPMethod', '上行 HTTP 方法只支持 GET / POST / PUT / PATCH')
   }
   if (method === 'GET' && c.mode !== 'packet-up') {
-    errs.push('上行方法 GET 只在 packet-up 模式允许（其它模式 xray 会拒绝整份配置）')
+    err('xhttp.uplinkHTTPMethod', '上行方法 GET 只在 packet-up 模式允许（其它模式 xray 会拒绝整份配置）')
   }
   if ((c.uplinkDataPlacement === 'header' || c.uplinkDataPlacement === 'cookie') && c.mode !== 'packet-up') {
-    errs.push('上行数据放 header / cookie 只在 packet-up 模式允许')
+    err('xhttp.uplinkDataPlacement', '上行数据放 header / cookie 只在 packet-up 模式允许')
   }
 
   // 会话 ID 字符表：xray 要求 ID 空间（Σ tableSize^长度）≥ 2^31，且长度起点必须 > 0。
@@ -142,38 +162,39 @@ export function validateXhttp(c: XhttpConfig): string[] {
     const table = XHTTP_PREDEFINED_TABLES[tableRaw] ?? tableRaw
     const len = parseIntRange(c.sessionIDLength)
     if (!len || len.from <= 0) {
-      errs.push('填写会话 ID 字符表时，长度起点必须大于 0（如 8-16）')
+      err('xhttp.sessionIDLength', '填写会话 ID 字符表时，长度起点必须大于 0（如 8-16）')
     } else if (/^[\x00-\x7F]*$/.test(table) && len.to - len.from <= 512) {
       let space = 0n
       for (let k = len.from; k <= len.to; k++) space += BigInt(table.length) ** BigInt(k)
       if (space < 2147483648n) {
-        errs.push('会话 ID 字符表 + 长度组合的 ID 空间不足 2^31，xray 会拒绝（加大长度或字符表）')
+        err('xhttp.sessionIDLength', '会话 ID 字符表 + 长度组合的 ID 空间不足 2^31，xray 会拒绝（加大长度或字符表）')
       }
     }
   }
 
   if (c.xmuxEnabled) {
-    push(rangeError(c.xmuxMaxConnections, 'xmux maxConnections', 0))
-    push(rangeError(c.xmuxMaxConcurrency, 'xmux maxConcurrency', 0))
-    push(rangeError(c.xmuxMaxRequestTimes, 'xmux hMaxRequestTimes', 0))
-    push(rangeError(c.xmuxMaxReusableSecs, 'xmux hMaxReusableSecs', 0))
-    push(rangeError(c.xmuxCMaxReuseTimes, 'xmux cMaxReuseTimes', 0))
+    err('xhttp.xmuxMaxConnections', rangeError(c.xmuxMaxConnections, 'xmux maxConnections', 0))
+    err('xhttp.xmuxMaxConcurrency', rangeError(c.xmuxMaxConcurrency, 'xmux maxConcurrency', 0))
+    err('xhttp.xmuxMaxRequestTimes', rangeError(c.xmuxMaxRequestTimes, 'xmux hMaxRequestTimes', 0))
+    err('xhttp.xmuxMaxReusableSecs', rangeError(c.xmuxMaxReusableSecs, 'xmux hMaxReusableSecs', 0))
+    err('xhttp.xmuxCMaxReuseTimes', rangeError(c.xmuxCMaxReuseTimes, 'xmux cMaxReuseTimes', 0))
     const conn = parseIntRange(c.xmuxMaxConnections)
     const conc = parseIntRange(c.xmuxMaxConcurrency)
     // xray 硬拒：maxConnections 与 maxConcurrency 不能同时 >0。
     if (conn && conc && conn.to > 0 && conc.to > 0) {
-      errs.push('xmux：maxConnections 与 maxConcurrency 只能填一个')
+      err('xhttp.xmuxMaxConnections', 'xmux：maxConnections 与 maxConcurrency 只能填一个')
+      err('xhttp.xmuxMaxConcurrency', 'xmux：maxConnections 与 maxConcurrency 只能填一个')
     }
     // hKeepAlivePeriod 是唯一允许负数的项（-1 关闭空闲保活），但必须是有界整数。
     const ka = c.xmuxHKeepAlivePeriod.trim()
     if (ka) {
       const kaNum = Number(ka)
       if (!/^-?\d+$/.test(ka) || !Number.isSafeInteger(kaNum) || kaNum < -1 || kaNum > XRAY_INT32_MAX) {
-        errs.push(`xmux hKeepAlivePeriod：必须是 -1 或 0–${XRAY_INT32_MAX} 的整数`)
+        err('xhttp.xmuxHKeepAlivePeriod', `xmux hKeepAlivePeriod：必须是 -1 或 0–${XRAY_INT32_MAX} 的整数`)
       }
     }
   }
-  return errs
+  return issues
 }
 
 // 与 xray splithttp.PredefinedTable 同源（config.go），前端据此估算 ID 空间。
@@ -191,96 +212,130 @@ const XHTTP_PREDEFINED_TABLES: Record<string, string> = {
 
 // 公共 QUIC 调优参数校验（同时服务于 Hysteria 2 与 XHTTP HTTP/3）。
 // 取值范围来自 xray 的 QuicParamsConfig.Build()。
-export function validateQuicParams(q: QuicParamsFields, mode: 'hysteria' | 'xhttp-h3'): string[] {
-  const errs: string[] = []
+export function validateQuicParams(q: QuicParamsFields, mode: 'hysteria' | 'xhttp-h3'): FieldIssue[] {
+  const issues: FieldIssue[] = []
+  const err = (field: string, message: string, kind: 'required' | 'format' = 'format') => {
+    if (message) issues.push({ field, tab: 'transport', severity: 'error', kind, message })
+  }
+  const warn = (field: string, message: string) => {
+    if (message) issues.push({ field, tab: 'transport', severity: 'warning', kind: 'format', message })
+  }
+
   const up = (q.bw_up || '').trim()
   const down = (q.bw_down || '').trim()
-  if (bandwidthError(up, '服务端上行带宽')) errs.push(bandwidthError(up, '服务端上行带宽'))
+  err('quic.bw_up', bandwidthError(up, '服务端上行带宽'))
   if (mode === 'hysteria') {
-    if (bandwidthError(down, '服务端下行带宽')) errs.push(bandwidthError(down, '服务端下行带宽'))
-    if (q.congestion !== 'force-brutal' && ((up && !down) || (!up && down))) {
-      errs.push('Hysteria 2 带宽：上行与下行需同时填写才会启用 Brutal（只填一侧会退回 BBR）')
+    err('quic.bw_down', bandwidthError(down, '服务端下行带宽'))
+    if (q.congestion !== 'force-brutal') {
+      if (up && !down) {
+        warn('quic.bw_down', '未填写服务端下行带宽：Hysteria 2 仅单侧带宽时会退回 BBR')
+      } else if (!up && down) {
+        warn('quic.bw_up', '未填写服务端上行带宽：Hysteria 2 仅单侧带宽时会退回 BBR')
+      }
     }
   }
   if (q.congestion === 'force-brutal' && !up) {
-    errs.push('QUIC 拥塞控制：force-brutal 必须同时填写服务端上行带宽')
+    err('quic.bw_up', 'QUIC 拥塞控制为 force-brutal 时必须填写服务端上行带宽', 'required')
   }
 
-  const pushRange = (v: number | undefined, min: number, max: number | undefined, label: string) => {
+  const pushRange = (field: string, v: number | undefined, min: number, max: number | undefined, label: string) => {
     if (v === undefined || v === null) return
     if (!Number.isInteger(v) || v < min || (max !== undefined && v > max)) {
-      errs.push(max === undefined ? `${label}：必须是不小于 ${min} 的整数` : `${label}：必须是 ${min}–${max} 之间的整数`)
+      err(
+        field,
+        max === undefined ? `${label}：必须是不小于 ${min} 的整数` : `${label}：必须是 ${min}–${max} 之间的整数`,
+      )
     }
   }
-  pushRange(q.max_idle_timeout, 4, 120, 'QUIC 最大空闲超时')
-  pushRange(q.max_incoming_streams, 8, undefined, 'QUIC 入流上限')
-  pushRange(q.init_stream_receive_window, 16384, undefined, 'QUIC 初始流接收窗口')
-  pushRange(q.max_stream_receive_window, 16384, undefined, 'QUIC 最大流接收窗口')
-  pushRange(q.init_connection_receive_window, 16384, undefined, 'QUIC 初始连接接收窗口')
-  pushRange(q.max_connection_receive_window, 16384, undefined, 'QUIC 最大连接接收窗口')
-  return errs
+  pushRange('quic.max_idle_timeout', q.max_idle_timeout, 4, 120, 'QUIC 最大空闲超时')
+  pushRange('quic.max_incoming_streams', q.max_incoming_streams, 8, undefined, 'QUIC 入流上限')
+  pushRange('quic.init_stream_receive_window', q.init_stream_receive_window, 16384, undefined, 'QUIC 初始流接收窗口')
+  pushRange('quic.max_stream_receive_window', q.max_stream_receive_window, 16384, undefined, 'QUIC 最大流接收窗口')
+  pushRange(
+    'quic.init_connection_receive_window',
+    q.init_connection_receive_window,
+    16384,
+    undefined,
+    'QUIC 初始连接接收窗口',
+  )
+  pushRange(
+    'quic.max_connection_receive_window',
+    q.max_connection_receive_window,
+    16384,
+    undefined,
+    'QUIC 最大连接接收窗口',
+  )
+  return issues
 }
 
 // finalmask 部分（obfs / 带宽 / QUIC 参数 / 端口跳跃）——对应 streamSettings.finalmask。
-export function validateHysteriaFinalMask(c: HysteriaConfig): string[] {
-  const errs: string[] = []
+export function validateHysteriaFinalMask(c: HysteriaConfig): FieldIssue[] {
+  const issues: FieldIssue[] = []
+  const err = (field: string, message: string, kind: 'required' | 'format' = 'format') => {
+    if (message) issues.push({ field, tab: 'transport', severity: 'error', kind, message })
+  }
+
   if (c.obfs_type !== 'none') {
     if (!c.obfs_password.trim()) {
-      errs.push('Hysteria 2 混淆：启用后必须填写混淆密码')
+      err('hysteria.obfs_password', '启用混淆后必须填写混淆密码', 'required')
     }
     if (c.obfs_type === 'gecko') {
       const min = Number(c.obfs_min_packet)
       const max = Number(c.obfs_max_packet)
       if (!Number.isInteger(min) || !Number.isInteger(max) || min <= 0) {
-        errs.push('Hysteria 2 混淆：分片区间必须是正整数')
+        err('hysteria.obfs_packet', '分片区间必须是正整数')
       } else if (min > max) {
-        errs.push('Hysteria 2 混淆：最小分片不能大于最大分片')
+        err('hysteria.obfs_packet', '最小分片不能大于最大分片')
       } else if (max > 2048) {
-        errs.push('Hysteria 2 混淆：最大分片不能超过 2048（xray gecko 缓冲上限）')
+        err('hysteria.obfs_packet', '最大分片不能超过 2048（xray gecko 缓冲上限）')
       }
     }
   }
-  errs.push(...validateQuicParams(c, 'hysteria'))
+  issues.push(...validateQuicParams(c, 'hysteria'))
 
   if (c.port_hop_enabled) {
     const ports = (c.port_hop_ports || '').trim()
     if (!ports) {
-      errs.push('端口跳跃：启用后必须填写目标端口集合（如 20000-30000）')
+      err('hysteria.port_hop_ports', '启用端口跳跃后必须填写目标端口集合（如 20000-30000）', 'required')
     } else if (!parsePortList(ports)) {
-      errs.push('端口跳跃：端口集合写法应为 "20000-30000" 或 "20000-30000,40000"')
+      err('hysteria.port_hop_ports', '端口集合写法应为 "20000-30000" 或 "20000-30000,40000"')
     }
     const interval = (c.port_hop_interval || '').trim()
     if (c.port_hop_mode !== 'perConnRemote' && interval) {
       const r = parseIntRange(interval)
       if (!r) {
-        errs.push('端口跳跃：间隔应为整数秒或 "最小-最大" 区间')
+        err('hysteria.port_hop_interval', '跳跃间隔应为整数秒或 "最小-最大" 区间')
       } else if (r.from < 5) {
-        errs.push('端口跳跃：间隔不能小于 5 秒')
+        err('hysteria.port_hop_interval', '跳跃间隔不能小于 5 秒')
       }
     }
   }
-  return errs
+  return issues
 }
 
 // hysteriaSettings 部分（伪装站点 masquerade）。
-export function validateHysteriaSettings(c: HysteriaConfig): string[] {
-  const errs: string[] = []
+export function validateHysteriaSettings(c: HysteriaConfig): FieldIssue[] {
+  const issues: FieldIssue[] = []
+  const err = (field: string, message: string, kind: 'required' | 'format' = 'format') => {
+    if (message) issues.push({ field, tab: 'transport', severity: 'error', kind, message })
+  }
+
   const m = c.masquerade
   if (m) {
     if (m.type === 'file' && !m.dir.trim()) {
-      errs.push('伪装站点：file 类型必须填写静态目录')
+      err('hysteria.masquerade.dir', 'file 类型必须填写静态目录', 'required')
     }
     if (m.type === 'proxy') {
       const u = m.url.trim()
       if (!u) {
-        errs.push('伪装站点：proxy 类型必须填写目标 URL')
+        err('hysteria.masquerade.url', 'proxy 类型必须填写目标 URL', 'required')
       } else if (!/^(https?:\/\/|unix:)/i.test(u)) {
-        errs.push('伪装站点：URL 需以 http://、https:// 或 unix: 开头')
+        err('hysteria.masquerade.url', 'URL 需以 http://、https:// 或 unix: 开头')
       }
     }
     if (m.type === 'string' && m.statusCode != null && (m.statusCode < 100 || m.statusCode > 599)) {
-      errs.push('伪装站点：状态码需在 100–599 之间')
+      err('hysteria.masquerade.statusCode', '状态码需在 100–599 之间')
     }
   }
-  return errs
+  return issues
 }

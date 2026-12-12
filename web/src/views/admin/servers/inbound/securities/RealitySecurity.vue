@@ -15,6 +15,7 @@ import {
 import { getXrayKeys } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import type { RealityConfig } from '../types'
+import { useInboundValidation } from '../validation-context'
 
 const props = defineProps<{
   modelValue: RealityConfig
@@ -27,6 +28,7 @@ const emit = defineEmits<{
 }>()
 
 const genKeyLoading = ref(false)
+const { fieldError, fieldWarning, touchField } = useInboundValidation()
 
 const REALITY_PRESETS = [
   { label: 'Cloudflare (www.cloudflare.com:443)', dest: 'www.cloudflare.com:443', sni: 'www.cloudflare.com' },
@@ -116,21 +118,23 @@ function copyText(txt: string, label = '内容') {
         />
       </template>
       <div class="form-grid-2">
-        <CsFormItem label="借壳目标域名与端口 (Dest)">
+        <CsFormItem label="借壳目标域名与端口 (Dest)" required :error="fieldError('reality.dest')">
           <CsInput
             :model-value="modelValue.dest"
             placeholder="如 www.cloudflare.com:443"
             class="mono"
             @update:model-value="(v: string) => updateField('dest', v)"
+            @blur="touchField('reality.dest')"
           />
         </CsFormItem>
 
-        <CsFormItem label="伪装 SNI (Server Name)">
+        <CsFormItem label="伪装 SNI (Server Name)" required :error="fieldError('reality.server_name')">
           <CsInput
             :model-value="modelValue.server_name"
             placeholder="如 www.cloudflare.com"
             class="mono"
             @update:model-value="(v: string) => updateField('server_name', v)"
+            @blur="touchField('reality.server_name')"
           />
         </CsFormItem>
 
@@ -143,7 +147,7 @@ function copyText(txt: string, label = '内容') {
           />
         </CsFormItem>
 
-        <CsFormItem label="Short ID (客户端认证短标识)">
+        <CsFormItem label="Short ID (客户端认证短标识)" :warning="fieldWarning('reality.short_id')">
           <div class="inline-row">
             <CsInput
               :model-value="modelValue.short_id"
@@ -169,13 +173,14 @@ function copyText(txt: string, label = '内容') {
         </CsButton>
       </template>
       <div class="form-grid-2">
-        <CsFormItem label="服务端私钥 (Private Key)">
+        <CsFormItem label="服务端私钥 (Private Key)" required :error="fieldError('reality.private_key')">
           <div class="inline-row">
             <CsInput
               :model-value="modelValue.private_key"
               placeholder="x25519 私钥"
               class="mono"
               @update:model-value="(v: string) => updateField('private_key', v)"
+              @blur="touchField('reality.private_key')"
             />
             <CsIconButton
               v-if="modelValue.private_key"

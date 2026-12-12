@@ -33,6 +33,7 @@ const visibleModel = computed({
 const formType = ref('user')
 const formCertId = ref(0)
 const changePayload = ref<InboundEditorChangePayload | null>(null)
+const editorRef = ref<InstanceType<typeof InboundConfigEditor> | null>(null)
 const saving = ref(false)
 const deleting = ref(false)
 
@@ -62,6 +63,11 @@ async function save() {
   const c = changePayload.value
   if (!c) {
     toast.warning('请先在表单中编辑入站配置')
+    return
+  }
+  const ok = await editorRef.value?.validateForSubmit()
+  if (ok === false) {
+    toast.warning('请先补全漏填项或修正标红字段')
     return
   }
   if (!c.tag.trim()) {
@@ -141,6 +147,7 @@ async function remove() {
 
     <InboundConfigEditor
       v-if="visibleModel"
+      ref="editorRef"
       :key="inbound ? `drawer-edit-${inbound.id}` : `drawer-create-${serverId}`"
       :server-id="serverId"
       :inbound-id="inbound?.id || 0"

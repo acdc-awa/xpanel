@@ -44,7 +44,7 @@ function updateMasq<K extends keyof HysteriaMasquerade>(key: K, val: HysteriaMas
   })
 }
 
-const errors = computed(() => validateHysteriaSettings(props.modelValue))
+const errors = computed(() => validateHysteriaSettings(props.modelValue).map((i) => i.message))
 </script>
 
 <template>

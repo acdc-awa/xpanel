@@ -12,6 +12,7 @@ import {
 import { getCerts, type CertItem } from '@/api/admin'
 import TipIcon from '@/components/base/TipIcon.vue'
 import type { TlsConfig } from '../types'
+import { useInboundValidation } from '../validation-context'
 
 const props = defineProps<{
   modelValue: TlsConfig
@@ -27,6 +28,7 @@ const emit = defineEmits<{
 }>()
 
 const certs = ref<CertItem[]>([])
+const { fieldError, touchField } = useInboundValidation()
 
 const certOptions = computed(() =>
   certs.value.map((cert) => ({
@@ -134,7 +136,7 @@ function onClientPinToggle(val: boolean) {
     <!-- 微卡片 1: 托管证书与 SNI 核心 -->
     <CsContainer header="服务端 TLS 证书与 SNI 绑定 (必填核心)">
       <div class="form-grid-2">
-        <CsFormItem label="面板托管证书">
+        <CsFormItem label="面板托管证书" :error="fieldError('tls.cert_id')">
           <template v-if="selectedCert?.self_signed" #info>
             <TipIcon content="自签证书：引用本入站的中转出站将自动绑定指纹校验 (SHA-256)，防止中间人攻击。" />
           </template>
@@ -162,6 +164,7 @@ function onClientPinToggle(val: boolean) {
 
         <CsFormItem
           label="ALPN（按添加顺序优先协商）"
+          :error="fieldError('tls.alpn')"
           :constraint-text="props.alpnFixed ? `Hysteria 2 走 QUIC，服务端 ALPN 必须为 ${props.alpnFixed}；填其它值会导致握手 no application protocol。` : '留空由内核使用默认 ALPN（通常为 h2, http/1.1）。'"
         >
           <CsMultiselect
@@ -176,17 +179,19 @@ function onClientPinToggle(val: boolean) {
           />
         </CsFormItem>
 
-        <CsFormItem label="证书文件路径 (Cert File)">
+        <CsFormItem label="证书文件路径 (Cert File)" :error="fieldError('tls.cert_file')">
           <CsInput
             :model-value="modelValue.cert_file"
             placeholder="/etc/xray/cert.pem"
             class="mono"
             @update:model-value="(v: string) => updateField('cert_file', v)"
+            @blur="touchField('tls.cert_file')"
           />
         </CsFormItem>
 
         <CsFormItem
           label="私钥文件路径 (Key File)"
+          :error="fieldError('tls.key_file')"
           :constraint-text="'未绑定面板托管证书时，必须填写成对的证书/私钥路径，且文件需真实存在于节点上。'"
         >
           <CsInput
@@ -194,6 +199,7 @@ function onClientPinToggle(val: boolean) {
             placeholder="/etc/xray/key.pem"
             class="mono"
             @update:model-value="(v: string) => updateField('key_file', v)"
+            @blur="touchField('tls.key_file')"
           />
         </CsFormItem>
 

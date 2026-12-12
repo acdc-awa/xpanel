@@ -22,6 +22,8 @@ const props = withDefaults(
     height?: string | number
     minHeight?: number
     readonly?: boolean
+    invalid?: boolean
+    warning?: boolean
     placeholder?: string
     lint?: boolean
     resizable?: boolean
@@ -40,6 +42,8 @@ const props = withDefaults(
     height: '360px',
     minHeight: 160,
     readonly: false,
+    invalid: undefined,
+    warning: undefined,
     placeholder: '',
     lint: true,
     resizable: true,
@@ -391,6 +395,8 @@ defineExpose({
       :height="height"
       :min-height="minHeight"
       :readonly="readonly"
+      :invalid="invalid"
+      :warning="warning"
       :placeholder="placeholder"
       :lint="lint"
       :linter="businessLinter"

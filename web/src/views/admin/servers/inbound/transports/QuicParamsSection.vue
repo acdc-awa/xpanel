@@ -8,6 +8,7 @@ import {
   CsToggle,
 } from '@acdc-awa/cloudscape-vue'
 import type { QuicParamsFields } from '../types'
+import { useInboundValidation } from '../validation-context'
 import TipIcon from '@/components/base/TipIcon.vue'
 
 const props = defineProps<{
@@ -28,6 +29,7 @@ function updateField<K extends keyof QuicParamsFields>(key: K, val: QuicParamsFi
 }
 
 const isHysteria = computed(() => props.mode === 'hysteria')
+const { fieldError, fieldWarning, touchField } = useInboundValidation()
 
 const congestionOptions = computed(() =>
   isHysteria.value
@@ -54,16 +56,18 @@ const bbrProfileOptions = [
   { label: 'aggressive（激进）', value: 'aggressive' },
 ]
 
-// 窗口默认值严格对齐 Xray-core 源码（hysteria/hub.go 与 splithttp/hub.go）
+// 窗口与入流上限默认值严格对齐 Xray-core 源码（hysteria/hub.go 与 splithttp/hub.go）
 const placeholders = computed(() =>
   isHysteria.value
     ? {
+        maxIncomingStreams: '默认 1024',
         initStream: '默认 8388608 (8MB)',
         maxStream: '默认 8388608 (8MB)',
         initConn: '默认 20971520 (20MB)',
         maxConn: '默认 20971520 (20MB)',
       }
     : {
+        maxIncomingStreams: '默认 100 (quic-go)',
         initStream: '默认 quic-go (512KB)',
         maxStream: '默认 quic-go (6MB)',
         initConn: '默认 quic-go (1.5MB)',
@@ -107,7 +111,11 @@ const placeholders = computed(() =>
         />
       </CsFormItem>
 
-      <CsFormItem v-if="!isHysteria">
+      <CsFormItem
+        v-if="!isHysteria"
+        :error="fieldError('quic.bw_up')"
+        :warning="fieldWarning('quic.bw_up')"
+      >
         <template #label>
           服务端上行带宽 (brutalUp)
           <TipIcon content="仅在拥塞控制为 brutal / force-brutal 时生效，用于服务端单向发送速率上限；支持 mbps / gbps 等单位。" />
@@ -117,10 +125,14 @@ const placeholders = computed(() =>
           placeholder="如 100 mbps（留空不限）"
           class="mono"
           @update:model-value="(v: string) => updateField('bw_up', v)"
+          @blur="touchField('quic.bw_up')"
         />
       </CsFormItem>
 
-      <CsFormItem label="最大空闲超时 (maxIdleTimeout，秒)">
+      <CsFormItem
+        label="最大空闲超时 (maxIdleTimeout，秒)"
+        :error="fieldError('quic.max_idle_timeout')"
+      >
         <CsInputNumber
           :model-value="modelValue.max_idle_timeout"
           :min="4"
@@ -133,19 +145,25 @@ const placeholders = computed(() =>
         />
       </CsFormItem>
 
-      <CsFormItem label="对端入流上限 (maxIncomingStreams)">
+      <CsFormItem
+        label="对端入流上限 (maxIncomingStreams)"
+        :error="fieldError('quic.max_incoming_streams')"
+      >
         <CsInputNumber
           :model-value="modelValue.max_incoming_streams"
           :min="8"
           :step="64"
-          placeholder="默认 100 (quic-go)"
+          :placeholder="placeholders.maxIncomingStreams"
           style="width: 100%"
           class="mono"
           @update:model-value="(v: number | null) => updateField('max_incoming_streams', v == null ? undefined : v)"
         />
       </CsFormItem>
 
-      <CsFormItem label="初始流接收窗口 (initStreamReceiveWindow)">
+      <CsFormItem
+        label="初始流接收窗口 (initStreamReceiveWindow)"
+        :error="fieldError('quic.init_stream_receive_window')"
+      >
         <CsInputNumber
           :model-value="modelValue.init_stream_receive_window"
           :min="16384"
@@ -157,7 +175,10 @@ const placeholders = computed(() =>
         />
       </CsFormItem>
 
-      <CsFormItem label="最大流接收窗口 (maxStreamReceiveWindow)">
+      <CsFormItem
+        label="最大流接收窗口 (maxStreamReceiveWindow)"
+        :error="fieldError('quic.max_stream_receive_window')"
+      >
         <CsInputNumber
           :model-value="modelValue.max_stream_receive_window"
           :min="16384"
@@ -169,7 +190,10 @@ const placeholders = computed(() =>
         />
       </CsFormItem>
 
-      <CsFormItem label="初始连接接收窗口 (initConnectionReceiveWindow)">
+      <CsFormItem
+        label="初始连接接收窗口 (initConnectionReceiveWindow)"
+        :error="fieldError('quic.init_connection_receive_window')"
+      >
         <CsInputNumber
           :model-value="modelValue.init_connection_receive_window"
           :min="16384"
@@ -181,7 +205,10 @@ const placeholders = computed(() =>
         />
       </CsFormItem>
 
-      <CsFormItem label="最大连接接收窗口 (maxConnectionReceiveWindow)">
+      <CsFormItem
+        label="最大连接接收窗口 (maxConnectionReceiveWindow)"
+        :error="fieldError('quic.max_connection_receive_window')"
+      >
         <CsInputNumber
           :model-value="modelValue.max_connection_receive_window"
           :min="16384"

@@ -49,6 +49,7 @@ import TlsSecurity from './inbound/securities/TlsSecurity.vue'
 import VlessSettings from './inbound/protocols/VlessSettings.vue'
 import TunnelForward from './inbound/transports/TunnelForward.vue'
 import { validateHysteriaFinalMask, validateHysteriaSettings, validateQuicParams, validateXhttp } from './inbound/validate'
+import { provideInboundValidation, type FieldIssue, type InboundTabId } from './inbound/validation-context'
 
 export interface InboundEditorChangePayload {
   settingsJson: string
@@ -444,65 +445,141 @@ const isXhttpH3 = computed<boolean>(() => {
   return alpns.length === 1 && alpns[0] === 'h3'
 })
 
+const editorRootRef = ref<HTMLElement | null>(null)
+const submitted = ref(false)
+const touchedFields = reactive(new Set<string>())
+
+function touchField(field: string) {
+  touchedFields.add(field)
+}
+
+function isIssueVisible(issue: FieldIssue): boolean {
+  if (issue.severity === 'warning') return true
+  if (issue.kind === 'format') return true
+  return submitted.value || touchedFields.has(issue.field)
+}
+
 const visibleTabs = computed<TabItem[]>(() => {
-  const flagged = new Set(validationIssues.value.map((issue) => issue.tab))
-  return visibleTabIds.value.map((id) => ({
-    id,
-    // 保存门禁的报错要能定位到具体页签，CsTabs 只支持 disabled，这里用标签后缀标记。
-    label: flagged.has(id) ? `${TAB_LABELS[id]}（有误）` : TAB_LABELS[id],
-  }))
+  const counts = new Map<string, number>()
+  for (const issue of visibleErrorIssues.value) {
+    counts.set(issue.tab, (counts.get(issue.tab) || 0) + 1)
+  }
+  return visibleTabIds.value.map((id) => {
+    const count = counts.get(id) || 0
+    return {
+      id,
+      // 保存门禁的报错要能定位到具体页签，CsTabs 只支持 disabled，这里用数量角标标记。
+      label: count > 0 ? `${TAB_LABELS[id]} (${count})` : TAB_LABELS[id],
+    }
+  })
 })
 
-// 保存前自检：只覆盖「后端一定会拒绝、或节点一定跑不起来」的硬条件。
-// 每一项都带页签，父组件用拼接后的 validationError 拦截保存。
-const validationIssues = computed<{ tab: string; message: string }[]>(() => {
-  const issues: { tab: string; message: string }[] = []
-  const push = (tab: string, messages: string[]) => {
-    for (const message of messages) {
-      if (message) issues.push({ tab, message })
-    }
+// 统一字段级校验：区分硬错误（红框，拦截保存）与软警告（黄框，允许保存）。
+// 填错数值/格式（format）实时显示；必填漏填（required）在字段失焦或点击保存后显示。
+const allValidationIssues = computed<FieldIssue[]>(() => {
+  const issues: FieldIssue[] = []
+  const addError = (field: string, tab: InboundTabId, message: string, kind: 'required' | 'format' = 'format') => {
+    if (message) issues.push({ field, tab, severity: 'error', kind, message })
+  }
+  const addWarning = (field: string, tab: InboundTabId, message: string) => {
+    if (message) issues.push({ field, tab, severity: 'warning', kind: 'format', message })
   }
 
-  // UDS 监听路径校验及 UDS + TLS + 仅 h3 ALPN 冲突拦截
+  // ---- 基础设置（settings） ----
+  if (!localTag.value.trim()) {
+    addError('tag', 'settings', '请填写唯一标识 (tag)', 'required')
+  }
+
   if (listenMode.value === 'uds') {
     if (localProtocol.value !== 'vless') {
-      push('settings', ['Unix Domain Socket 监听仅支持 VLESS 入站'])
+      addError('listen', 'settings', 'Unix Domain Socket 监听仅支持 VLESS 入站', 'format')
     } else {
-      push('settings', [validateUdsListenClient(localListen.value)])
+      const udsErr = validateUdsListenClient(localListen.value)
+      if (udsErr) {
+        addError('listen', 'settings', udsErr, localListen.value.trim() ? 'format' : 'required')
+      }
       if (localTlsType.value === 'tls') {
         const alpns = (tlsForm.value.alpn || '')
           .split(',')
           .map((s) => s.trim().toLowerCase())
           .filter(Boolean)
         if (alpns.length > 0 && alpns.every((a) => a === 'h3')) {
-          push('security', ['Unix Domain Socket 不支持服务端仅设 h3（QUIC）；请改用明文由前置反代终结 TLS'])
+          addError(
+            'tls.alpn',
+            'security',
+            'Unix Domain Socket 不支持服务端仅设 h3（QUIC）；请改用明文由前置反代终结 TLS',
+            'format',
+          )
         }
+      }
+    }
+  } else {
+    const portVal = Number(localPort.value)
+    if (localPort.value === null || localPort.value === undefined || !portVal) {
+      addError('port', 'settings', '请填写监听端口', 'required')
+    } else if (!Number.isInteger(portVal) || portVal < 1 || portVal > 65535) {
+      addError('port', 'settings', '端口需为 1–65535 之间的整数', 'format')
+    }
+  }
+
+  if (localRatio.value !== null && localRatio.value !== undefined) {
+    if (localRatio.value < 0) {
+      addError('traffic_rate', 'settings', '流量倍率不能为负数', 'format')
+    } else if (localRatio.value === 0) {
+      addWarning('traffic_rate', 'settings', '流量倍率为 0 表示不计费，请确认是否符合预期')
+    }
+  }
+
+  if (localTotalGB.value !== null && localTotalGB.value !== undefined && localTotalGB.value < 0) {
+    addError('traffic_quota', 'settings', '流量配额不能为负数', 'format')
+  }
+
+  if (localExpiryTime.value) {
+    const expMs = Date.parse(localExpiryTime.value)
+    if (!Number.isNaN(expMs) && expMs < Date.now()) {
+      addWarning('expires_at', 'settings', '到期时间早于当前时间，保存后入站将处于已到期状态')
+    }
+  }
+
+  // ---- 安全设置（security） ----
+  if (localTlsType.value === 'reality') {
+    if (!realityForm.value.dest.trim()) {
+      addError('reality.dest', 'security', 'REALITY 必须填写借壳目标 (dest)', 'required')
+    }
+    if (!realityForm.value.server_name.trim()) {
+      addError('reality.server_name', 'security', 'REALITY 必须填写伪装 SNI (serverNames)', 'required')
+    }
+    if (!realityForm.value.private_key.trim()) {
+      addError('reality.private_key', 'security', 'REALITY 必须填写服务端私钥 (privateKey)', 'required')
+    }
+    if (!realityForm.value.short_id.trim()) {
+      addWarning('reality.short_id', 'security', '未填写 Short ID，建议点击右侧按钮随机生成以增强抗探测能力')
+    }
+  }
+  if (localTlsType.value === 'tls' && !tlsForm.value.cert_id) {
+    const hasCertFile = Boolean(tlsForm.value.cert_file.trim())
+    const hasKeyFile = Boolean(tlsForm.value.key_file.trim())
+    const inlineCerts = (tlsForm.value.legacy_inline_certs || []).length > 0
+    if (!inlineCerts && !(hasCertFile && hasKeyFile)) {
+      if (hasCertFile && !hasKeyFile) {
+        addError('tls.key_file', 'security', '已填写证书路径，请同时填写成对的私钥文件路径', 'required')
+      } else if (!hasCertFile && hasKeyFile) {
+        addError('tls.cert_file', 'security', '已填写私钥路径，请同时填写成对的证书文件路径', 'required')
+      } else {
+        // Hysteria 2 强制 TLS，没有明文回退；vless+xhttp+none 的反代卸载场景不会走到这里。
+        addError('tls.cert_id', 'security', 'TLS 入站必须绑定托管证书，或填写成对的证书/私钥文件路径', 'required')
       }
     }
   }
 
-  // 标签 / 端口为空由父组件保存前统一提示（两个入口共用同一句文案），这里只管配置级硬错误。
-  if (localTlsType.value === 'reality') {
-    push('security', [
-      realityForm.value.dest.trim() ? '' : 'REALITY 必须填写借壳目标 (dest)',
-      realityForm.value.server_name.trim() ? '' : 'REALITY 必须填写伪装 SNI (serverNames)',
-      realityForm.value.private_key.trim() ? '' : 'REALITY 必须填写服务端私钥 (privateKey)',
-    ])
-  }
-  if (localTlsType.value === 'tls' && !tlsForm.value.cert_id) {
-    const pairedFiles = Boolean(tlsForm.value.cert_file.trim() && tlsForm.value.key_file.trim())
-    const inlineCerts = (tlsForm.value.legacy_inline_certs || []).length > 0
-    // Hysteria 2 强制 TLS，没有明文回退；vless+xhttp+none 的反代卸载场景不会走到这里。
-    push('security', [pairedFiles || inlineCerts ? '' : 'TLS 入站必须绑定托管证书，或填写成对的证书/私钥文件路径'])
-  }
-
+  // ---- 传输设置（transport） ----
   if (localProtocol.value === 'hysteria') {
-    push('transport', validateHysteriaSettings(hysteriaForm.value))
-    push('transport', validateHysteriaFinalMask(hysteriaForm.value))
+    issues.push(...validateHysteriaSettings(hysteriaForm.value))
+    issues.push(...validateHysteriaFinalMask(hysteriaForm.value))
   } else if (localProtocol.value === 'vless' && localNetwork.value === 'xhttp') {
-    push('transport', validateXhttp(xhttpForm.value))
+    issues.push(...validateXhttp(xhttpForm.value))
     if (isXhttpH3.value) {
-      push('transport', validateQuicParams(xhttpQuicForm.value, 'xhttp-h3'))
+      issues.push(...validateQuicParams(xhttpQuicForm.value, 'xhttp-h3'))
     }
   }
 
@@ -510,14 +587,79 @@ const validationIssues = computed<{ tab: string; message: string }[]>(() => {
     const target = tunnelForm.value
     // 引用入站允许留空（草稿），画布连线后自动补全；自定义目标必须填完整。
     if (target.target_mode === 'manual') {
-      push('transport', [
-        target.target_address?.trim() ? '' : '请填写转发目标地址',
-        target.target_port ? '' : '请填写转发目标端口',
-      ])
+      if (!target.target_address?.trim()) {
+        addError('tunnel.target_address', 'transport', '请填写转发目标地址', 'required')
+      }
+      if (!target.target_port) {
+        addError('tunnel.target_port', 'transport', '请填写转发目标端口', 'required')
+      } else if (!Number.isInteger(target.target_port) || target.target_port < 1 || target.target_port > 65535) {
+        addError('tunnel.target_port', 'transport', '转发目标端口需在 1–65535 之间', 'format')
+      }
     }
   }
 
+  // ---- 原始 JSON（advanced） ----
+  if (jsonError.value) {
+    addError('json', 'advanced', `原始 JSON 语法错误：${jsonError.value}`, 'format')
+  }
+
   return issues
+})
+
+const allErrorIssues = computed(() => allValidationIssues.value.filter((i) => i.severity === 'error'))
+const visibleErrorIssues = computed(() => allErrorIssues.value.filter(isIssueVisible))
+
+function fieldError(field: string): string | undefined {
+  return visibleErrorIssues.value.find((i) => i.field === field)?.message
+}
+
+function fieldWarning(field: string): string | undefined {
+  if (fieldError(field)) return undefined
+  return allValidationIssues.value.find((i) => i.severity === 'warning' && i.field === field)?.message
+}
+
+provideInboundValidation({
+  fieldError,
+  fieldWarning,
+  touchField,
+})
+
+async function focusFirstInvalidInActiveTab() {
+  await nextTick()
+  const root = editorRootRef.value
+  if (!root) return
+  const activePane = Array.from(root.querySelectorAll<HTMLElement>('.tab-pane')).find(
+    (el) => el.style.display !== 'none',
+  )
+  const container = activePane || root
+  const target = container.querySelector<HTMLElement>(
+    '[aria-invalid="true"], .cs-code-editor.is-invalid, .is-invalid',
+  )
+  if (target) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    if (typeof target.focus === 'function' && target.tabIndex >= 0) {
+      target.focus({ preventScroll: true })
+    }
+  }
+}
+
+async function jumpToIssue(issue: FieldIssue) {
+  if (visibleTabIds.value.includes(issue.tab)) {
+    activeTab.value = issue.tab
+  }
+  await focusFirstInvalidInActiveTab()
+}
+
+async function validateForSubmit(): Promise<boolean> {
+  submitted.value = true
+  const firstErr = allErrorIssues.value[0]
+  if (!firstErr) return true
+  await jumpToIssue(firstErr)
+  return false
+}
+
+defineExpose({
+  validateForSubmit,
 })
 
 const protocolOptions = [
@@ -644,10 +786,23 @@ function onNetworkChange(detail: { selectedId: string | number }) {
   syncFormToJson()
 }
 
+function generateShortId(): string {
+  const bytes = new Uint8Array(8)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}
+
 function onSecurityChange(detail: { selectedId: string | number }) {
   localTlsType.value = String(detail?.selectedId || 'none') as InboundSecurity
-  if (localTlsType.value === 'reality' && !realityForm.value.private_key) {
-    autoGenRealityKey()
+  if (localTlsType.value === 'reality') {
+    if (!realityForm.value.private_key) {
+      autoGenRealityKey()
+    }
+    if (!realityForm.value.short_id.trim()) {
+      realityForm.value.short_id = generateShortId()
+    }
   }
   enforceCapabilityMatrix()
   syncFormToJson()
@@ -1251,7 +1406,7 @@ function syncFormToJson() {
 }
 
 function formValidationError(): string {
-  return validationIssues.value.map((issue) => issue.message).join('；')
+  return allErrorIssues.value.map((issue) => issue.message).join('；')
 }
 
 function emitChange(settingsJson?: string, streamJson?: string, sniffJson?: string) {
@@ -1913,9 +2068,14 @@ onMounted(() => {
   if (props.modelValue && props.modelValue !== '{}') {
     parseJsonToForm(props.modelValue)
   }
-  // 新建 REALITY 入站时先补一对密钥，避免「打开就报错、还要手动点生成」。
-  if (localTlsType.value === 'reality' && !realityForm.value.private_key) {
-    autoGenRealityKey()
+  // 新建 REALITY 入站时先补一对密钥与默认 Short ID，避免「打开就报错/告警、还要手动点生成」。
+  if (localTlsType.value === 'reality') {
+    if (!realityForm.value.private_key) {
+      autoGenRealityKey()
+    }
+    if (!props.inboundId && !realityForm.value.short_id.trim()) {
+      realityForm.value.short_id = generateShortId()
+    }
   }
   syncFormToJson()
 })
@@ -1941,15 +2101,21 @@ watch(
 </script>
 
 <template>
-  <div class="inbound-editor">
+  <div ref="editorRootRef" class="inbound-editor">
     <CsTabs v-model="activeTab" :tabs="visibleTabs" aria-label="入站配置分类">
       <div class="form-body">
-        <!-- 保存门禁：把所有硬错误汇总到一处，并标注所属页签 -->
-        <CsAlert v-if="validationIssues.length" type="error" class="validation-summary">
-          <div class="validation-title">保存前需修正</div>
-          <div v-for="(issue, idx) in validationIssues" :key="idx">
+        <!-- 保存门禁：仅在存在可见错误（实时格式错，或失焦/保存后暴露的漏填项）时汇总展示，点击可跳转对应页签 -->
+        <CsAlert v-if="visibleErrorIssues.length" type="error" class="validation-summary">
+          <div class="validation-title">保存前需修正（共 {{ visibleErrorIssues.length }} 项）</div>
+          <button
+            v-for="(issue, idx) in visibleErrorIssues"
+            :key="`${issue.field}-${idx}`"
+            type="button"
+            class="validation-jump-item"
+            @click="jumpToIssue(issue)"
+          >
             {{ TAB_LABELS[issue.tab] }}：{{ issue.message }}
-          </div>
+          </button>
         </CsAlert>
         <!-- ==================== 1. 基础设置：入站 JSON 顶层四字段 + 面板计费字段 ==================== -->
         <div v-show="activeTab === 'settings'" class="tab-pane">
@@ -1972,6 +2138,7 @@ watch(
                 <CsFormItem
                   label="Socket 路径 (listen)"
                   required
+                  :error="fieldError('listen')"
                   style="grid-column: 1 / -1"
                   constraint-text="支持文件路径（/ 开头，末尾可加 ,0666 放开权限供非 root 的 Caddy 访问）或 Linux 抽象命名空间（@ 开头，如 @xray-xhttp）；无需填写端口。"
                 >
@@ -1979,21 +2146,33 @@ watch(
                     v-model="localListen"
                     placeholder="/dev/shm/xray-xhttp.sock,0666 或 @xray-xhttp"
                     class="mono"
+                    @blur="touchField('listen')"
                   />
                 </CsFormItem>
               </template>
               <template v-else>
-                <CsFormItem label="监听地址 (listen)">
+                <CsFormItem label="监听地址 (listen)" :error="fieldError('listen')">
                   <CsInput v-model="localListen" placeholder="默认 0.0.0.0" class="mono" />
                 </CsFormItem>
 
-                <CsFormItem label="端口 (port)">
-                  <CsInputNumber v-model="localPort" :min="1" :max="65535" style="width: 100%" class="mono" />
+                <CsFormItem label="端口 (port)" required :error="fieldError('port')">
+                  <CsInputNumber
+                    v-model="localPort"
+                    :min="1"
+                    :max="65535"
+                    style="width: 100%"
+                    class="mono"
+                    @blur="touchField('port')"
+                  />
                 </CsFormItem>
               </template>
 
-              <CsFormItem label="唯一标识 (tag)">
-                <CsInput v-model="localTag" placeholder="入站标识，如 Tokyo-VLESS" />
+              <CsFormItem label="唯一标识 (tag)" required :error="fieldError('tag')">
+                <CsInput
+                  v-model="localTag"
+                  placeholder="入站标识，如 Tokyo-VLESS"
+                  @blur="touchField('tag')"
+                />
               </CsFormItem>
 
               <CsFormItem label="协议 (protocol)">
@@ -2013,11 +2192,15 @@ watch(
                 <CsInput v-model="localRemark" placeholder="备注（选填）" />
               </CsFormItem>
 
-              <CsFormItem label="流量倍率">
+              <CsFormItem
+                label="流量倍率"
+                :error="fieldError('traffic_rate')"
+                :warning="fieldWarning('traffic_rate')"
+              >
                 <CsInputNumber v-model="localRatio" :min="0" :step="0.1" :precision="2" style="width: 100%" class="mono" />
               </CsFormItem>
 
-              <CsFormItem label="流量配额 (GB)">
+              <CsFormItem label="流量配额 (GB)" :error="fieldError('traffic_quota')">
                 <CsInputNumber v-model="localTotalGB" :min="0" :step="10" :precision="0" style="width: 100%" class="mono" />
               </CsFormItem>
 
@@ -2025,7 +2208,7 @@ watch(
                 <CsSelect v-model="localTrafficReset" :options="trafficResetOptions" style="width: 100%" />
               </CsFormItem>
 
-              <CsFormItem label="到期时间">
+              <CsFormItem label="到期时间" :warning="fieldWarning('expires_at')">
                 <CsDatePicker
                   v-model="localExpiryTime"
                   type="datetime"
@@ -2214,6 +2397,7 @@ watch(
                 :model-value="rawJsonText"
                 language="json"
                 height="480px"
+                :invalid="Boolean(jsonError)"
                 @update:model-value="onRawJsonInput"
               />
             </div>
@@ -2288,7 +2472,23 @@ watch(
 
 .validation-title {
   font-weight: 600;
-  margin-bottom: 2px;
+  margin-bottom: 4px;
+}
+
+.validation-jump-item {
+  display: block;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.validation-jump-item:hover {
+  text-decoration: underline;
 }
 
 .json-status {

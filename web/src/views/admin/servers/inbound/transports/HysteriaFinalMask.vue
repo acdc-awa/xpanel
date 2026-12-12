@@ -12,6 +12,7 @@ import {
   CsToggle,
 } from '@acdc-awa/cloudscape-vue'
 import type { HysteriaConfig, HysteriaMasquerade, QuicParamsFields } from '../types'
+import { useInboundValidation } from '../validation-context'
 import TipIcon from '@/components/base/TipIcon.vue'
 import QuicParamsSection from './QuicParamsSection.vue'
 
@@ -22,6 +23,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:modelValue', value: HysteriaConfig): void
 }>()
+
+const { fieldError, fieldWarning, touchField } = useInboundValidation()
 
 function updateField<K extends keyof HysteriaConfig>(key: K, val: HysteriaConfig[K]) {
   emit('update:modelValue', {
@@ -109,7 +112,10 @@ const quicHeader = computed(() =>
         <TipIcon content="留空自动走 BBR；上下行都填写才会启用 Brutal 并交叉下发到订阅与机间出站（服务端上行=客户端下行）。" />
       </template>
       <div class="form-grid">
-        <CsFormItem>
+        <CsFormItem
+          :error="fieldError('quic.bw_up')"
+          :warning="fieldWarning('quic.bw_up')"
+        >
           <template #label>
             服务端上行 (brutalUp)
             <TipIcon content="服务端发出方向 = 客户端下行；单位支持 k/m/g/t 与 mbps/gbps。" />
@@ -119,10 +125,14 @@ const quicHeader = computed(() =>
             placeholder="如 100 mbps（留空走 BBR）"
             class="mono"
             @update:model-value="(v: string) => updateField('bw_up', v)"
+            @blur="touchField('quic.bw_up')"
           />
         </CsFormItem>
 
-        <CsFormItem>
+        <CsFormItem
+          :error="fieldError('quic.bw_down')"
+          :warning="fieldWarning('quic.bw_down')"
+        >
           <template #label>
             服务端下行 (brutalDown)
             <TipIcon content="服务端接收方向 = 客户端上行；与上行同时填写才会启用 Brutal。" />
@@ -132,6 +142,7 @@ const quicHeader = computed(() =>
             placeholder="如 100 mbps（留空走 BBR）"
             class="mono"
             @update:model-value="(v: string) => updateField('bw_down', v)"
+            @blur="touchField('quic.bw_down')"
           />
         </CsFormItem>
       </div>
@@ -152,22 +163,33 @@ const quicHeader = computed(() =>
           />
         </CsFormItem>
 
-        <CsFormItem v-if="modelValue.masquerade.type === 'file'" label="静态目录 (dir)">
+        <CsFormItem
+          v-if="modelValue.masquerade.type === 'file'"
+          label="静态目录 (dir)"
+          required
+          :error="fieldError('hysteria.masquerade.dir')"
+        >
           <CsInput
             :model-value="modelValue.masquerade.dir"
             placeholder="/var/www/html"
             class="mono"
             @update:model-value="(v: string) => updateMasq('dir', v)"
+            @blur="touchField('hysteria.masquerade.dir')"
           />
         </CsFormItem>
 
         <template v-if="modelValue.masquerade.type === 'proxy'">
-          <CsFormItem label="目标 URL (url)">
+          <CsFormItem
+            label="目标 URL (url)"
+            required
+            :error="fieldError('hysteria.masquerade.url')"
+          >
             <CsInput
               :model-value="modelValue.masquerade.url"
               placeholder="https://example.com 或 unix:/run/app.sock"
               class="mono"
               @update:model-value="(v: string) => updateMasq('url', v)"
+              @blur="touchField('hysteria.masquerade.url')"
             />
           </CsFormItem>
           <CsFormItem label="反代选项">
@@ -202,7 +224,7 @@ const quicHeader = computed(() =>
               @update:model-value="(v: string) => updateMasq('content', v)"
             />
           </CsFormItem>
-          <CsFormItem label="状态码 (statusCode)">
+          <CsFormItem label="状态码 (statusCode)" :error="fieldError('hysteria.masquerade.statusCode')">
             <CsInputNumber
               :model-value="modelValue.masquerade.statusCode"
               :min="100"
@@ -235,17 +257,23 @@ const quicHeader = computed(() =>
             />
           </CsFormItem>
 
-          <CsFormItem v-if="modelValue.obfs_type !== 'none'" label="混淆密码 (obfs-password)">
+          <CsFormItem
+            v-if="modelValue.obfs_type !== 'none'"
+            label="混淆密码 (obfs-password)"
+            required
+            :error="fieldError('hysteria.obfs_password')"
+          >
             <CsInput
               :model-value="modelValue.obfs_password"
               placeholder="必填，需与客户端一致"
               class="mono"
               @update:model-value="(v: string) => updateField('obfs_password', v)"
+              @blur="touchField('hysteria.obfs_password')"
             />
           </CsFormItem>
 
           <template v-if="modelValue.obfs_type === 'gecko'">
-            <CsFormItem label="最小分片字节">
+            <CsFormItem label="最小分片字节" :error="fieldError('hysteria.obfs_packet')">
               <CsInputNumber
                 :model-value="modelValue.obfs_min_packet"
                 :min="1"
@@ -258,7 +286,7 @@ const quicHeader = computed(() =>
               />
             </CsFormItem>
 
-            <CsFormItem label="最大分片字节">
+            <CsFormItem label="最大分片字节" :error="fieldError('hysteria.obfs_packet')">
               <CsInputNumber
                 :model-value="modelValue.obfs_max_packet"
                 :min="1"
@@ -298,16 +326,25 @@ const quicHeader = computed(() =>
             />
           </CsFormItem>
 
-          <CsFormItem label="目标端口集合">
+          <CsFormItem
+            label="目标端口集合"
+            required
+            :error="fieldError('hysteria.port_hop_ports')"
+          >
             <CsInput
               :model-value="modelValue.port_hop_ports"
               placeholder="如 20000-30000"
               class="mono"
               @update:model-value="(v: string) => updateField('port_hop_ports', v)"
+              @blur="touchField('hysteria.port_hop_ports')"
             />
           </CsFormItem>
 
-          <CsFormItem v-if="modelValue.port_hop_mode === 'intervalRemote'" label="跳跃间隔 (秒)">
+          <CsFormItem
+            v-if="modelValue.port_hop_mode === 'intervalRemote'"
+            label="跳跃间隔 (秒)"
+            :error="fieldError('hysteria.port_hop_interval')"
+          >
             <CsInput
               :model-value="modelValue.port_hop_interval"
               placeholder="默认 30，如 10-20"

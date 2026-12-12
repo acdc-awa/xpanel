@@ -14,6 +14,7 @@ import {
 } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import type { QuicParamsFields, XhttpConfig } from '../types'
+import { useInboundValidation } from '../validation-context'
 import QuicParamsSection from './QuicParamsSection.vue'
 
 const props = defineProps<{
@@ -27,6 +28,8 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: XhttpConfig): void
   (e: 'update:quicParams', value: QuicParamsFields): void
 }>()
+
+const { fieldError, touchField } = useInboundValidation()
 
 function updateField<K extends keyof XhttpConfig>(key: K, val: XhttpConfig[K]) {
   emit('update:modelValue', {
@@ -223,7 +226,7 @@ function removeHeader(index: number) {
     <!-- packet-up：分包上行。服务端只消费 scMaxEachPostBytes / scMaxBufferedPosts。 -->
     <CsExpandableSection v-if="showPacketUp" header="分包上行 packet-up" class="section-gap">
       <div class="form-grid-2">
-        <CsFormItem label="单 POST 上限 (scMaxEachPostBytes)">
+        <CsFormItem label="单 POST 上限 (scMaxEachPostBytes)" :error="fieldError('xhttp.scMaxEachPostBytes')">
           <template #info>
             <TipIcon content="客户端每个 POST 最多携带的字节数，服务端也按它拒绝超限请求。默认 1000000（1MB），应小于 CDN / 反代允许的最大请求体；可写区间如 500000-1000000 降低指纹。" />
           </template>
@@ -235,7 +238,7 @@ function removeHeader(index: number) {
           />
         </CsFormItem>
 
-        <CsFormItem label="上发最小间隔 (scMinPostsIntervalMs)">
+        <CsFormItem label="上发最小间隔 (scMinPostsIntervalMs)" :error="fieldError('xhttp.scMinPostsIntervalMs')">
           <template #info>
             <TipIcon content="仅客户端：同一个代理请求下两个 POST 的最小间隔。默认 30 毫秒，可写区间如 10-50。" />
           </template>
@@ -247,7 +250,7 @@ function removeHeader(index: number) {
           />
         </CsFormItem>
 
-        <CsFormItem label="服务端缓冲请求数 (scMaxBufferedPosts)">
+        <CsFormItem label="服务端缓冲请求数 (scMaxBufferedPosts)" :error="fieldError('xhttp.scMaxBufferedPosts')">
           <template #info>
             <TipIcon content="仅节点生效：同一代理请求下最多缓存多少个乱序 POST，超限断连。默认 30。" />
           </template>
@@ -263,7 +266,7 @@ function removeHeader(index: number) {
           />
         </CsFormItem>
 
-        <CsFormItem label="上行 HTTP 方法 (uplinkHTTPMethod)">
+        <CsFormItem label="上行 HTTP 方法 (uplinkHTTPMethod)" :error="fieldError('xhttp.uplinkHTTPMethod')">
           <template #info>
             <TipIcon content="换成带请求体的方法可减少特征；GET 仅 packet-up 支持，其它模式写了会让 xray 拒绝整份配置。" />
           </template>
@@ -293,7 +296,7 @@ function removeHeader(index: number) {
           />
         </CsFormItem>
 
-        <CsFormItem label="上行数据位置 (uplinkDataPlacement)">
+        <CsFormItem label="上行数据位置 (uplinkDataPlacement)" :error="fieldError('xhttp.uplinkDataPlacement')">
           <template #info>
             <TipIcon content="把上行数据拆进请求头 / Cookie 可进一步伪装；header 与 cookie 仅 packet-up 支持，非 packet-up 模式写了会让 xray 拒绝整份配置。" />
           </template>
@@ -314,7 +317,7 @@ function removeHeader(index: number) {
           />
         </CsFormItem>
 
-        <CsFormItem label="上行分片大小 (uplinkChunkSize)">
+        <CsFormItem label="上行分片大小 (uplinkChunkSize)" :error="fieldError('xhttp.uplinkChunkSize')">
           <template #info>
             <TipIcon content="仅客户端：数据拆到 header / cookie 时每片的最大字节，最小值 64。官方建议 cookie 用 3072、header 用 4096 一带；可写区间。" />
           </template>
@@ -344,7 +347,7 @@ function removeHeader(index: number) {
           </div>
         </CsFormItem>
 
-        <CsFormItem label="上行保活间隔 (scStreamUpServerSecs)">
+        <CsFormItem label="上行保活间隔 (scStreamUpServerSecs)" :error="fieldError('xhttp.scStreamUpServerSecs')">
           <template #info>
             <TipIcon content="仅节点生效：上行流每隔这段时间发一次填充字节保活（CF 会掐断 100 秒无数据的下行）。默认 20-80 秒；填 -1 关闭。" />
           </template>
@@ -393,7 +396,7 @@ function removeHeader(index: number) {
           />
         </CsFormItem>
 
-        <CsFormItem label="会话 ID 长度区间 (sessionIDLength)">
+        <CsFormItem label="会话 ID 长度区间 (sessionIDLength)" :error="fieldError('xhttp.sessionIDLength')">
           <template #info>
             <TipIcon content="仅在填写了字符表后生效；必须写成字符串「8-16」或单个整数，且起点大于 0。" />
           </template>
@@ -410,7 +413,11 @@ function removeHeader(index: number) {
 
     <CsExpandableSection header="填充与混淆（两端共享）" class="section-gap">
       <div class="form-grid-2">
-        <CsFormItem label="填充长度区间 (xPaddingBytes)">
+        <CsFormItem
+          label="填充长度区间 (xPaddingBytes)"
+          :required="modelValue.paddingObfsMode"
+          :error="fieldError('xhttp.xPaddingBytes')"
+        >
           <template #info>
             <TipIcon content="字符串「a-b」或整数；留空时 Xray 内核默认填充 100-1000 字节（不允许设为 0）。" />
           </template>
@@ -419,6 +426,7 @@ function removeHeader(index: number) {
             placeholder="默认 100-1000"
             class="mono"
             @update:model-value="(v: string) => updateField('xPaddingBytes', v)"
+            @blur="touchField('xhttp.xPaddingBytes')"
           />
         </CsFormItem>
 
@@ -436,25 +444,27 @@ function removeHeader(index: number) {
         </CsFormItem>
 
         <template v-if="modelValue.paddingObfsMode">
-          <CsFormItem label="填充键名 (xPaddingKey)">
+          <CsFormItem label="填充键名 (xPaddingKey)" required :error="fieldError('xhttp.paddingKey')">
             <CsInput
               :model-value="modelValue.paddingKey"
               placeholder="如 x_padding"
               class="mono"
               @update:model-value="(v: string) => updateField('paddingKey', v)"
+              @blur="touchField('xhttp.paddingKey')"
             />
           </CsFormItem>
 
-          <CsFormItem label="填充请求头 (xPaddingHeader)">
+          <CsFormItem label="填充请求头 (xPaddingHeader)" required :error="fieldError('xhttp.paddingHeader')">
             <CsInput
               :model-value="modelValue.paddingHeader"
               placeholder="如 X-Padding"
               class="mono"
               @update:model-value="(v: string) => updateField('paddingHeader', v)"
+              @blur="touchField('xhttp.paddingHeader')"
             />
           </CsFormItem>
 
-          <CsFormItem label="填充位置 (xPaddingPlacement)">
+          <CsFormItem label="填充位置 (xPaddingPlacement)" required :error="fieldError('xhttp.paddingPlacement')">
             <CsSelect
               :model-value="modelValue.paddingPlacement"
               :options="paddingPlacementOptions"
@@ -463,7 +473,7 @@ function removeHeader(index: number) {
             />
           </CsFormItem>
 
-          <CsFormItem label="填充生成方式 (xPaddingMethod)">
+          <CsFormItem label="填充生成方式 (xPaddingMethod)" required :error="fieldError('xhttp.paddingMethod')">
             <CsSelect
               :model-value="modelValue.paddingMethod"
               :options="paddingMethodOptions"
@@ -477,25 +487,29 @@ function removeHeader(index: number) {
 
     <!-- 客户端请求头：服务端不消费，生成侧会剥离。 -->
     <CsExpandableSection header="客户端请求头（headers）" class="section-gap">
-      <div v-if="headers.length" class="kv-rows">
-        <div v-for="(h, i) in headers" :key="i" class="kv-row">
-          <CsInput
-            :model-value="h.key"
-            placeholder="Header 名称"
-            class="mono"
-            @update:model-value="(v: string) => setHeader(i, 'key', v)"
-          />
-          <CsInput
-            :model-value="h.value"
-            placeholder="值"
-            class="mono"
-            @update:model-value="(v: string) => setHeader(i, 'value', v)"
-          />
-          <CsButton variant="icon" icon-name="remove" :aria-label="`删除请求头 ${h.key || i + 1}`" @click="removeHeader(i)" />
+      <CsFormItem :error="fieldError('xhttp.headers')">
+        <div v-if="headers.length" class="kv-rows">
+          <div v-for="(h, i) in headers" :key="i" class="kv-row">
+            <CsInput
+              :model-value="h.key"
+              placeholder="Header 名称"
+              class="mono"
+              :invalid="Boolean(fieldError('xhttp.headers'))"
+              @update:model-value="(v: string) => setHeader(i, 'key', v)"
+            />
+            <CsInput
+              :model-value="h.value"
+              placeholder="值"
+              class="mono"
+              :invalid="false"
+              @update:model-value="(v: string) => setHeader(i, 'value', v)"
+            />
+            <CsButton variant="icon" icon-name="remove" :aria-label="`删除请求头 ${h.key || i + 1}`" @click="removeHeader(i)" />
+          </div>
         </div>
-      </div>
-      <CsButton icon-name="add-plus" class="add-header" @click="addHeader">添加请求头</CsButton>
-      <div class="hint">Host 必须填在上方的 Host 字段，写进这里会被 xray 拒绝。</div>
+        <CsButton icon-name="add-plus" class="add-header" @click="addHeader">添加请求头</CsButton>
+        <div class="hint">Host 必须填在上方的 Host 字段，写进这里会被 xray 拒绝。</div>
+      </CsFormItem>
     </CsExpandableSection>
 
     <!-- 服务端缓冲：只影响节点上的监听器 -->
@@ -514,7 +528,7 @@ function removeHeader(index: number) {
           </div>
         </CsFormItem>
 
-        <CsFormItem label="最大请求头字节 (serverMaxHeaderBytes)">
+        <CsFormItem label="最大请求头字节 (serverMaxHeaderBytes)" :error="fieldError('xhttp.serverMaxHeaderBytes')">
           <CsInputNumber
             :model-value="modelValue.serverMaxHeaderBytes"
             :min="0"
@@ -544,7 +558,7 @@ function removeHeader(index: number) {
         </CsSpaceBetween>
       </div>
       <div v-if="modelValue.xmuxEnabled" class="form-grid-2">
-        <CsFormItem label="并发连接 maxConnections">
+        <CsFormItem label="并发连接 maxConnections" :error="fieldError('xhttp.xmuxMaxConnections')">
           <CsInput
             :model-value="modelValue.xmuxMaxConnections"
             placeholder="默认 3"
@@ -553,7 +567,7 @@ function removeHeader(index: number) {
           />
         </CsFormItem>
 
-        <CsFormItem label="并发流 maxConcurrency">
+        <CsFormItem label="并发流 maxConcurrency" :error="fieldError('xhttp.xmuxMaxConcurrency')">
           <template #info>
             <TipIcon content="与 maxConnections 只能填一个，两边同时 >0 会被 xray 拒绝。" />
           </template>
@@ -565,7 +579,7 @@ function removeHeader(index: number) {
           />
         </CsFormItem>
 
-        <CsFormItem label="单连接请求上限 hMaxRequestTimes">
+        <CsFormItem label="单连接请求上限 hMaxRequestTimes" :error="fieldError('xhttp.xmuxMaxRequestTimes')">
           <CsInput
             :model-value="modelValue.xmuxMaxRequestTimes"
             placeholder="默认 600-900"
@@ -574,7 +588,7 @@ function removeHeader(index: number) {
           />
         </CsFormItem>
 
-        <CsFormItem label="连接可复用秒数 hMaxReusableSecs">
+        <CsFormItem label="连接可复用秒数 hMaxReusableSecs" :error="fieldError('xhttp.xmuxMaxReusableSecs')">
           <CsInput
             :model-value="modelValue.xmuxMaxReusableSecs"
             placeholder="默认 1800-3000"
@@ -583,7 +597,7 @@ function removeHeader(index: number) {
           />
         </CsFormItem>
 
-        <CsFormItem label="复用次数上限 cMaxReuseTimes">
+        <CsFormItem label="复用次数上限 cMaxReuseTimes" :error="fieldError('xhttp.xmuxCMaxReuseTimes')">
           <template #info>
             <TipIcon content="一条底层连接最多被复用几次；0 或留空表示不限制。" />
           </template>
@@ -595,7 +609,7 @@ function removeHeader(index: number) {
           />
         </CsFormItem>
 
-        <CsFormItem label="空闲保活间隔 hKeepAlivePeriod">
+        <CsFormItem label="空闲保活间隔 hKeepAlivePeriod" :error="fieldError('xhttp.xmuxHKeepAlivePeriod')">
           <template #info>
             <TipIcon content="H2/H3 空闲时每隔多少秒发保活包；0 为内核默认（H2 45s / H3 10s），-1 关闭。该值不允许写区间。" />
           </template>
