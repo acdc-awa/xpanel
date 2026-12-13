@@ -10,7 +10,7 @@
 [![Xray-core](https://img.shields.io/badge/Xray--core-v26.11.9-red?style=flat)](https://github.com/XTLS/Xray-core)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 
-[项目简介](#项目简介) · [核心特性](#核心特性) · [快速部署](#快速部署主控) · [接入节点](#接入节点) · [日常运维](#日常运维) · [本地开发](#本地开发) · [技术栈](#技术栈)
+[项目简介](#项目简介) · [核心特性](#核心特性) · [界面预览](#界面预览) · [快速部署](#快速部署主控) · [接入节点](#接入节点) · [日常运维](#日常运维) · [本地开发](#本地开发) · [技术栈](#技术栈)
 
 </div>
 
@@ -51,6 +51,32 @@
 - **配置可靠性**：主控与节点双哈希配置对账、`-test` 金标准预校验、`.good` 配置自动回退，以及节点流量持久化发件箱（至少一次投递）。
 - **安全基线**：JWT 密钥首启自动生成，初始管理员随机密码仅输出一次且首登强制改密；支持 TOTP 双因素认证、Cloudflare Turnstile 人机验证、登录防爆破与完整审计日志。
 - **部署韧性**：支持面板域名与节点通信端点分离、Agent 多候选端点自动回退，出站可开启 PROXY Protocol v2 透传真实客户端 IP。
+
+---
+
+## 界面预览
+
+> 全站支持浅色 / 深色双主题切换，以下展示均为深色模式脱敏演示数据。
+
+### 管理端
+
+**运维监控大盘** — 实时吞吐采样、30 天流量趋势、节点流量分布、在线实例监控与排行榜：
+
+![管理端仪表盘](assets/screenshots/admin-dashboard.png)
+
+**可视化路由拓扑** — 拖拽编排接入点、入站、链式出站与跨机中转关系：
+
+![管理端路由拓扑图](assets/screenshots/admin-routing.png)
+
+**服务器管理** — 集群在线状态、周期网卡流量进度、资产到期提醒与快捷运维操作：
+
+![管理端服务器管理](assets/screenshots/admin-servers.png)
+
+### 用户端
+
+| 用户首页（流量进度、快捷订阅、节点可用性与公告） | 套餐选购（当前订阅与多档位套餐切换） |
+| :---: | :---: |
+| ![用户主页面](assets/screenshots/client-dashboard.png) | ![套餐选购页面](assets/screenshots/client-shop.png) |
 
 ---
 
@@ -128,7 +154,7 @@ docker run -d --name caddy -p 80:80 -p 443:443 \
 
 ## 接入节点
 
-1. 登录管理后台，进入 **「服务器」→「新增服务器」**，填写服务器名称与公网地址；
+1. 登录管理后台，进入 **「服务器管理」→「新增服务器」**，填写服务器名称与公网地址；
 2. 点击该服务器的 **「安装命令」** 复制一键指令；
 3. 在目标 VPS 上以 `root` 身份执行：
 
@@ -208,7 +234,7 @@ npm run build
 | 持久层 | GORM + SQLite（WAL 模式，开发与生产同构） |
 | 协议引擎 | Xray-core v26.11.9（锁定）：VLESS / Hysteria 2 / Tunnel |
 | 前端 | Vue 3.5 + Vite + TypeScript + Pinia |
-| UI 组件 | Cloudscape 移植组件库（`Cs*`） |
+| UI 组件 | [@acdc-awa/cloudscape-vue](https://github.com/acdc-awa/cloudscape-vue)（Cloudscape Vue 组件库） |
 | 拓扑画布 | `@vue-flow/core` |
 | 安全认证 | JWT（HMAC-SHA256）+ Argon2id + TOTP |
 
