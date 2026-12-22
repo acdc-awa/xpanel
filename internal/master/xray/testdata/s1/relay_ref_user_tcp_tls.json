@@ -7,7 +7,11 @@
     ],
     "tag": "api"
   },
-  "dns": {},
+  "dns": {
+    "servers": [
+      "localhost"
+    ]
+  },
   "geodata": {
     "cron": "0 5 * * *"
   },

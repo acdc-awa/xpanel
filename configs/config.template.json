@@ -20,7 +20,9 @@
     }
   },
   "stats": {},
-  "dns": {},
+  "dns": {
+    "servers": ["localhost"]
+  },
   "transport": {},
   "inbounds": [],
   "outbounds": [

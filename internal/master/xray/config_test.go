@@ -2525,3 +2525,44 @@ func TestSanitize_XhttpQuicBrutalMigrated(t *testing.T) {
 		t.Fatalf("xhttp quicParams.congestion = %v, want force-brutal", qp["congestion"])
 	}
 }
+
+// TestGenerate_DNSLocalhostExplicitServer 回归测试（Xray v26.12.22 上游 NewLocalDNSClient timeoutMs=0 Bug）：
+// 当生成配置只有空 "dns": {} 时，Xray v26.12.22 回退路径 NewLocalDNSClient 漏初始化 timeoutMs（为 0），
+// 导致 ForceIPv4/ForceIPv6 出站的所有域名解析在 0ns 立刻 i/o timeout (rcode: 2)。
+// 显式写入 "dns": {"servers": ["localhost"]} 可走 NewClient 默认 4s 超时，同时兼容 26.11.9 与 26.12.22。
+func TestGenerate_DNSLocalhostExplicitServer(t *testing.T) {
+	inbs := []models.Inbound{{ID: 1, ServerID: 1, Tag: "in", Protocol: "vless", Port: 443, Enabled: true}}
+	obs := []models.ServerOutbound{{
+		ID: 1, ServerID: 1, Tag: "direct", Protocol: "freedom",
+		SettingsJSON:       `{"firewall":[{"action":"block","ip":["geoip:private"],"delay":"0"},{"action":"allow"}]}`,
+		StreamSettingsJSON: `{"sockopt":{"domainStrategy":"ForceIPv4"}}`,
+		Enabled:            true,
+	}}
+	raw, err := xray.Generate(inbs, obs, nil, vlessUsers("in"), nil, "direct", "")
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	dnsObj := asObject(t, parsed["dns"], "dns")
+	servers := asArray(t, dnsObj["servers"], "dns.servers")
+	if len(servers) == 0 || servers[0] != "localhost" {
+		t.Fatalf("dns.servers = %v, want [\"localhost\"]", servers)
+	}
+	xrayBin := `..\..\..\tools\xray-windows-64\xray.exe`
+	if _, err := os.Stat(xrayBin); err == nil {
+		cfgFile := filepath.Join(t.TempDir(), "dns-localhost.json")
+		if err := os.WriteFile(cfgFile, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command(xrayBin, "-test", "-c", cfgFile).CombinedOutput()
+		if err != nil {
+			t.Fatalf("xray -test failed: %v\n%s", err, string(out))
+		}
+		if strings.Contains(strings.ToLower(string(out)), "deprecated") {
+			t.Fatalf("xray -test unexpected deprecation warning:\n%s", string(out))
+		}
+	}
+}
