@@ -83,12 +83,11 @@ func TestGenerateConfig_VlessEncRelayHasNoFlow(t *testing.T) {
 	if body == nil {
 		t.Fatal("前置机配置里找不到 to-enc 出站")
 	}
-	vnext := asArray(t, asObject(t, body["settings"], "out settings")["vnext"], "vnext")
-	user := asObject(t, asArray(t, asObject(t, vnext[0], "vnext[0]")["users"], "users")[0], "users[0]")
-	if flow := user["flow"]; flow != nil {
+	outSett := asObject(t, body["settings"], "out settings")
+	if flow := outSett["flow"]; flow != nil {
 		t.Errorf("vlessenc 落地的参照出站不应带 flow，got %v", flow)
 	}
-	if enc, _ := user["encryption"].(string); enc == "" || enc == "none" {
+	if enc, _ := outSett["encryption"].(string); enc == "" || enc == "none" {
 		t.Errorf("vlessenc 落地应派生客户端 encryption，got %q", enc)
 	}
 

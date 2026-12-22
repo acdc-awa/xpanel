@@ -487,8 +487,10 @@ func TestFreedomFinalRulesMigration(t *testing.T) {
 	noDelay := mk("legacy-panel", "freedom", `{"domainStrategy":"AsIs","finalRules":[{"action":"block","ip":["geoip:private"]},{"action":"allow"}]}`)
 	// 旧键名 blockDelay 指定了区间 → 改名为 delay 且值不变
 	hasDelay := mk("explicit", "freedom", `{"domainStrategy":"AsIs","finalRules":[{"action":"block","ip":["geoip:private"],"blockDelay":"30-90"},{"action":"allow"}]}`)
+	// 旧直通 freedom.settings.proxyProtocol: 2 → 迁往 streamSettings.finalmask.tcp
+	tunnelPP := mk("out-tunnel", "freedom", `{"redirect":"10.0.0.5:443","proxyProtocol":2}`)
 	// 非 freedom 出站 → 不动
-	relay := mk("relay", "vless", `{"vnext":[]}`)
+	relay := mk("relay", "vless", `{"address":"1.2.3.4","port":443,"id":"uuid"}`)
 
 	if err := AutoMigrate(db); err != nil {
 		t.Fatalf("AutoMigrate: %v", err)
@@ -507,7 +509,10 @@ func TestFreedomFinalRulesMigration(t *testing.T) {
 		return s
 	}
 	privateBlockDelay := func(s map[string]any) (string, bool) {
-		rules, _ := s["finalRules"].([]any)
+		if _, still := s["finalRules"]; still {
+			return "finalRules 键未被迁移", true
+		}
+		rules, _ := s["firewall"].([]any)
 		for _, r := range rules {
 			m, _ := r.(map[string]any)
 			if action, _ := m["action"].(string); action != "block" {
@@ -552,11 +557,11 @@ func TestFreedomFinalRulesMigration(t *testing.T) {
 	if d, ok := privateBlockDelay(s); !ok || d != "0" {
 		t.Errorf("种子行应回填私网 block 且 delay=0, got (%q,%v): %v", d, ok, s)
 	}
-	rules, _ := s["finalRules"].([]any)
+	rules, _ := s["firewall"].([]any)
 	if len(rules) != 2 {
-		t.Errorf("种子行 finalRules 应为 block + allow 两条: %v", rules)
+		t.Errorf("种子行 firewall 应为 block + allow 两条: %v", rules)
 	} else if action, _ := rules[1].(map[string]any)["action"].(string); action != "allow" {
-		t.Errorf("种子行 finalRules 末位应为 allow: %v", rules)
+		t.Errorf("种子行 firewall 末位应为 allow: %v", rules)
 	}
 
 	// 上一迁移改成 UseIP 的种子行：回填时策略须落到 sockopt，不丢
@@ -579,9 +584,21 @@ func TestFreedomFinalRulesMigration(t *testing.T) {
 	if d, _ := privateBlockDelay(settingsOf(hasDelay.ID)); d != "30-90" {
 		t.Errorf("旧键 blockDelay 应原值改名为 delay, got %q", d)
 	}
+	// 旧 freedom.settings.proxyProtocol → 迁入 streamSettings.finalmask.tcp
+	sPP := settingsOf(tunnelPP.ID)
+	if _, still := sPP["proxyProtocol"]; still {
+		t.Errorf("旧 settings.proxyProtocol 应被移出: %v", sPP)
+	}
+	var reloadedPP ServerOutbound
+	if err := db.First(&reloadedPP, tunnelPP.ID).Error; err != nil {
+		t.Fatalf("load tunnelPP: %v", err)
+	}
+	if !strings.Contains(reloadedPP.StreamSettingsJSON, `"proxy-protocol"`) {
+		t.Errorf("streamSettings 应写入 finalmask.tcp proxy-protocol, got %s", reloadedPP.StreamSettingsJSON)
+	}
 	// 非 freedom → 不动
 	if _, ok := privateBlockDelay(settingsOf(relay.ID)); ok {
-		t.Error("非 freedom 出站不应被写入 finalRules")
+		t.Error("非 freedom 出站不应被写入 firewall")
 	}
 
 	// 幂等

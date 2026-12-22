@@ -165,14 +165,14 @@ func TestProtocolContracts_VLESSEquivalence(t *testing.T) {
 		t.Fatalf("peerOut 协议不符合预期: %v", peerOut["protocol"])
 	}
 	outSettings := peerOut["settings"].(map[string]any)
-	vnext := outSettings["vnext"].([]any)
-	v0 := vnext[0].(map[string]any)
-	if v0["address"] != "landing.example.com" || v0["port"] != float64(443) {
-		t.Fatalf("vnext 目标不符合预期: %+v", v0)
+	if _, hasLegacy := outSettings["vnext"]; hasLegacy {
+		t.Fatalf("不应再生成已废除的 settings.vnext 嵌套结构: %+v", outSettings)
 	}
-	outUsers := v0["users"].([]any)[0].(map[string]any)
-	if outUsers["id"] != "b8045e7f-71ad-4674-8b65-66778899aabb" || outUsers["flow"] != "xtls-rprx-vision" {
-		t.Fatalf("outUsers 不符合预期: %+v", outUsers)
+	if outSettings["address"] != "landing.example.com" || outSettings["port"] != float64(443) {
+		t.Fatalf("扁平目标地址/端口不符合预期: %+v", outSettings)
+	}
+	if outSettings["id"] != "b8045e7f-71ad-4674-8b65-66778899aabb" || outSettings["flow"] != "xtls-rprx-vision" {
+		t.Fatalf("扁平凭据不符合预期: %+v", outSettings)
 	}
 
 	// 4. 金标准：通过 xray -test 校验

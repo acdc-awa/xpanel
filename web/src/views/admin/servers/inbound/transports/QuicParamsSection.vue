@@ -34,8 +34,8 @@ const { fieldError, fieldWarning, touchField } = useInboundValidation()
 const congestionOptions = computed(() =>
   isHysteria.value
     ? [
-        { label: '自动（填齐带宽走 Brutal，否则 BBR）', value: '' },
-        { label: 'brutal（需带宽协商）', value: 'brutal' },
+        { label: '自动（客户端上报带宽走 Brutal，否则 BBR）', value: '' },
+        { label: 'brutal（按客户端协商，可配上限）', value: 'brutal' },
         { label: 'force-brutal（强制，仅需上行带宽）', value: 'force-brutal' },
         { label: 'bbr', value: 'bbr' },
         { label: 'reno', value: 'reno' },
@@ -44,7 +44,6 @@ const congestionOptions = computed(() =>
         { label: '自动（BBR）', value: '' },
         { label: 'bbr', value: 'bbr' },
         { label: 'reno', value: 'reno' },
-        { label: 'brutal（需填上行带宽）', value: 'brutal' },
         { label: 'force-brutal（需填上行带宽）', value: 'force-brutal' },
       ],
 )
@@ -79,14 +78,14 @@ const placeholders = computed(() =>
 <template>
   <div class="quic-params-section">
     <div class="form-grid">
-      <CsFormItem>
+      <CsFormItem :error="fieldError('quic.congestion')">
         <template #label>
           拥塞控制 (congestion)
           <TipIcon
             :content="
               isHysteria
-                ? '自动：上下行带宽都填了走 Brutal，否则 BBR；force-brutal 仅需服务端上行带宽且不与客户端协商。'
-                : 'XHTTP HTTP/3 无 Brutal 协商头：默认走 BBR；选 brutal 或 force-brutal 时按服务端上行带宽单向限速。'
+                ? '自动/brutal：客户端上报接收带宽即走 Brutal（服务端填写 brutalUp 可作上限封顶），未上报则回落 BBR；force-brutal 仅需服务端上行带宽且不与客户端协商。'
+                : 'XHTTP HTTP/3 无 Brutal 协商头：默认走 BBR；如需单向限速请选 force-brutal 并填服务端上行带宽（不支持 brutal）。'
             "
           />
         </template>
@@ -118,7 +117,7 @@ const placeholders = computed(() =>
       >
         <template #label>
           服务端上行带宽 (brutalUp)
-          <TipIcon content="仅在拥塞控制为 brutal / force-brutal 时生效，用于服务端单向发送速率上限；支持 mbps / gbps 等单位。" />
+          <TipIcon content="仅在拥塞控制为 force-brutal 时生效，用于服务端单向发送速率上限；支持 mbps / gbps 等单位。" />
         </template>
         <CsInput
           :model-value="modelValue.bw_up"

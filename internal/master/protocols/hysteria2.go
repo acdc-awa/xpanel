@@ -540,9 +540,9 @@ func hysteriaFinalMask(dto *contracts.ProxyNodeDTO) map[string]any {
 
 // Hy2BandwidthToMihomo 把 xray 的带宽写法翻译成 mihomo 认可的写法。
 //
-// xray Bandwidth.Bps(): 无单位按字节、k/m/g 按 1024，最终统一 /8；
-// mihomo StringToBps(): 无单位按 Mbps、k/m/g 按 1000，同样 /8。
-//   - 带单位（如 "100 mbps"）→ "<N> <UNIT>bps"，数字不变（两端进制差约 4.9%，见字段语义模型）；
+// xray v26.12.22 起 Bandwidth.Bps() 与 mihomo StringToBps() 均按 1000 进制计算 k/m/g，统一 /8；
+// 差异仅在纯数字无单位（xray 按 bit/s 即 N/8 字节/秒，mihomo 按 Mbps）：
+//   - 带单位（如 "100 mbps"）→ "<N> <UNIT>bps"，数字不变（两端换算严格等价）；
 //   - 纯数字（xray 语义 = N/8 字节/秒）→ "<N/8> Bps"，保持严格等价。
 func Hy2BandwidthToMihomo(raw string) string {
 	s := strings.TrimSpace(strings.ToLower(raw))

@@ -57,7 +57,7 @@ func seedRefPair(t *testing.T, db *gorm.DB) (s1, s2 models.Server, landing model
 	return s1, s2, landing, ref
 }
 
-// pendingVnext 从待推送配置里取指定出站 tag 的 vnext[0]（不存在返回 nil）。
+// pendingVnext 从待推送配置里取指定出站 tag 的扁平 settings（不存在返回 nil）。
 func pendingVnext(t *testing.T, cfgJSON, tag string) map[string]any {
 	t.Helper()
 	var root map[string]any
@@ -71,12 +71,10 @@ func pendingVnext(t *testing.T, cfgJSON, tag string) map[string]any {
 			continue
 		}
 		settings, _ := ob["settings"].(map[string]any)
-		vnext, _ := settings["vnext"].([]any)
-		if len(vnext) == 0 {
+		if len(settings) == 0 {
 			return nil
 		}
-		vn, _ := vnext[0].(map[string]any)
-		return vn
+		return settings
 	}
 	return nil
 }

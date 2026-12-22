@@ -199,26 +199,34 @@ func TestOutboundProxyProtocol_RejectsInvalidSwitchTargets(t *testing.T) {
 	}
 }
 
-func TestOutboundProxyProtocol_ReservedTagPrefix(t *testing.T) {
-	d, r, landing := ppTestServer(t, apiTestDB(t))
+func TestOutboundProxyProtocol_PPPrefixAllowedAndLegacyVnextRejected(t *testing.T) {
+	_, r, landing := ppTestServer(t, apiTestDB(t))
 
+	// Xray v26.12.22 起不再派生 pp-<tag> freedom，pp- 前缀不再保留。
 	if w := doJSON(r, "POST", "/api/v1/admin/servers/1/outbounds", map[string]any{
-		"tag": "pp-fake", "protocol": "vless", "inbound_ref": landing.ID,
-		"send_proxy_protocol": false, "enabled": true,
-	}); w.Code != http.StatusBadRequest {
-		t.Fatalf("pp- 前缀应被拒绝，实际 %d: %s", w.Code, w.Body.String())
-	}
-
-	// 改名成保留前缀同样拒绝
-	if w := doJSON(r, "POST", "/api/v1/admin/servers/1/outbounds", map[string]any{
-		"tag": "normal", "protocol": "vless", "inbound_ref": landing.ID,
+		"tag": "pp-normal", "protocol": "vless", "inbound_ref": landing.ID,
 		"send_proxy_protocol": false, "enabled": true,
 	}); w.Code != http.StatusOK {
-		t.Fatalf("普通出站应创建成功，实际 %d: %s", w.Code, w.Body.String())
+		t.Fatalf("不再派生 pp- 出站后 pp- 前缀应允许创建，实际 %d: %s", w.Code, w.Body.String())
 	}
-	var ob models.ServerOutbound
-	d.DB.Where("tag = ?", "normal").First(&ob)
-	if w := doJSON(r, "PUT", obPath(ob.ID), map[string]any{"tag": "pp-normal"}); w.Code != http.StatusBadRequest {
-		t.Fatalf("改名为 pp- 前缀应被拒绝，实际 %d: %s", w.Code, w.Body.String())
+
+	// 自定义 Outbound JSON 使用已废除的 settings.vnext 嵌套格式必须在保存期拦截
+	if w := doJSON(r, "POST", "/api/v1/admin/servers/1/outbounds", map[string]any{
+		"tag":           "legacy-vnext",
+		"protocol":      "custom",
+		"outbound_json": `{"protocol":"vless","settings":{"vnext":[{"address":"1.2.3.4","port":443,"users":[{"id":"uuid"}]}]}}`,
+		"enabled":       true,
+	}); w.Code != http.StatusBadRequest {
+		t.Fatalf("旧嵌套 vnext 应被拒绝，实际 %d: %s", w.Code, w.Body.String())
+	}
+
+	// 自定义 Outbound JSON 使用已废除的 settings.servers 嵌套格式必须在保存期拦截
+	if w := doJSON(r, "POST", "/api/v1/admin/servers/1/outbounds", map[string]any{
+		"tag":           "legacy-servers",
+		"protocol":      "custom",
+		"outbound_json": `{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":1080}]}}`,
+		"enabled":       true,
+	}); w.Code != http.StatusBadRequest {
+		t.Fatalf("旧嵌套 servers 应被拒绝，实际 %d: %s", w.Code, w.Body.String())
 	}
 }

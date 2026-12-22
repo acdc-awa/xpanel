@@ -59,6 +59,9 @@ func normalizeOutboundShape(in outboundShape) (outboundShape, string) {
 		if p, _ := m["protocol"].(string); strings.TrimSpace(p) == "" {
 			return in, "自定义 Outbound JSON 必须包含非空 protocol 字段"
 		}
+		if err := xray.ValidateOutboundJSON(outJSON); err != nil {
+			return in, err.Error()
+		}
 		if hasRef {
 			return in, "自定义 JSON 与引用入站不能同时设置"
 		}
@@ -193,16 +196,9 @@ func isReservedOutboundTag(tag string) bool {
 	return t == "direct" || t == "blocked"
 }
 
-// isDerivedProxyProtocolTag 判断 tag 是否落在出站级 PROXY Protocol 的派生命名空间。
-// 派生 freedom（pp-<tag>）在生成期内联、不落库、不画卡、也不存在路由规则能指向它
-// （规则落库前要校验出站存在），所以用户出站不得占用该前缀，否则生成时会撞名报错。
-func isDerivedProxyProtocolTag(tag string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(tag)), "pp-")
-}
-
 // validateSendProxyProtocol 校验出站级 PP 开关的前置条件，返回空串表示通过。
-// 只允许「引用 VLESS（tcp）落地入站的引用型出站」开启：自定义 JSON 会覆盖用户手写的
-// sockopt，Hysteria 2 走 QUIC/UDP 没有 PP 头可加，XHTTP 落地不解析 PP 头。
+// 只允许「引用 VLESS（tcp）落地入站的引用型出站」开启：自定义 JSON 请在 finalmask.tcp 中手写，
+// Hysteria 2 走 QUIC/UDP 没有 PP 头可加，XHTTP 落地不解析 PP 头。
 func (d *Deps) validateSendProxyProtocol(send bool, inboundRef *uint64, outboundJSON string) string {
 	if !send {
 		return ""
@@ -211,7 +207,7 @@ func (d *Deps) validateSendProxyProtocol(send bool, inboundRef *uint64, outbound
 		return "PROXY Protocol 只适用于引用落地入站的出站"
 	}
 	if strings.TrimSpace(outboundJSON) != "" {
-		return "自定义 JSON 出站不支持 PROXY Protocol（会覆盖手写的 sockopt）"
+		return "自定义 JSON 出站不支持自动注入 PROXY Protocol，请在 streamSettings.finalmask.tcp 中手动配置 proxy-protocol"
 	}
 	var target models.Inbound
 	if err := d.DB.First(&target, *inboundRef).Error; err != nil {
@@ -403,10 +399,6 @@ func (d *Deps) AdminCreateServerOutbound(c *gin.Context) {
 	}
 	if isReservedOutboundTag(req.Tag) {
 		util.BadRequest(c, "direct 与 blocked 为系统内置预留出站，不可重复手动创建")
-		return
-	}
-	if isDerivedProxyProtocolTag(req.Tag) {
-		util.BadRequest(c, "pp- 为 PROXY Protocol 派生出站的保留前缀，请更换出站 Tag")
 		return
 	}
 	var tagCnt int64
@@ -679,10 +671,6 @@ func (d *Deps) AdminUpdateServerOutbound(c *gin.Context) {
 		// 若当前是非内置出站，禁止重命名为预留 Tag
 		if !isReservedOutboundTag(ob.Tag) && isReservedOutboundTag(tag) {
 			util.BadRequest(c, "不可将出站 Tag 修改为系统预留名称（direct/blocked）")
-			return
-		}
-		if isDerivedProxyProtocolTag(tag) {
-			util.BadRequest(c, "pp- 为 PROXY Protocol 派生出站的保留前缀，请更换出站 Tag")
 			return
 		}
 		var tagCnt int64

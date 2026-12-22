@@ -48,7 +48,7 @@
     {
       "protocol": "freedom",
       "settings": {
-        "finalRules": [
+        "firewall": [
           {
             "action": "block",
             "delay": "0",
@@ -64,7 +64,16 @@
       "tag": "direct"
     },
     {
-      "protocol": "blackhole",
+      "protocol": "freedom",
+      "settings": {
+        "firewall": [
+          {
+            "action": "block",
+            "delay": "0",
+            "logLevel": "none"
+          }
+        ]
+      },
       "tag": "blocked"
     },
     {

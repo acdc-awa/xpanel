@@ -1187,7 +1187,7 @@ async function createRef(outboundId: number, inboundId: number) {
   try {
     await messageBox.confirm(
       `将出站「${out.tag}」设为引用落地入站「${inb.tag}」（${inbServer}）？\n` +
-        'vnext 地址/端口/UUID/传输参数由主控自动构造，无需手填。',
+        '目标地址/端口/凭据/传输参数由主控自动构造，无需手填。',
       '创建 InboundRef 引用',
       { type: 'info' },
     )

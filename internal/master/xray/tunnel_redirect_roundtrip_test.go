@@ -129,22 +129,38 @@ func TestTunnelInbound_RedirectOutbound_DataRoundtrip(t *testing.T) {
 			if st["followRedirect"] != false {
 				t.Errorf("followRedirect = %v, want false", st["followRedirect"])
 			}
-			var obSettings map[string]any
+			var obItem map[string]any
 			for _, ob := range root["outbounds"].([]any) {
 				m := ob.(map[string]any)
 				if m["tag"] == "out-tunnel-e2e" {
-					obSettings, _ = m["settings"].(map[string]any)
+					obItem = m
 				}
 			}
-			if obSettings == nil {
+			if obItem == nil {
 				t.Fatalf("未找到派生出口 out-tunnel-e2e: %s", string(raw))
 			}
+			obSettings, _ := obItem["settings"].(map[string]any)
 			wantRedirect := fmt.Sprintf("127.0.0.1:%d", echoPort)
 			if obSettings["redirect"] != wantRedirect {
 				t.Errorf("redirect = %v, want %v（目标由出站承担）", obSettings["redirect"], wantRedirect)
 			}
-			if _, hasPP := obSettings["proxyProtocol"]; hasPP != tc.wantPP {
-				t.Errorf("proxyProtocol 存在性 = %v, want %v", hasPP, tc.wantPP)
+			if _, legacyPP := obSettings["proxyProtocol"]; legacyPP {
+				t.Errorf("旧 settings.proxyProtocol 不应再出现: %v", obSettings)
+			}
+			hasPP := false
+			if ss, ok := obItem["streamSettings"].(map[string]any); ok {
+				if fm, ok := ss["finalmask"].(map[string]any); ok {
+					if tcpMasks, ok := fm["tcp"].([]any); ok {
+						for _, e := range tcpMasks {
+							if em, ok := e.(map[string]any); ok && em["type"] == "proxy-protocol" {
+								hasPP = true
+							}
+						}
+					}
+				}
+			}
+			if hasPP != tc.wantPP {
+				t.Errorf("finalmask.tcp proxy-protocol 存在性 = %v, want %v", hasPP, tc.wantPP)
 			}
 
 			xrayBin := filepath.Join("..", "..", "..", "tools", "xray-windows-64", "xray.exe")
@@ -195,8 +211,9 @@ func TestTunnelInbound_RedirectOutbound_DataRoundtrip(t *testing.T) {
 				if !tcpOK || !strings.Contains(tcpReply, proxyV2Signature) || !strings.HasSuffix(tcpReply, "PING") {
 					t.Errorf("TCP（透传开启）往返失败: %q；日志: %s", tcpReply, logs.String())
 				}
-				if !udpOK || !strings.Contains(udpReply, proxyV2Signature) {
-					t.Errorf("UDP（透传开启）往返失败: %q", udpReply)
+				// Xray v26.12.22 起 proxy-protocol 位于 finalmask.tcp，仅作用于 TCP，不再污染 UDP 报文
+				if !udpOK || strings.Contains(udpReply, proxyV2Signature) {
+					t.Errorf("UDP（透传开启）应保持原始载荷不含 PP 头: %q", udpReply)
 				}
 			} else {
 				if tcpReply != "ECHO|PING" {
@@ -248,19 +265,21 @@ func tunnelLedgerRows(t *testing.T, inb models.Inbound, ctx *xray.GenerateContex
 	if !ok {
 		t.Fatalf("夹具直通 %s 没有目标（草稿态不该构造派生行）", inb.Tag)
 	}
-	settings, err := xray.TunnelOutboundSettings(host, port, xray.TunnelSendProxyProtocol(&inb))
+	settings, err := xray.TunnelOutboundSettings(host, port)
 	if err != nil {
 		t.Fatalf("构造派生出口 settings 失败: %v", err)
 	}
+	stream := xray.TunnelOutboundStreamSettings(xray.TunnelSendProxyProtocol(&inb))
 	tag := xray.TunnelOutboundTag(inb.Tag)
 	return []models.ServerOutbound{{
-			ServerID:       inb.ServerID,
-			Tag:            tag,
-			Protocol:       "freedom",
-			SettingsJSON:   settings,
-			Enabled:        true,
-			Priority:       models.TunnelOutboundPriority,
-			OwnerInboundID: inb.ID,
+			ServerID:           inb.ServerID,
+			Tag:                tag,
+			Protocol:           "freedom",
+			SettingsJSON:       settings,
+			StreamSettingsJSON: stream,
+			Enabled:            true,
+			Priority:           models.TunnelOutboundPriority,
+			OwnerInboundID:     inb.ID,
 		}}, []models.ServerRoutingRule{{
 			ServerID:       inb.ServerID,
 			OutboundTag:    tag,

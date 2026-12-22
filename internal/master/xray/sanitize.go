@@ -58,6 +58,10 @@ func SanitizeOutboundStreamMap(stream map[string]any) map[string]any {
 	// xray-core #6258：session 旧键名提升
 	liftXhttpSessionKeys(stream)
 
+	// xray-core v26.12.22：XHTTP 下 quicParams.congestion 禁止 "brutal"（仅限 Hysteria），
+	// 存量配置自动归一为 "force-brutal" 防配置校验报错。
+	normalizeXhttpQuicCongestion(stream)
+
 	return stream
 }
 
@@ -103,6 +107,10 @@ func sanitizeStreamMap(stream map[string]any) map[string]any {
 
 	// xray-core #6258：session 旧键名提升
 	liftXhttpSessionKeys(stream)
+
+	// xray-core v26.12.22：XHTTP 下 quicParams.congestion 禁止 "brutal"（仅限 Hysteria），
+	// 存量配置自动归一为 "force-brutal" 防配置校验报错。
+	normalizeXhttpQuicCongestion(stream)
 
 	return stream
 }
@@ -350,5 +358,26 @@ func liftXhttpSessionKeys(stream map[string]any) {
 	if v, ok := xhttp["sessionKey"]; ok {
 		delete(xhttp, "sessionKey")
 		xhttp["sessionIDKey"] = v
+	}
+}
+
+// normalizeXhttpQuicCongestion 适配 xray-core v26.12.22：
+// XHTTP 传输下 quicParams.congestion 禁止 "brutal"（仅限 Hysteria，其余须用 force-brutal/bbr/reno），
+// 若存量配置写了 "brutal"，生成期自动改写为 "force-brutal" 避免配置校验失败。
+func normalizeXhttpQuicCongestion(stream map[string]any) {
+	netName, _ := stream["network"].(string)
+	if !strings.EqualFold(strings.TrimSpace(netName), "xhttp") && !strings.EqualFold(strings.TrimSpace(netName), "splithttp") {
+		return
+	}
+	fm, ok := stream["finalmask"].(map[string]any)
+	if !ok {
+		return
+	}
+	qp, ok := fm["quicParams"].(map[string]any)
+	if !ok {
+		return
+	}
+	if cong, _ := qp["congestion"].(string); strings.EqualFold(strings.TrimSpace(cong), "brutal") {
+		qp["congestion"] = "force-brutal"
 	}
 }

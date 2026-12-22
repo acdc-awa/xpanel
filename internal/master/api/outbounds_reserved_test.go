@@ -88,15 +88,15 @@ func TestEnsureDefaultServerOutbounds(t *testing.T) {
 			if ds, still := settings["domainStrategy"]; still {
 				t.Errorf("种子 direct 不应再带已废弃的 domainStrategy 键: %v", ds)
 			}
-			rules, _ := settings["finalRules"].([]any)
+			rules, _ := settings["firewall"].([]any)
 			if len(rules) == 0 {
-				t.Error("种子 direct 缺少 finalRules：模板的私网拦截规则会丢失")
+				t.Error("种子 direct 缺少 firewall：模板的私网拦截规则会丢失")
 			}
 			// 私网 block 必须显式 delay=0：路由层已不再注入私网规则，
 			// 缺省会退化为官方默认的 30-90s 黑洞挂起（原先由路由层 blocked 出站立即断开）
 			first, _ := rules[0].(map[string]any)
 			if action, _ := first["action"].(string); action != "block" {
-				t.Errorf("种子 direct finalRules[0] 应为 block: %+v", first)
+				t.Errorf("种子 direct firewall[0] 应为 block: %+v", first)
 			}
 			if delay, _ := first["delay"].(string); delay != "0" {
 				t.Errorf("种子 direct 私网 block 应显式 delay=0, got %+v", first)

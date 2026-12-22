@@ -217,22 +217,14 @@ export function validateQuicParams(q: QuicParamsFields, mode: 'hysteria' | 'xhtt
   const err = (field: string, message: string, kind: 'required' | 'format' = 'format') => {
     if (message) issues.push({ field, tab: 'transport', severity: 'error', kind, message })
   }
-  const warn = (field: string, message: string) => {
-    if (message) issues.push({ field, tab: 'transport', severity: 'warning', kind: 'format', message })
-  }
 
   const up = (q.bw_up || '').trim()
   const down = (q.bw_down || '').trim()
   err('quic.bw_up', bandwidthError(up, '服务端上行带宽'))
   if (mode === 'hysteria') {
     err('quic.bw_down', bandwidthError(down, '服务端下行带宽'))
-    if (q.congestion !== 'force-brutal') {
-      if (up && !down) {
-        warn('quic.bw_down', '未填写服务端下行带宽：Hysteria 2 仅单侧带宽时会退回 BBR')
-      } else if (!up && down) {
-        warn('quic.bw_up', '未填写服务端上行带宽：Hysteria 2 仅单侧带宽时会退回 BBR')
-      }
-    }
+  } else if (q.congestion === 'brutal') {
+    err('quic.congestion', 'XHTTP HTTP/3 不支持 brutal（仅 Hysteria 2 可用），请改选 force-brutal、bbr 或 reno')
   }
   if (q.congestion === 'force-brutal' && !up) {
     err('quic.bw_up', 'QUIC 拥塞控制为 force-brutal 时必须填写服务端上行带宽', 'required')

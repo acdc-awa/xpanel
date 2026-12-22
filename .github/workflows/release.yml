@@ -14,19 +14,19 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: "26"
       - name: 构建 amd64 release 包（含前端构建）
         run: bash scripts/build-release.sh "${GITHUB_REF_NAME}"
       - name: 构建 arm64 release 包（复用前端产物）
         run: GOOS=linux GOARCH=arm64 bash scripts/build-release.sh "${GITHUB_REF_NAME}" --no-web
       - name: 发布 Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/xpanel-master-*.tar.gz

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -89,8 +90,14 @@ func TestEnsureTunnelDerived_BackfillAndIdempotent(t *testing.T) {
 	if err := json.Unmarshal([]byte(ob.SettingsJSON), &st); err != nil {
 		t.Fatal(err)
 	}
-	if st["redirect"] != "target.example.com:3306" || st["proxyProtocol"] != float64(2) {
-		t.Errorf("派生出口 settings 不对: %v", st)
+	if st["redirect"] != "target.example.com:3306" {
+		t.Errorf("派生出口 settings.redirect 不对: %v", st)
+	}
+	if _, still := st["proxyProtocol"]; still {
+		t.Errorf("派生出口不应再写旧 settings.proxyProtocol: %v", st)
+	}
+	if !strings.Contains(ob.StreamSettingsJSON, `"proxy-protocol"`) {
+		t.Errorf("派生出口 streamSettings 应含 proxy-protocol finalmask, got %s", ob.StreamSettingsJSON)
 	}
 	rl := ownedRule(t, d.DB, inb.ID)
 	if rl == nil {

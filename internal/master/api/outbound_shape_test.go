@@ -59,7 +59,9 @@ func TestOutboundShapeValidation(t *testing.T) {
 	expectStatus(t, outboundReq(t, r, http.MethodPost, srv.ID, 0,
 		`{"tag":"c2","protocol":"custom","outbound_json":"{\"settings\":{}}"}`), http.StatusBadRequest, "custom без protocol")
 	expectStatus(t, outboundReq(t, r, http.MethodPost, srv.ID, 0,
-		`{"tag":"c3","protocol":"custom","outbound_json":"{\"protocol\":\"vless\",\"settings\":{\"vnext\":[]}}"}`), http.StatusOK, "custom valid")
+		`{"tag":"c3","protocol":"custom","outbound_json":"{\"protocol\":\"vless\",\"settings\":{\"address\":\"1.2.3.4\",\"port\":443,\"id\":\"uuid\"}}"}`), http.StatusOK, "custom valid")
+	expectStatus(t, outboundReq(t, r, http.MethodPost, srv.ID, 0,
+		`{"tag":"c3-legacy","protocol":"custom","outbound_json":"{\"protocol\":\"vless\",\"settings\":{\"vnext\":[]}}"}`), http.StatusBadRequest, "custom legacy vnext rejected")
 	var c3 models.ServerOutbound
 	deps.DB.Where("server_id = ? AND tag = ?", srv.ID, "c3").First(&c3)
 	if c3.Protocol != "custom" || c3.SettingsJSON != "" || c3.StreamSettingsJSON != "" || c3.OutboundJSON == "" {

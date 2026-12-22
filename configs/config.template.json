@@ -28,15 +28,20 @@
       "protocol": "freedom",
       "tag": "direct",
       "settings": {
-        "finalRules": [
+        "firewall": [
           {"action": "block", "ip": ["geoip:private"], "delay": "0"},
           {"action": "allow"}
         ]
       }
     },
     {
-      "protocol": "blackhole",
-      "tag": "blocked"
+      "protocol": "freedom",
+      "tag": "blocked",
+      "settings": {
+        "firewall": [
+          {"action": "block", "delay": "0", "logLevel": "none"}
+        ]
+      }
     },
     {
       "protocol": "freedom",

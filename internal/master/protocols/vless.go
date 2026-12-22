@@ -485,22 +485,18 @@ func (VLESSPlugin) RenderOutbound(dto *contracts.ProxyNodeDTO) (map[string]any, 
 	if encryption == "" {
 		encryption = "none"
 	}
-	user := map[string]any{
+	settings := map[string]any{
+		"address":    dto.ServerHost,
+		"port":       dto.ServerPort,
 		"id":         dto.Auth.UUID,
 		"encryption": encryption,
 	}
 	if dto.Auth.Flow != "" {
-		user["flow"] = dto.Auth.Flow
+		settings["flow"] = dto.Auth.Flow
 	}
 	item := map[string]any{
 		"protocol": "vless",
-		"settings": map[string]any{
-			"vnext": []any{map[string]any{
-				"address": dto.ServerHost,
-				"port":    dto.ServerPort,
-				"users":   []any{user},
-			}},
-		},
+		"settings": settings,
 	}
 
 	net := "tcp"

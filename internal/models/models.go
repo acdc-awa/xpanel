@@ -854,22 +854,13 @@ func moveServerDSIntoOutbound(db *gorm.DB, r legacyServerDSRow) error {
 	return updateOutboundSockoptDomainStrategy(db, &ob, r.DS)
 }
 
-// migrateFreedomFinalRules freedom 出站私网拦截下沉 + 黑洞延迟归一（2026-09-17 路由层私网规则移除，
-// 2026-11-17 起 blockDelay 键名统一为 delay）：
-// 路由层不再注入 {"ip":["geoip:private"],"outboundTag":"blocked"}——路由规则自上而下首个命中生效，
-// 该规则不带 inbound/outbound 维度限定，会抢在管理员「入站 → 其他出站」的规则之前拦掉目标为私网的
-// 连接（且注入规则在 UI 中不可见，管理员无从排查）。私网拦截改由 freedom 出站 finalRules 承担，故：
-//  1. finalRules 的 blockDelay 键 → delay（xray v26.11 起弃用旧键名；值原样搬运）；
-//     已含 block geoip:private 但没有任何延迟字段的行 → 补 delay:"0"。原先路由层丢给 blocked
-//     出站是立即断开，不补会退化为官方默认 30-90s 黑洞挂起（CN 规则有意不补，保抗探测延迟）。
-//  2. settings 只有 domainStrategy 一个键的 freedom 出站（从未通过出站编辑器保存过面板开关的种子形态）
-//     → 回填 canonical 默认：私网拦截 + allow 兜底，与面板开关默认值（开）及种子行一致。
-//     歧义提示：该形状既可能是没编辑过的种子行，也可能是管理员显式关掉「屏蔽内网私有 IP」后保存的结果，
-//     二者字节相同、无法区分。此处按「不放宽」取舍——这批服务器此前同样拦私网（路由层规则 + freedom
-//     内建安全策略），回填只把拦截位置显式化，不会放宽；确需放行私网的管理员在出站编辑器关掉开关
-//     即可（关闭会写入无条件 allow 规则）。
+// migrateFreedomFinalRules freedom 出站私网拦截下沉 + 黑洞延迟 / firewall / proxyProtocol 归一：
+//   - 2026-09-17：路由层私网规则移除，下沉至 freedom 出站规则；
+//   - 2026-11-17：xray v26.11 起 blockDelay 键名统一为 delay；
+//   - 2026-12-23：xray v26.12.22（#7281）起 finalRules 改名 firewall，freedom.settings.proxyProtocol
+//     迁至 streamSettings.finalmask.tcp 的 proxy-protocol。
 //
-// 幂等：已有 finalRules 的非种子行只做键名/补齐归一，重复运行无匹配项。
+// 幂等：已完成归一的行重复运行无匹配项、不触发写库。
 func migrateFreedomFinalRules(db *gorm.DB) error {
 	if !db.Migrator().HasTable(&ServerOutbound{}) {
 		return nil
@@ -887,68 +878,130 @@ func migrateFreedomFinalRules(db *gorm.DB) error {
 		if err := json.Unmarshal([]byte(ob.SettingsJSON), &settings); err != nil {
 			continue // 非法 JSON：交由出站编辑器修正
 		}
-		rules, hasRules := settings["finalRules"].([]any)
-		if !hasRules {
-			// 种子形态：仅 domainStrategy 一个键 → 回填 canonical。
-			// 解析策略本身搬到官方位置 streamSettings.sockopt.domainStrategy（settings.domainStrategy
-			// 自 xray v26.9.8 起已废弃）；AsIs 是默认值，不落配置。
-			if len(settings) != 1 {
+
+		// 1. 种子形态：仅 domainStrategy 一个键 → 回填 canonical（firewall）+ 搬运 sockopt.domainStrategy。
+		if len(settings) == 1 {
+			if ds, ok := settings["domainStrategy"].(string); ok {
+				var canon map[string]any
+				if err := json.Unmarshal([]byte(DefaultFreedomDirectSettingsJSON), &canon); err != nil {
+					return fmt.Errorf("解析 canonical freedom 默认 settings 失败: %w", err)
+				}
+				if err := updateOutboundSettings(db, ob.ID, canon); err != nil {
+					return err
+				}
+				if ds != "" && !strings.EqualFold(ds, "AsIs") {
+					if err := updateOutboundSockoptDomainStrategy(db, &ob, ds); err != nil {
+						return err
+					}
+				}
 				continue
 			}
-			ds, ok := settings["domainStrategy"].(string)
-			if !ok {
-				continue
+		}
+
+		changed := false
+
+		// 2. settings.proxyProtocol（1/2）→ streamSettings.finalmask.tcp 的 proxy-protocol
+		if rawPP, hasPP := settings["proxyProtocol"]; hasPP {
+			delete(settings, "proxyProtocol")
+			changed = true
+			var ver int
+			switch v := rawPP.(type) {
+			case float64:
+				ver = int(v)
+			case int:
+				ver = v
 			}
-			var canon map[string]any
-			if err := json.Unmarshal([]byte(DefaultFreedomDirectSettingsJSON), &canon); err != nil {
-				return fmt.Errorf("解析 canonical freedom 默认 settings 失败: %w", err)
-			}
-			if err := updateOutboundSettings(db, ob.ID, canon); err != nil {
-				return err
-			}
-			if ds != "" && !strings.EqualFold(ds, "AsIs") {
-				if err := updateOutboundSockoptDomainStrategy(db, &ob, ds); err != nil {
+			if ver == 1 || ver == 2 {
+				if err := updateOutboundProxyProtocolMask(db, &ob, ver); err != nil {
 					return err
 				}
 			}
-			continue
 		}
-		// 归一 finalRules 的黑洞延迟：blockDelay 键名 xray v26.11 起弃用（改名 delay），
-		// 存量行改写成 delay；私网拦截规则缺延迟时补 "0"。
-		changed := false
-		for _, r := range rules {
-			m, ok := r.(map[string]any)
-			if !ok {
-				continue
+
+		// 3. finalRules → firewall（已有 firewall 时丢弃旧键，以 firewall 为准）
+		if oldRules, hasOld := settings["finalRules"]; hasOld {
+			delete(settings, "finalRules")
+			if _, hasNew := settings["firewall"]; !hasNew {
+				settings["firewall"] = oldRules
 			}
-			if action, _ := m["action"].(string); action != "block" {
-				continue
-			}
-			// blockDelay → delay（值原样搬运；已有 delay 时以 delay 为准）
-			if old, has := m["blockDelay"]; has {
-				delete(m, "blockDelay")
-				if _, hasNew := m["delay"]; !hasNew {
-					m["delay"] = old
-				}
-				changed = true
-			}
-			if _, hasDelay := m["delay"]; hasDelay {
-				continue
-			}
-			if ips, ok := m["ip"].([]any); !ok || len(ips) == 0 || ips[0] != "geoip:private" {
-				continue
-			}
-			m["delay"] = "0"
 			changed = true
 		}
+
+		// 4. 归一 firewall 的黑洞延迟：blockDelay → delay；私网拦截缺延迟补 "0"。
+		if rules, ok := settings["firewall"].([]any); ok {
+			for _, r := range rules {
+				m, ok := r.(map[string]any)
+				if !ok {
+					continue
+				}
+				if action, _ := m["action"].(string); action != "block" {
+					continue
+				}
+				if old, has := m["blockDelay"]; has {
+					delete(m, "blockDelay")
+					if _, hasNew := m["delay"]; !hasNew {
+						m["delay"] = old
+					}
+					changed = true
+				}
+				if _, hasDelay := m["delay"]; hasDelay {
+					continue
+				}
+				if ips, ok := m["ip"].([]any); !ok || len(ips) == 0 || ips[0] != "geoip:private" {
+					continue
+				}
+				m["delay"] = "0"
+				changed = true
+			}
+			if changed {
+				settings["firewall"] = rules
+			}
+		}
+
 		if !changed {
 			continue
 		}
-		settings["finalRules"] = rules
 		if err := updateOutboundSettings(db, ob.ID, settings); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+// updateOutboundProxyProtocolMask 把旧 freedom.settings.proxyProtocol 迁入
+// streamSettings.finalmask.tcp 的 proxy-protocol（幂等，不重复追加）。
+func updateOutboundProxyProtocolMask(db *gorm.DB, ob *ServerOutbound, version int) error {
+	stream := map[string]any{}
+	if raw := strings.TrimSpace(ob.StreamSettingsJSON); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &stream); err != nil {
+			return nil
+		}
+	}
+	fm, _ := stream["finalmask"].(map[string]any)
+	if fm == nil {
+		fm = map[string]any{}
+		stream["finalmask"] = fm
+	}
+	tcpMasks, _ := fm["tcp"].([]any)
+	for _, entry := range tcpMasks {
+		if m, ok := entry.(map[string]any); ok {
+			if typ, _ := m["type"].(string); strings.EqualFold(strings.TrimSpace(typ), "proxy-protocol") {
+				return nil
+			}
+		}
+	}
+	fm["tcp"] = append(tcpMasks, map[string]any{
+		"type":     "proxy-protocol",
+		"settings": map[string]any{"version": version},
+	})
+	raw, err := json.Marshal(stream)
+	if err != nil {
+		return fmt.Errorf("序列化出站 %d streamSettings 失败: %w", ob.ID, err)
+	}
+	if err := db.Model(&ServerOutbound{}).Where("id = ?", ob.ID).Update("stream_settings_json", string(raw)).Error; err != nil {
+		return fmt.Errorf("回填出站 %d streamSettings 失败: %w", ob.ID, err)
+	}
+	ob.StreamSettingsJSON = string(raw)
 	return nil
 }
 

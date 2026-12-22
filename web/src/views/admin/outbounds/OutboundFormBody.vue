@@ -154,22 +154,18 @@ const form = reactive({
 const OUTBOUND_JSON_PLACEHOLDER = `{
   "protocol": "vless",
   "settings": {
-    "vnext": [{
-      "address": "203.0.113.10",
-      "port": 443,
-      "users": [{
-        "id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-        "encryption": "none",
-        "flow": "xtls-rprx-vision"
-      }]
-    }]
+    "address": "203.0.113.10",
+    "port": 443,
+    "id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+    "encryption": "none",
+    "flow": "xtls-rprx-vision"
   },
   "streamSettings": {
     "network": "tcp",
     "security": "reality",
     "realitySettings": {
       "serverName": "www.example.com",
-      "publicKey": "REALITY_PUBLIC_KEY",
+      "password": "REALITY_PUBLIC_KEY",
       "shortId": "0123abcd",
       "fingerprint": "chrome"
     }
@@ -298,11 +294,14 @@ function parseExisting() {
           (o) => o.value.toLowerCase() === String(rawDs).trim().toLowerCase(),
         )
         form.domain_strategy = matchedDs ? matchedDs.value : rawDs
-        form.block_private =
-          Array.isArray(settings.finalRules) &&
-          settings.finalRules.some(
-            (r: any) => r.action === 'block' && Array.isArray(r.ip) && r.ip.includes('geoip:private'),
-          )
+        const fwRules = Array.isArray(settings.firewall)
+          ? settings.firewall
+          : Array.isArray(settings.finalRules)
+            ? settings.finalRules
+            : []
+        form.block_private = fwRules.some(
+          (r: any) => r.action === 'block' && Array.isArray(r.ip) && r.ip.includes('geoip:private'),
+        )
         form.block_cn = !!settings.block_cn
         form.redirect = settings.redirect || ''
       } else {
@@ -380,7 +379,7 @@ function buildBasicSettingsJSON(): string {
   const rules: Record<string, any>[] = []
   if (form.block_private) rules.push({ action: 'block', ip: ['geoip:private'], delay: '0' })
   rules.push({ action: 'allow' })
-  s.finalRules = rules
+  s.firewall = rules
   return JSON.stringify(s)
 }
 
@@ -412,6 +411,10 @@ function validateCustomJSON(): Record<string, any> | null {
     toast.warning('Outbound JSON 必须包含非空 protocol 字段')
     return null
   }
+  if (obj.settings && typeof obj.settings === 'object' && ('vnext' in obj.settings || 'servers' in obj.settings)) {
+    toast.warning('Xray v26.12.22 已废除 settings.vnext / settings.servers 嵌套写法，请改用扁平 settings')
+    return null
+  }
   return obj
 }
 
@@ -427,10 +430,6 @@ async function save(): Promise<boolean> {
   const lowerTag = form.tag.trim().toLowerCase()
   if (!targetOutbound.value && (lowerTag === 'direct' || lowerTag === 'blocked')) {
     toast.warning('direct 与 blocked 为系统内置预留出站，请使用其他 Tag')
-    return false
-  }
-  if (lowerTag.startsWith('pp-')) {
-    toast.warning('pp- 为 PROXY Protocol 派生出站的保留前缀，请更换出站 Tag')
     return false
   }
 

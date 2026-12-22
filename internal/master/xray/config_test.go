@@ -2,7 +2,6 @@ package xray_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -222,9 +221,9 @@ func TestGenerateConfig_ComplexOutbounds(t *testing.T) {
 }
 
 func TestGenerateConfig_VLESSOutbound_Normalize(t *testing.T) {
-	// 01 号文档 §4 第 4 项 + 附注：
-	// - 裸 {vnext:[...]} settings 只进 settings，不得顶层 + settings 双写
-	// - vless 出站 users 缺 encryption 时兜底注入 "none"；已有值不覆盖
+	// Xray v26.12.22 扁平 VLESS 出站：
+	// - 裸 {address, port, id} settings 只进 settings，不得顶层 + settings 双写
+	// - vless 出站缺 encryption 时兜底注入 "none"；已有值不覆盖
 	inbounds := []models.Inbound{
 		{ID: 1, Tag: "vless-in", Protocol: "vless", Port: 443, Enabled: true},
 	}
@@ -233,7 +232,11 @@ func TestGenerateConfig_VLESSOutbound_Normalize(t *testing.T) {
 	outbounds := []models.ServerOutbound{
 		{
 			ID: 1, ServerID: 1, Tag: "proxy-out", Protocol: "vless", Enabled: true,
-			SettingsJSON: `{"vnext":[{"address":"remote.proxy.com","port":443,"users":[{"id":"uuid-1"},{"id":"uuid-2","encryption":"none"}]}]}`,
+			SettingsJSON: `{"address":"remote.proxy.com","port":443,"id":"uuid-1"}`,
+		},
+		{
+			ID: 2, ServerID: 1, Tag: "proxy-out-keep", Protocol: "vless", Enabled: true,
+			SettingsJSON: `{"address":"remote.proxy.com","port":443,"id":"uuid-2","encryption":"none"}`,
 		},
 	}
 
@@ -247,27 +250,32 @@ func TestGenerateConfig_VLESSOutbound_Normalize(t *testing.T) {
 	}
 
 	obs := asArray(t, parsed["outbounds"], "outbounds")
-	var ob map[string]any
-	for _, o := range obs {
-		if om, _ := o.(map[string]any); om["tag"] == "proxy-out" {
-			ob = om
+	find := func(tag string) map[string]any {
+		for _, o := range obs {
+			if om, _ := o.(map[string]any); om["tag"] == tag {
+				return om
+			}
 		}
+		return nil
 	}
+	ob := find("proxy-out")
 	if ob == nil {
 		t.Fatal("proxy-out outbound not found")
 	}
-	if _, has := ob["vnext"]; has {
-		t.Error("bare vnext leaked to outbound top level (double-write, 附注)")
+	if _, has := ob["address"]; has {
+		t.Error("bare address leaked to outbound top level")
 	}
 	settings := asObject(t, ob["settings"], "settings")
-	vnext := asArray(t, settings["vnext"], "settings.vnext")
-	users0 := asObject(t, asArray(t, asObject(t, vnext[0], "vnext[0]")["users"], "vnext[0].users")[0], "users[0]")
-	if users0["encryption"] != "none" {
-		t.Errorf("users[0].encryption = %v, want none (兜底注入)", users0["encryption"])
+	if settings["encryption"] != "none" {
+		t.Errorf("settings.encryption = %v, want none (兜底注入)", settings["encryption"])
 	}
-	users1 := asObject(t, asArray(t, asObject(t, vnext[0], "vnext[0]")["users"], "vnext[0].users")[1], "users[1]")
-	if users1["encryption"] != "none" {
-		t.Errorf("users[1].encryption = %v, want none (原值保留)", users1["encryption"])
+	obKeep := find("proxy-out-keep")
+	if obKeep == nil {
+		t.Fatal("proxy-out-keep outbound not found")
+	}
+	settingsKeep := asObject(t, obKeep["settings"], "settingsKeep")
+	if settingsKeep["encryption"] != "none" {
+		t.Errorf("settingsKeep.encryption = %v, want none (原值保留)", settingsKeep["encryption"])
 	}
 }
 
@@ -302,8 +310,14 @@ func TestValidateRealityStream(t *testing.T) {
 }
 
 func TestValidateOutbound(t *testing.T) {
-	if err := xray.ValidateOutbound(`{"vnext":[]}`, `{"network":"tcp"}`); err != nil {
-		t.Errorf("valid outbound rejected: %v", err)
+	if err := xray.ValidateOutbound(`{"address":"1.2.3.4","port":443,"id":"uuid"}`, `{"network":"tcp"}`); err != nil {
+		t.Errorf("valid flat outbound rejected: %v", err)
+	}
+	if err := xray.ValidateOutbound(`{"vnext":[]}`, `{"network":"tcp"}`); err == nil {
+		t.Error("expected error for removed legacy vnext format")
+	}
+	if err := xray.ValidateOutbound(`{"servers":[]}`, `{"network":"tcp"}`); err == nil {
+		t.Error("expected error for removed legacy servers format")
 	}
 	if err := xray.ValidateOutbound(`{bad`, ``); err == nil {
 		t.Error("expected error for bad settings json")
@@ -420,15 +434,14 @@ func TestGenerateConfig_InboundRefOutbound(t *testing.T) {
 		t.Errorf("protocol = %v", ob["protocol"])
 	}
 	settings := asObject(t, ob["settings"], "settings")
-	vnext := asArray(t, settings["vnext"], "vnext")
-	vn0 := asObject(t, vnext[0], "vnext[0]")
-	if vn0["address"] != "10.0.0.5" || vn0["port"] != float64(443) {
-		t.Errorf("vnext address/port 自动构造失败: %v", vn0)
+	if _, has := settings["vnext"]; has {
+		t.Errorf("不应再输出旧嵌套 vnext: %v", settings)
 	}
-	users := asArray(t, vn0["users"], "users")
-	u0 := asObject(t, users[0], "users[0]")
-	if u0["id"] != target.InternalUUID || u0["encryption"] != "none" || u0["flow"] != "xtls-rprx-vision" {
-		t.Errorf("vnext users 自动构造失败: %v", u0)
+	if settings["address"] != "10.0.0.5" || settings["port"] != float64(443) {
+		t.Errorf("扁平 address/port 自动构造失败: %v", settings)
+	}
+	if settings["id"] != target.InternalUUID || settings["encryption"] != "none" || settings["flow"] != "xtls-rprx-vision" {
+		t.Errorf("扁平 id/encryption/flow 自动构造失败: %v", settings)
 	}
 	stream := asObject(t, ob["streamSettings"], "streamSettings")
 	reality := asObject(t, stream["realitySettings"], "realitySettings")
@@ -500,8 +513,14 @@ func TestGenerateConfig_TunnelDerivedFreedomSkipsCredentialPrecheck(t *testing.T
 		if settings["redirect"] != "10.0.0.5:443" {
 			t.Errorf("redirect = %v, want 10.0.0.5:443", settings["redirect"])
 		}
-		if fmt.Sprintf("%v", settings["proxyProtocol"]) != "2" {
-			t.Errorf("proxyProtocol = %v, want 2", settings["proxyProtocol"])
+		if _, still := settings["proxyProtocol"]; still {
+			t.Errorf("旧 settings.proxyProtocol 应已迁至 streamSettings.finalmask.tcp: %v", settings)
+		}
+		ss := asObject(t, m["streamSettings"], "streamSettings")
+		fm := asObject(t, ss["finalmask"], "finalmask")
+		tcpMasks := asArray(t, fm["tcp"], "finalmask.tcp")
+		if len(tcpMasks) != 1 || asObject(t, tcpMasks[0], "tcp[0]")["type"] != "proxy-protocol" {
+			t.Errorf("finalmask.tcp 应包含 proxy-protocol: %v", tcpMasks)
 		}
 	}
 	if !found {
@@ -1066,15 +1085,12 @@ func TestGenerateConfig_InboundRefVlessEnc(t *testing.T) {
 		t.Fatal("to-landing-ve outbound not found")
 	}
 	settings := asObject(t, ob["settings"], "settings")
-	vnext := asArray(t, settings["vnext"], "vnext")
-	users := asArray(t, asObject(t, vnext[0], "vnext[0]")["users"], "users")
-	u0 := asObject(t, users[0], "users[0]")
 	wantEnc := "mlkem768x25519plus.native.0rtt." + goldenMlkemEK
-	if u0["encryption"] != wantEnc {
-		t.Errorf("encryption 派生失败:\n got %v\nwant %s", u0["encryption"], wantEnc)
+	if settings["encryption"] != wantEnc {
+		t.Errorf("encryption 派生失败:\n got %v\nwant %s", settings["encryption"], wantEnc)
 	}
-	if u0["flow"] != nil {
-		t.Errorf("vlessenc 目标不应带 flow（与 XTLS 不搭配）: %v", u0["flow"])
+	if settings["flow"] != nil {
+		t.Errorf("vlessenc 目标不应带 flow（与 XTLS 不搭配）: %v", settings["flow"])
 	}
 	stream := asObject(t, ob["streamSettings"], "streamSettings")
 	if stream["security"] != "none" {
@@ -1199,8 +1215,11 @@ func TestGenerate_BlockCN(t *testing.T) {
 		t.Errorf("block_cn 面板键不应透传给 xray: %+v", direct.Settings)
 	}
 
-	// 2. block_cn 拆分为 finalRules：{"block","geoip:cn"} 注入且位于 allow 兜底之前
-	rules, _ := direct.Settings["finalRules"].([]any)
+	// 2. block_cn 拆分为 firewall（同时兼容旧输入 finalRules）：{"block","geoip:cn"} 注入且位于 allow 兜底之前
+	if _, still := direct.Settings["finalRules"]; still {
+		t.Errorf("旧键 finalRules 应已归一为 firewall: %+v", direct.Settings)
+	}
+	rules, _ := direct.Settings["firewall"].([]any)
 	blockCNIdx, allowIdx := -1, -1
 	for i, r := range rules {
 		m, ok := r.(map[string]any)
@@ -1217,7 +1236,7 @@ func TestGenerate_BlockCN(t *testing.T) {
 		}
 	}
 	if blockCNIdx == -1 {
-		t.Errorf("finalRules 中缺少 {block, geoip:cn}: %+v", rules)
+		t.Errorf("firewall 中缺少 {block, geoip:cn}: %+v", rules)
 	}
 	if allowIdx != -1 && blockCNIdx > allowIdx {
 		t.Errorf("block geoip:cn 必须在 allow 兜底之前: %+v", rules)
@@ -1303,7 +1322,7 @@ func TestGenerate_PrivateBlockScopedToOutbound(t *testing.T) {
 		t.Errorf("管理员 relay 规则丢失: %+v", root.Routing.Rules)
 	}
 
-	// 3. 私网拦截落在 direct 出站的 finalRules 上，且 delay=0（立即断开，非官方默认 30-90s 黑洞）
+	// 3. 私网拦截落在 direct 出站的 firewall 上，且 delay=0（立即断开，非官方默认 30-90s 黑洞）
 	var directSettings map[string]any
 	for _, o := range root.Outbounds {
 		if o["tag"] == "direct" {
@@ -1313,16 +1332,16 @@ func TestGenerate_PrivateBlockScopedToOutbound(t *testing.T) {
 	if directSettings == nil {
 		t.Fatal("direct 出站缺失")
 	}
-	finalRules, _ := directSettings["finalRules"].([]any)
-	if len(finalRules) == 0 {
-		t.Fatalf("direct 缺 finalRules：私网拦截会整体失效: %+v", directSettings)
+	firewall, _ := directSettings["firewall"].([]any)
+	if len(firewall) == 0 {
+		t.Fatalf("direct 缺 firewall：私网拦截会整体失效: %+v", directSettings)
 	}
-	firstRule, _ := finalRules[0].(map[string]any)
+	firstRule, _ := firewall[0].(map[string]any)
 	if action, _ := firstRule["action"].(string); action != "block" {
-		t.Errorf("finalRules[0] 应为 block: %+v", firstRule)
+		t.Errorf("firewall[0] 应为 block: %+v", firstRule)
 	}
 	if ips, _ := firstRule["ip"].([]any); len(ips) == 0 || ips[0] != "geoip:private" {
-		t.Errorf("finalRules[0] 应拦 geoip:private: %+v", firstRule)
+		t.Errorf("firewall[0] 应拦 geoip:private: %+v", firstRule)
 	}
 	if delay, _ := firstRule["delay"].(string); delay != "0" {
 		t.Errorf("私网 block 应显式 delay=0（否则退化为 30-90s 黑洞挂起）: %+v", firstRule)
@@ -1330,9 +1349,9 @@ func TestGenerate_PrivateBlockScopedToOutbound(t *testing.T) {
 	if old, still := firstRule["blockDelay"]; still {
 		t.Errorf("blockDelay 已弃用，生成配置不应再出现: %v", old)
 	}
-	lastRule, _ := finalRules[len(finalRules)-1].(map[string]any)
+	lastRule, _ := firewall[len(firewall)-1].(map[string]any)
 	if action, _ := lastRule["action"].(string); action != "allow" {
-		t.Errorf("finalRules 末位应为 allow 兜底（freedom 内建安全策略只在无显式规则命中时生效）: %+v", finalRules)
+		t.Errorf("firewall 末位应为 allow 兜底（freedom 内建安全策略只在无显式规则命中时生效）: %+v", firewall)
 	}
 }
 
@@ -1626,11 +1645,17 @@ func TestGenerateConfig_TunnelInbound_Linked(t *testing.T) {
 		t.Errorf("outbound protocol = %v, want freedom", freedomOut["protocol"])
 	}
 	obSettings := asObject(t, freedomOut["settings"], "outbound settings")
-	if fmt.Sprintf("%v", obSettings["proxyProtocol"]) != "2" {
-		t.Errorf("proxyProtocol = %v, want 2", obSettings["proxyProtocol"])
+	if _, still := obSettings["proxyProtocol"]; still {
+		t.Errorf("proxyProtocol 不应再出现在 freedom settings 中: %v", obSettings)
 	}
 	if obSettings["redirect"] != "exit-node.example.com:443" {
 		t.Errorf("redirect = %v, want exit-node.example.com:443（目标由出站承担）", obSettings["redirect"])
+	}
+	obStream := asObject(t, freedomOut["streamSettings"], "outbound streamSettings")
+	obFM := asObject(t, obStream["finalmask"], "outbound finalmask")
+	obTCPMasks := asArray(t, obFM["tcp"], "outbound finalmask.tcp")
+	if len(obTCPMasks) != 1 || asObject(t, obTCPMasks[0], "tcp[0]")["type"] != "proxy-protocol" {
+		t.Errorf("finalmask.tcp 应包含 proxy-protocol: %v", obTCPMasks)
 	}
 
 	// 3. 验证直通路由规则已注入
@@ -2086,10 +2111,8 @@ func TestGenerate_MultiplexedInboundAndZeroSkip(t *testing.T) {
 	}
 
 	outSett := frontOutItem["settings"].(map[string]any)
-	vnext := outSett["vnext"].([]any)[0].(map[string]any)
-	outUser := vnext["users"].([]any)[0].(map[string]any)
-	if outUser["id"] != "88888888-8888-8888-8888-888888888888" {
-		t.Fatalf("前置出站 vnext users[0].id 期望使用出站专属 InternalUUID, 实际: %v", outUser["id"])
+	if outSett["id"] != "88888888-8888-8888-8888-888888888888" {
+		t.Fatalf("前置出站扁平 settings.id 期望使用出站专属 InternalUUID, 实际: %v", outSett["id"])
 	}
 
 	// 3. 随仓真实 xray.exe 金标准校验
@@ -2138,7 +2161,7 @@ func TestGenerate_CustomOutboundJSON(t *testing.T) {
 			Tag:          "my-custom-socks",
 			Protocol:     "custom",
 			Enabled:      true,
-			OutboundJSON: `{"protocol":"socks","settings":{"servers":[{"address":"10.0.0.1","port":1080}]},"streamSettings":{"network":"tcp"}}`,
+			OutboundJSON: `{"protocol":"socks","settings":{"address":"10.0.0.1","port":1080},"streamSettings":{"network":"tcp"}}`,
 		},
 	}
 	raw, err := xray.Generate(nil, outs, nil, nil, nil, "", "")
@@ -2417,5 +2440,88 @@ func TestGenerateConfig_EmptyUsersVLESSAndHysteria2NotSkipped(t *testing.T) {
 		if cerr != nil {
 			t.Fatalf("xray -test 未通过空用户 VLESS+Hysteria2 配置: %v\noutput:\n%s\nconfig:\n%s", cerr, string(out), string(testCfg))
 		}
+	}
+}
+
+// TestGenerateConfig_BlackholeToFreedomFirewall 验证 Xray v26.12.22（#7281）：
+// 面板内部 blackhole 出站在输出层转译为 freedom + 无条件 block firewall（delay="0", logLevel="none", reply），
+// 并经随仓 xray.exe -test 校验零报错且零弃用告警。
+func TestGenerateConfig_BlackholeToFreedomFirewall(t *testing.T) {
+	outs := []models.ServerOutbound{
+		{ID: 1, ServerID: 1, Tag: "blocked", Protocol: "blackhole", SettingsJSON: `{"response":{"type":"http"}}`, Enabled: true},
+		{ID: 2, ServerID: 1, Tag: "blocked-none", Protocol: "blackhole", SettingsJSON: `{"response":{"type":"none"}}`, Enabled: true},
+		{ID: 3, ServerID: 1, Tag: "blocked-custom", Protocol: "blackhole", SettingsJSON: `{"response":{"type":"custom","customResponseData":"Y3VzdG9t"}}`, Enabled: true},
+	}
+	raw, err := xray.Generate(nil, outs, nil, nil, nil, "", "")
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	find := func(tag string) map[string]any {
+		for _, o := range asArray(t, root["outbounds"], "outbounds") {
+			if om, _ := o.(map[string]any); om["tag"] == tag {
+				return om
+			}
+		}
+		return nil
+	}
+	// blocked (http reply)
+	bHTTP := find("blocked")
+	if bHTTP == nil || bHTTP["protocol"] != "freedom" {
+		t.Fatalf("blocked 应转译为 freedom: %v", bHTTP)
+	}
+	fwHTTP := asArray(t, asObject(t, bHTTP["settings"], "settings")["firewall"], "firewall")
+	r0 := asObject(t, fwHTTP[0], "firewall[0]")
+	if r0["action"] != "block" || r0["delay"] != "0" || r0["logLevel"] != "none" {
+		t.Errorf("blocked firewall[0] 基础字段不匹配: %v", r0)
+	}
+	if reply := asObject(t, r0["reply"], "reply"); reply["type"] != "http" {
+		t.Errorf("blocked reply.type = %v, want http", reply["type"])
+	}
+	// blocked-none (无 reply)
+	bNone := find("blocked-none")
+	rNone := asObject(t, asArray(t, asObject(t, bNone["settings"], "settings")["firewall"], "firewall")[0], "firewall[0]")
+	if _, hasReply := rNone["reply"]; hasReply {
+		t.Errorf("response.type=none 不应输出 reply: %v", rNone)
+	}
+	// blocked-custom
+	bCustom := find("blocked-custom")
+	rCustom := asObject(t, asArray(t, asObject(t, bCustom["settings"], "settings")["firewall"], "firewall")[0], "firewall[0]")
+	if reply := asObject(t, rCustom["reply"], "reply"); reply["type"] != "custom" || reply["customResponseData"] != "Y3VzdG9t" {
+		t.Errorf("custom reply 不匹配: %v", reply)
+	}
+
+	// 金标准校验：零报错、零弃用告警
+	xrayBin := `..\..\..\tools\xray-windows-64\xray.exe`
+	if _, err := os.Stat(xrayBin); err == nil {
+		cfgFile := filepath.Join(t.TempDir(), "blackhole-firewall.json")
+		if err := os.WriteFile(cfgFile, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command(xrayBin, "-test", "-c", cfgFile).CombinedOutput()
+		if err != nil {
+			t.Fatalf("xray -test 校验失败: %v\n%s", err, string(out))
+		}
+		if strings.Contains(strings.ToLower(string(out)), "deprecated") {
+			t.Fatalf("xray -test 出现弃用告警:\n%s", string(out))
+		}
+	}
+}
+
+// TestSanitize_XhttpQuicBrutalMigrated 验证 Xray v26.12.22：
+// XHTTP 传输下 quicParams.congestion="brutal" 会被内核拒绝，清洗器必须自动归一为 "force-brutal"。
+func TestSanitize_XhttpQuicBrutalMigrated(t *testing.T) {
+	in := `{"network":"xhttp","security":"tls","finalmask":{"quicParams":{"congestion":"brutal","brutalUp":"100 mbps"}}}`
+	out := xray.SanitizeOutboundStreamSettings(in)
+	var m map[string]any
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	qp := asObject(t, asObject(t, m["finalmask"], "finalmask")["quicParams"], "quicParams")
+	if qp["congestion"] != "force-brutal" {
+		t.Fatalf("xhttp quicParams.congestion = %v, want force-brutal", qp["congestion"])
 	}
 }

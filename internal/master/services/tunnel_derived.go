@@ -95,10 +95,11 @@ func EnsureTunnelDerivedObjects(db *gorm.DB, serverID uint64) error {
 		}
 		live[inb.ID] = true
 		wantTag := xray.TunnelOutboundTag(inb.Tag)
-		wantSettings, err := xray.TunnelOutboundSettings(host, port, xray.TunnelSendProxyProtocol(inb))
+		wantSettings, err := xray.TunnelOutboundSettings(host, port)
 		if err != nil {
 			return err
 		}
+		wantStream := xray.TunnelOutboundStreamSettings(xray.TunnelSendProxyProtocol(inb))
 
 		var wantRef *uint64
 		if inb.TargetInboundID != nil && *inb.TargetInboundID > 0 {
@@ -116,15 +117,16 @@ func EnsureTunnelDerivedObjects(db *gorm.DB, serverID uint64) error {
 				return fmt.Errorf("出站 tag %s 已被现有出站占用，无法为四层直通「%s」创建派生出口", wantTag, inb.Tag)
 			}
 			row := models.ServerOutbound{
-				ServerID:       serverID,
-				Tag:            wantTag,
-				Protocol:       "freedom",
-				SettingsJSON:   wantSettings,
-				InboundRef:     wantRef,
-				OwnerInboundID: inb.ID,
-				Enabled:        inb.Enabled,
-				Priority:       models.TunnelOutboundPriority,
-				Remark:         tunnelDerivedOutboundRemark,
+				ServerID:           serverID,
+				Tag:                wantTag,
+				Protocol:           "freedom",
+				SettingsJSON:       wantSettings,
+				StreamSettingsJSON: wantStream,
+				InboundRef:         wantRef,
+				OwnerInboundID:     inb.ID,
+				Enabled:            inb.Enabled,
+				Priority:           models.TunnelOutboundPriority,
+				Remark:             tunnelDerivedOutboundRemark,
 			}
 			if err := db.Create(&row).Error; err != nil {
 				return err
@@ -141,6 +143,9 @@ func EnsureTunnelDerivedObjects(db *gorm.DB, serverID uint64) error {
 		}
 		if ob.SettingsJSON != wantSettings {
 			updates["settings_json"] = wantSettings
+		}
+		if ob.StreamSettingsJSON != wantStream {
+			updates["stream_settings_json"] = wantStream
 		}
 		if ob.Enabled != inb.Enabled {
 			updates["enabled"] = inb.Enabled

@@ -476,10 +476,10 @@ type ServerOutbound struct {
 	OutboundJSON string `gorm:"type:text" json:"outbound_json,omitempty"`
 	SendThrough  string `gorm:"size:64" json:"send_through,omitempty"`
 	// SendProxyProtocol 引用型出站是否向落地发送 PROXY Protocol v2（携带客户端真实 IP）。
-	// 生成期派生一个不落库的 freedom（tag = pp-<tag>）承担 PP 报文，本行自身注入
-	// sockopt.dialerProxy 指向它；落地入站的接收侧由 syncTargetProxyProtocol 同步。
+	// Xray v26.12.22 起直接在出站自身注入 streamSettings.finalmask.tcp 的 proxy-protocol；
+	// 落地入站的接收侧由 syncTargetProxyProtocol 同步。
 	SendProxyProtocol bool `gorm:"not null;default:false" json:"send_proxy_protocol"`
-	// Phase T 拓扑化：引用目标入站（落地），vnext 由生成器自动构造；空 = 沿用透传 settings_json
+	// Phase T 拓扑化：引用目标入站（落地），扁平出站 settings 由生成器自动构造；空 = 沿用透传 settings_json
 	InboundRef *uint64 `gorm:"index" json:"inbound_ref,omitempty"`
 	// InboundRef 跨机链式出站的专属机间认证凭据（主控同步生成 UUIDv4）
 	InternalUUID   string `gorm:"size:36" json:"internal_uuid,omitempty"`
@@ -500,14 +500,14 @@ type ServerOutbound struct {
 // 域名解析策略不在此处：freedom 的 settings.domainStrategy 自 xray v26.9.8 起已废弃，
 // 唯一落点是 streamSettings.sockopt.domainStrategy（见 xray.normalizeFreedomDomainStrategy）。
 //
-// 语义（对照 xray freedom 的 finalRules）：
+// 语义（对照 xray v26.12.22 freedom 的 firewall，原名 finalRules）：
 //   - {block, ip:geoip:private, delay:"0"}：私网目标在「最终 IP 解析后、拨号前」被拦，
 //     目标不会被拨号；delay 显式设 0 → 立即关闭连接，而非官方默认的 30-90s 黑洞挂起。
-//     （键名原为 blockDelay，xray v26.11 起弃用并改名 delay，生成期会做兼容迁移。）
+//     （键名原为 blockDelay，xray v26.11 起弃用并改名 delay；finalRules 自 v26.12.22 起改名 firewall。）
 //   - {allow}：无条件的兜底放行规则。freedom 内建安全策略（对来自 VLESS/VMess/Trojan/SS 入站的
 //     流量默认阻断私网与保留网段）只在「无显式规则命中」时生效，这条 allow 会取代它——即除私网外
 //     一律放行，同时也不再拦保留网段（官方文档提示需自行评估安全影响）。
-const DefaultFreedomDirectSettingsJSON = `{"finalRules":[{"action":"block","ip":["geoip:private"],"delay":"0"},{"action":"allow"}]}`
+const DefaultFreedomDirectSettingsJSON = `{"firewall":[{"action":"block","ip":["geoip:private"],"delay":"0"},{"action":"allow"}]}`
 
 // ServerRoutingRule 服务器独立路由规则（§多节点 3x-ui 架构）。
 type ServerRoutingRule struct {

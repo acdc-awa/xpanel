@@ -174,7 +174,7 @@ func ValidateInbound(settingsJSON, streamSettings, sniffing string) error {
 }
 
 // ValidateOutbound 校验出站 settings/streamSettings JSON 有效性，
-// 并对 REALITY 密钥与 xmux 做语义预检（01 号文档 §4 第 6 项）。
+// 并对旧嵌套 vnext/servers、REALITY 密钥与 xmux 做语义预检（01 号文档 §4 第 6 项）。
 func ValidateOutbound(settingsJSON, streamSettings string) error {
 	for _, s := range []string{settingsJSON, streamSettings} {
 		if s == "" {
@@ -185,10 +185,67 @@ func ValidateOutbound(settingsJSON, streamSettings string) error {
 			return fmt.Errorf("出站 JSON 无效: %w", err)
 		}
 	}
+	if settingsJSON != "" {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(settingsJSON), &m); err == nil {
+			if err := rejectLegacyOutboundNested(m); err != nil {
+				return err
+			}
+		}
+	}
 	if err := validateXHTTPXmux(streamSettings); err != nil {
 		return err
 	}
 	return ValidateRealityStream(streamSettings)
+}
+
+// ValidateOutboundJSON 校验原生完整 Outbound JSON 是否包含已废除的嵌套 vnext / servers 写法。
+func ValidateOutboundJSON(outboundJSON string) error {
+	if strings.TrimSpace(outboundJSON) == "" {
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(outboundJSON), &m); err != nil {
+		return fmt.Errorf("Outbound JSON 格式非法: %w", err)
+	}
+	if err := rejectLegacyOutboundNested(m); err != nil {
+		return err
+	}
+	if ss, ok := m["streamSettings"]; ok {
+		if raw, err := json.Marshal(ss); err == nil {
+			if err := validateXHTTPXmux(string(raw)); err != nil {
+				return err
+			}
+			if err := ValidateRealityStream(string(raw)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// rejectLegacyOutboundNested 拦截 Xray v26.12.22（#7505 / #7599）已移除的
+// settings.vnext[] / settings.servers[] 嵌套写法，提前在保存期给出清晰中文提示。
+func rejectLegacyOutboundNested(m map[string]any) error {
+	if m == nil {
+		return nil
+	}
+	check := func(obj map[string]any) error {
+		if _, has := obj["vnext"]; has {
+			return fmt.Errorf("Xray v26.12.22 已废除出站 settings.vnext 嵌套写法，请改用扁平 settings（直接写 address、port、id 等字段）")
+		}
+		if _, has := obj["servers"]; has {
+			return fmt.Errorf("Xray v26.12.22 已废除出站 settings.servers 嵌套写法，请改用扁平 settings（直接写 address、port 等字段）")
+		}
+		return nil
+	}
+	if err := check(m); err != nil {
+		return err
+	}
+	if settings, ok := m["settings"].(map[string]any); ok {
+		return check(settings)
+	}
+	return nil
 }
 
 // ValidateUDSInboundStream 校验 UDS 入站与安全层/ALPN 的组合约束。
@@ -485,14 +542,13 @@ func Generate(inbounds []models.Inbound, outbounds []models.ServerOutbound, rout
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
-// mergeOutbounds 合并模板出站与节点自定义出站。模板提供基础（freedom/blackhole），
+// mergeOutbounds 合并模板出站与节点自定义出站。模板提供基础（direct/blocked/api），
 // 节点 ServerOutbound 叠加在模板之上。同 tag 时节点覆盖模板（允许管理员自定义基础策略）。
-// InboundRef 出站忽略手填 settings/streamSettings，vnext 由生成器按目标入站自动构造。
+// InboundRef 出站忽略手填 settings/streamSettings，扁平出站结构由生成器按目标入站自动构造。
 // defaultTag 非空时将该标签的出站移至数组首位（xray 将数组首个出站作为路由默认出口）。
 func mergeOutbounds(tmpl any, outs []models.ServerOutbound, ctx *GenerateContext, defaultTag string) ([]any, error) {
 	seen := make(map[string]int) // tag → index in list
 	list := make([]any, 0)
-	hops := make([]any, 0) // 出站级 PROXY Protocol 派生的 freedom（生成期内联，不落库）
 	if arr, ok := tmpl.([]any); ok {
 		for _, item := range arr {
 			if m, ok := item.(map[string]any); ok {
@@ -529,7 +585,7 @@ func mergeOutbounds(tmpl any, outs []models.ServerOutbound, ctx *GenerateContext
 				}
 			}
 		} else if ob.InboundRef != nil && ctx != nil && ob.Protocol == "freedom" {
-			// InboundRef freedom 出站（四层直通派生链路）：redirect 目标跟随落地入站，保留已配置的 proxyProtocol 等高级项
+			// InboundRef freedom 出站（四层直通派生链路）：redirect 目标跟随落地入站，保留已配置的其它设置
 			var parsed map[string]any
 			if ob.SettingsJSON != "" {
 				_ = json.Unmarshal([]byte(ob.SettingsJSON), &parsed)
@@ -553,7 +609,7 @@ func mergeOutbounds(tmpl any, outs []models.ServerOutbound, ctx *GenerateContext
 						item[k] = v
 					}
 				default:
-					// 裸 settings（如 {"vnext": [...]}）：只进 settings，
+					// 裸 settings（如 {"address": ..., "port": ...}）：只进 settings，
 					// 避免顶层 + settings 双写脏数据（01 号文档 §4 附注）
 					item["settings"] = parsed
 				}
@@ -574,23 +630,26 @@ func mergeOutbounds(tmpl any, outs []models.ServerOutbound, ctx *GenerateContext
 		if ob.SendThrough != "" {
 			item["sendThrough"] = ob.SendThrough
 		}
-		// 出站级 PROXY Protocol：派生 freedom 承担 PP 报文，本体用 dialerProxy 走它。
-		// 派生对象不落库（无路由语义），在列表构建完成后统一追加，避免与模板同 tag 的覆盖分支互相干扰。
+		// 出站级 PROXY Protocol（xray v26.12.22 #7281）：直接挂载到出站自身的
+		// streamSettings.finalmask.tcp，不再派生 pp-<tag> freedom 出站。
 		if ob.SendProxyProtocol {
-			hop, err := applyProxyProtocolHop(item, ob)
-			if err != nil {
+			if err := applyProxyProtocolFinalMask(item, ob); err != nil {
 				return nil, err
 			}
-			hops = append(hops, hop)
 		}
-		// vless 出站 users 兜底注入 encryption:"none"（xray 校验强制，见 01 号文档 §2.2）
+		// blackhole 出站（xray v26.12.22 #7281 已合并进 freedom）在输出层转译为
+		// freedom + 无条件 block firewall，保留面板内部 blackhole 业务语义同时零弃用告警。
+		translateBlackholeOutbound(item)
+		// vless 扁平出站兜底注入 encryption:"none"（xray 校验强制，见 01 号文档 §2.2）
 		normalizeVlessOutbound(item)
-		// freedom 出站面板开关（block_cn）拆分为 finalRules，面板键不透传给 xray
+		// freedom 出站面板开关（block_cn）拆分为 firewall，面板键不透传给 xray
 		translateFreedomPanelKeys(item)
 		// domainStrategy 落到官方位置（streamSettings.sockopt），不再使用已废弃的 settings 字段
 		normalizeFreedomDomainStrategy(item)
-		// finalRules.blockDelay 已弃用，统一改写成 delay
-		normalizeFreedomFinalRulesDelay(item)
+		// 旧 freedom.settings.proxyProtocol 迁至 streamSettings.finalmask.tcp
+		normalizeFreedomProxyProtocol(item)
+		// 兼容旧键名 finalRules → firewall 与 blockDelay → delay
+		normalizeFreedomFirewallDelay(item)
 		tag, _ := item["tag"].(string)
 		if tag != "" {
 			if idx, exists := seen[tag]; exists {
@@ -600,17 +659,6 @@ func mergeOutbounds(tmpl any, outs []models.ServerOutbound, ctx *GenerateContext
 			seen[tag] = len(list)
 		}
 		list = append(list, item)
-	}
-
-	// 派生 PP 出站统一追加（tag 撞名一律报错，绝不静默覆盖用户出站）
-	for _, hop := range hops {
-		hopItem, _ := hop.(map[string]any)
-		hopTag, _ := hopItem["tag"].(string)
-		if _, exists := seen[hopTag]; exists || hopTag == "" {
-			return nil, fmt.Errorf("派生 PROXY Protocol 出站 tag %q 已被占用，请检查是否有同名出站", hopTag)
-		}
-		seen[hopTag] = len(list)
-		list = append(list, hopItem)
 	}
 
 	// 默认出口置顶：xray 路由未命中时使用 outbounds[0] 作为默认出口
@@ -630,47 +678,54 @@ func mergeOutbounds(tmpl any, outs []models.ServerOutbound, ctx *GenerateContext
 	return list, nil
 }
 
-// ProxyProtocolHopTag 出站级 PROXY Protocol 发送所用的派生 freedom 出站 tag。
-// 生成期内联、不落库：它没有路由语义（永远不是规则目标），只作为 sockopt.dialerProxy 的
-// 拨号层。`pp-` 因此是保留前缀——用户出站 tag 不允许使用，路由规则也无法指向它。
-func ProxyProtocolHopTag(outboundTag string) string { return "pp-" + outboundTag }
-
-// ProxyProtocolHopSettingsJSON 派生 freedom 的 settings：目标由调用方（dialerProxy 的 dest）
-// 决定，这里只加 PP 头与兜底放行。allow 不可省——freedom 内建策略会阻断私网/回环目标，
-// 落地在局域网时会被直接 blackhole（2026-10-27 实测复现）。
-const ProxyProtocolHopSettingsJSON = `{"proxyProtocol":2,"finalRules":[{"action":"allow"}]}`
-
-// applyProxyProtocolHop 为开启了开关的引用型出站注入 sockopt.dialerProxy，并返回需要追加的
-// 派生 freedom。任何不满足前置条件的组合都报错（fail-closed），不静默降级：
-// 开关开着却发不出 PP，落地按 REQUIRE 解析时整条链路必然断。
-func applyProxyProtocolHop(item map[string]any, ob models.ServerOutbound) (map[string]any, error) {
-	tag, _ := item["tag"].(string)
-	if tag == "" {
-		return nil, fmt.Errorf("出站 %d 缺少 tag，无法配置 PROXY Protocol", ob.ID)
+// appendProxyProtocolTCPMask 向出站的 streamSettings.finalmask.tcp 追加 proxy-protocol mask（幂等，不重复追加）。
+func appendProxyProtocolTCPMask(item map[string]any, version int) {
+	if version != 1 && version != 2 {
+		version = 2
 	}
 	ss, _ := item["streamSettings"].(map[string]any)
 	if ss == nil {
 		ss = make(map[string]any)
 		item["streamSettings"] = ss
 	}
-	if network, _ := ss["network"].(string); network != "" && network != "tcp" {
-		return nil, fmt.Errorf("出站 %s 的传输层是 %s，PROXY Protocol 仅支持 TCP", tag, network)
+	fm, _ := ss["finalmask"].(map[string]any)
+	if fm == nil {
+		fm = make(map[string]any)
+		ss["finalmask"] = fm
 	}
-	sockopt, _ := ss["sockopt"].(map[string]any)
-	if sockopt == nil {
-		sockopt = make(map[string]any)
-		ss["sockopt"] = sockopt
+	tcpMasks, _ := fm["tcp"].([]any)
+	for _, entry := range tcpMasks {
+		if m, ok := entry.(map[string]any); ok {
+			if typ, _ := m["type"].(string); strings.EqualFold(strings.TrimSpace(typ), "proxy-protocol") {
+				return
+			}
+		}
 	}
-	if existing, _ := sockopt["dialerProxy"].(string); existing != "" {
-		return nil, fmt.Errorf("出站 %s 已自带 sockopt.dialerProxy=%q，与 PROXY Protocol 开关冲突，请先清空该项", tag, existing)
+	fm["tcp"] = append(tcpMasks, map[string]any{
+		"type":     "proxy-protocol",
+		"settings": map[string]any{"version": version},
+	})
+}
+
+// applyProxyProtocolFinalMask 为开启了开关的引用型出站直接注入 streamSettings.finalmask.tcp 的
+// proxy-protocol v2。任何不满足前置条件的组合都报错（fail-closed），不静默降级：
+// 开关开着却发不出 PP，落地按 REQUIRE 解析时整条链路必然断。
+func applyProxyProtocolFinalMask(item map[string]any, ob models.ServerOutbound) error {
+	tag, _ := item["tag"].(string)
+	if tag == "" {
+		return fmt.Errorf("出站 %d 缺少 tag，无法配置 PROXY Protocol", ob.ID)
 	}
-	hopTag := ProxyProtocolHopTag(tag)
-	sockopt["dialerProxy"] = hopTag
-	var settings map[string]any
-	if err := json.Unmarshal([]byte(ProxyProtocolHopSettingsJSON), &settings); err != nil {
-		return nil, err
+	if ob.InboundRef == nil || *ob.InboundRef == 0 {
+		return fmt.Errorf("出站 %s 未引用落地入站，无法配置 PROXY Protocol", tag)
 	}
-	return map[string]any{"tag": hopTag, "protocol": "freedom", "settings": settings}, nil
+	ss, _ := item["streamSettings"].(map[string]any)
+	if ss != nil {
+		if network, _ := ss["network"].(string); network != "" && network != "tcp" && network != "raw" {
+			return fmt.Errorf("出站 %s 的传输层是 %s，PROXY Protocol 仅支持 TCP", tag, network)
+		}
+	}
+	appendProxyProtocolTCPMask(item, 2)
+	return nil
 }
 
 // ctxTarget 从 GenerateContext 取引用目标（nil ctx 安全）。
@@ -711,7 +766,42 @@ func buildRefOutbound(item map[string]any, target RefTarget, ob models.ServerOut
 	return nil
 }
 
-// normalizeVlessOutbound 对 vless 出站的 settings.vnext[].users[] 兜底注入
+// translateBlackholeOutbound 把面板内部的 blackhole 出站在 Xray 输出层转译为
+// freedom + 无条件 block firewall（XTLS/Xray-core#7281），消除 v26.12.22 弃用警告。
+// 必须显式写 delay:"0" 与 logLevel:"none"，否则 freedom 默认黑洞 30-90s 且刷 info 日志。
+func translateBlackholeOutbound(item map[string]any) {
+	proto, _ := item["protocol"].(string)
+	if proto != "blackhole" {
+		return
+	}
+	rule := map[string]any{
+		"action":   "block",
+		"delay":    "0",
+		"logLevel": "none",
+	}
+	if settings, ok := item["settings"].(map[string]any); ok {
+		if resp, ok := settings["response"].(map[string]any); ok {
+			respType := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", resp["type"])))
+			switch respType {
+			case "http":
+				rule["reply"] = map[string]any{"type": "http"}
+			case "custom":
+				reply := map[string]any{"type": "custom"}
+				if data, ok := resp["customResponseData"].(string); ok && data != "" {
+					reply["customResponseData"] = data
+				}
+				rule["reply"] = reply
+			}
+		}
+	}
+	item["protocol"] = "freedom"
+	item["settings"] = map[string]any{
+		"firewall": []any{rule},
+	}
+	delete(item, "streamSettings")
+}
+
+// normalizeVlessOutbound 对扁平 vless 出站的 settings 兜底注入
 // encryption:"none"（缺该字段 xray -test 直接报错；入站相反，禁止 encryption）。
 func normalizeVlessOutbound(item map[string]any) {
 	proto, _ := item["protocol"].(string)
@@ -722,34 +812,35 @@ func normalizeVlessOutbound(item map[string]any) {
 	if settings == nil {
 		return
 	}
-	vnext, _ := settings["vnext"].([]any)
-	for _, vn := range vnext {
-		vm, ok := vn.(map[string]any)
-		if !ok {
-			continue
-		}
-		users, _ := vm["users"].([]any)
-		for _, u := range users {
-			um, ok := u.(map[string]any)
-			if !ok {
-				continue
-			}
-			if _, has := um["encryption"]; !has {
-				um["encryption"] = "none"
-			}
-		}
+	if _, has := settings["encryption"]; !has {
+		settings["encryption"] = "none"
+	}
+}
+
+// liftFreedomFinalRulesToFirewall 把存量/旧写法里的 settings.finalRules 归一为 settings.firewall。
+func liftFreedomFinalRulesToFirewall(settings map[string]any) {
+	if settings == nil {
+		return
+	}
+	old, hasOld := settings["finalRules"]
+	if !hasOld {
+		return
+	}
+	delete(settings, "finalRules")
+	if _, hasNew := settings["firewall"]; !hasNew {
+		settings["firewall"] = old
 	}
 }
 
 // translateFreedomPanelKeys 把 freedom 出站 settings 中的面板专用开关拆分为真实 xray 表达，
 // 面板键本身不透传（xray freedom settings 无 block_cn 字段，静默忽略属于脏配置）。
-// block_cn（阻止回国流量）→ 出站级 finalRules 注入 {"action":"block","ip":["geoip:cn"]}：
-// 路由层规则是全局分发（会误伤中转等其他出口的合法回国链路），finalRules 只拦走该出站的
+// block_cn（阻止回国流量）→ 出站级 firewall 注入 {"action":"block","ip":["geoip:cn"]}：
+// 路由层规则是全局分发（会误伤中转等其他出口的合法回国链路），firewall 只拦走该出站的
 // 流量，且在解析出最终 IP 后、拨号前匹配，域名会被强制解析，比 geosite 更彻底；
 // 域名级拦截无此字段，故仅支持 IP 级。
-// 黑洞延迟有意不设置（保留官方默认 30-90s）：回国拦截历史上一直是出站级 finalRules，
+// 黑洞延迟有意不设置（保留官方默认 30-90s）：回国拦截历史上一直是出站级规则，
 // 黑洞延迟起到抗探测作用；而私网拦截原先由路由层的 blocked 出站「立即断开」承担，改用
-// finalRules 后必须显式 delay:"0" 才能维持同样的快速失败（见 models 的 canonical 默认值）。
+// firewall 后必须显式 delay:"0" 才能维持同样的快速失败（见 models 的 canonical 默认值）。
 func translateFreedomPanelKeys(item map[string]any) {
 	proto, _ := item["protocol"].(string)
 	if proto != "freedom" {
@@ -759,12 +850,13 @@ func translateFreedomPanelKeys(item map[string]any) {
 	if settings == nil {
 		return
 	}
+	liftFreedomFinalRulesToFirewall(settings)
 	blockCN, _ := settings["block_cn"].(bool)
 	delete(settings, "block_cn")
 	if !blockCN {
 		return
 	}
-	rules, _ := settings["finalRules"].([]any)
+	rules, _ := settings["firewall"].([]any)
 	for _, r := range rules {
 		m, ok := r.(map[string]any)
 		if !ok {
@@ -782,12 +874,41 @@ func translateFreedomPanelKeys(item map[string]any) {
 			if action, _ := m["action"].(string); action == "allow" {
 				// 插在 allow 兜底之前（兜底后的规则永不匹配）
 				updated := append(append(rules[:i:i], newRule), rules[i:]...)
-				settings["finalRules"] = updated
+				settings["firewall"] = updated
 				return
 			}
 		}
 	}
-	settings["finalRules"] = append(rules, newRule)
+	settings["firewall"] = append(rules, newRule)
+}
+
+// normalizeFreedomProxyProtocol 把存量 freedom.settings.proxyProtocol（1/2）迁到
+// streamSettings.finalmask.tcp 的 proxy-protocol（xray v26.12.22 #7281），消除弃用警告。
+func normalizeFreedomProxyProtocol(item map[string]any) {
+	if proto, _ := item["protocol"].(string); proto != "freedom" {
+		return
+	}
+	settings, _ := item["settings"].(map[string]any)
+	if settings == nil {
+		return
+	}
+	raw, has := settings["proxyProtocol"]
+	if !has {
+		return
+	}
+	delete(settings, "proxyProtocol")
+	var ver int
+	switch v := raw.(type) {
+	case float64:
+		ver = int(v)
+	case int:
+		ver = v
+	case int64:
+		ver = int(v)
+	}
+	if ver == 1 || ver == 2 {
+		appendProxyProtocolTCPMask(item, ver)
+	}
 }
 
 // normalizeFreedomDomainStrategy 把 freedom 出站里已废弃的 settings.domainStrategy 搬到官方位置
@@ -825,13 +946,12 @@ func normalizeFreedomDomainStrategy(item map[string]any) {
 	sockopt["domainStrategy"] = ds
 }
 
-// normalizeFreedomFinalRulesDelay 把 freedom finalRules 里已弃用的 blockDelay 键改写成 delay。
+// normalizeFreedomFirewallDelay 把 freedom firewall（含旧键名 finalRules）里已弃用的 blockDelay 键改写成 delay。
 //
-// xray v26.11（XTLS/Xray-core#7329）起 blockDelay 改名 delay：旧键仍兼容，但配置加载时每次都会
-// 打一条「deprecated, will be removed soon」告警。生成期统一改写，值原样搬运（区间字符串语义不变，
-// 单位仍是秒）；已同时存在 delay 时以 delay 为准。块内不带该键的规则（如 block_cn 回国拦截）保持
-// 原样——它们依赖官方默认的 30-90s 黑洞延迟做抗探测。
-func normalizeFreedomFinalRulesDelay(item map[string]any) {
+// xray v26.11（XTLS/Xray-core#7329）起 blockDelay 改名 delay，v26.12.22（#7281）起 finalRules 改名 firewall：
+// 生成期统一改写，值原样搬运（区间字符串语义不变，单位仍是秒）；已同时存在 delay 时以 delay 为准。
+// 块内不带该键的规则（如 block_cn 回国拦截）保持原样——它们依赖官方默认的 30-90s 黑洞延迟做抗探测。
+func normalizeFreedomFirewallDelay(item map[string]any) {
 	if proto, _ := item["protocol"].(string); proto != "freedom" {
 		return
 	}
@@ -839,7 +959,8 @@ func normalizeFreedomFinalRulesDelay(item map[string]any) {
 	if settings == nil {
 		return
 	}
-	rules, _ := settings["finalRules"].([]any)
+	liftFreedomFinalRulesToFirewall(settings)
+	rules, _ := settings["firewall"].([]any)
 	for _, r := range rules {
 		m, ok := r.(map[string]any)
 		if !ok {
@@ -1267,16 +1388,23 @@ func TunnelSendProxyProtocol(inb *models.Inbound) bool {
 
 // TunnelOutboundSettings 直通派生 freedom 出站的 settings（目标由 redirect 承担）。
 // C1 起目标住在出站，C2 起该字符串落库（server_outbounds.settings_json）。
-func TunnelOutboundSettings(host string, port int, sendProxyProtocol bool) (string, error) {
+// xray v26.12.22（#7281）起 PROXY Protocol 迁至 streamSettings.finalmask.tcp，见 TunnelOutboundStreamSettings。
+func TunnelOutboundSettings(host string, port int) (string, error) {
 	obSettings := map[string]any{"redirect": fmt.Sprintf("%s:%d", host, port)}
-	if sendProxyProtocol {
-		obSettings["proxyProtocol"] = 2
-	}
 	raw, err := json.Marshal(obSettings)
 	if err != nil {
 		return "", err
 	}
 	return string(raw), nil
+}
+
+// TunnelOutboundStreamSettings 直通派生 freedom 出站的 streamSettings（承载 PROXY Protocol v2）。
+// sendProxyProtocol 为 false 时返回空串；为 true 时写入 finalmask.tcp 的 proxy-protocol（仅作用于 TCP）。
+func TunnelOutboundStreamSettings(sendProxyProtocol bool) string {
+	if !sendProxyProtocol {
+		return ""
+	}
+	return `{"finalmask":{"tcp":[{"type":"proxy-protocol","settings":{"version":2}}]}}`
 }
 
 // buildTunnelInbound 生成四层直通管道入站（tunnel，**只监听**）。
