@@ -398,6 +398,7 @@ const tableColumns = computed<TableColumn[]>(() => {
           :filtering-options="filteringOptions"
           :count-text="`共 ${total} 位用户`"
           filtering-placeholder="按状态、套餐、权限组、角色筛选，或直接搜索邮箱 / UUID / 备注"
+          inline-tokens
           @change="onQueryChange"
         />
       </div>

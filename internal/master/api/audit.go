@@ -18,10 +18,10 @@ import (
 const (
 	auditListDetailCap = 8 * 1024 // 列表接口单条 detail 截断（完整内容走 GET /:id）
 	auditExportMaxRows = 50000    // 单次导出上限：超限提示缩小时间窗
-	auditBackslash     = "\\"
 )
 
-// buildAuditQuery 组装列表/导出共用的筛选条件（唯一入口，避免两处口径漂移）。
+// buildAuditQuery 组装列表/导出共用的结构化 SQL 筛选条件（唯一入口，避免两处口径漂移）。
+// 关键词筛选因需对齐前端渲染出的中文标题与摘要，统一由 queryAuditLogs 走 matchAuditKeyword 处理。
 func (d *Deps) buildAuditQuery(c *gin.Context) *gorm.DB {
 	q := d.DB.Model(&models.AuditLog{})
 
@@ -35,17 +35,7 @@ func (d *Deps) buildAuditQuery(c *gin.Context) *gorm.DB {
 		q = q.Where("category = ?", cat)
 	}
 
-	// 3. 关键词跨字段模糊搜索（action / detail / ip / 操作人快照 / 目标名快照）。
-	// v5 起操作人邮箱与目标名是独立列，卡片上看到的名字因此「搜得到」；
-	// 通配符按 SQL LIKE 语义转义，避免输入 % 或 _ 变成全表匹配。
-	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
-		pat := "%" + escapeLike(kw) + "%"
-		cond := "(action LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\' OR ip LIKE ? ESCAPE '\\'" +
-			" OR operator_name LIKE ? ESCAPE '\\' OR target_name LIKE ? ESCAPE '\\')"
-		q = q.Where(cond, pat, pat, pat, pat, pat)
-	}
-
-	// 4. 操作人筛选
+	// 3. 操作人筛选
 	if op := strings.TrimSpace(c.Query("operator_id")); op != "" {
 		if opID := atoiDefault(op, 0); opID > 0 {
 			q = q.Where("operator_id = ?", opID)
@@ -96,12 +86,52 @@ func (d *Deps) buildAuditQuery(c *gin.Context) *gorm.DB {
 	return q
 }
 
-// escapeLike 转义 LIKE 通配符（配合 ESCAPE '\'）。顺序必须是先反斜杠再 % 与 _。
-func escapeLike(s string) string {
-	s = strings.ReplaceAll(s, auditBackslash, auditBackslash+auditBackslash)
-	s = strings.ReplaceAll(s, "%", auditBackslash+"%")
-	s = strings.ReplaceAll(s, "_", auditBackslash+"_")
-	return s
+// queryAuditLogs 统一执行审计日志筛选（列表与导出共用，保证口径一致）。
+//   - 无 keyword：直接走 SQL COUNT + OFFSET/LIMIT，零额外开销；
+//   - 有 keyword：流式扫描候选行并调用 matchAuditKeyword（直接复用前端同款 title/summary 翻译）。
+//
+// 当 maxTotal > 0 且命中总数超过 maxTotal 时立即中止并返回 exceeded=true（供导出防爆）。
+func (d *Deps) queryAuditLogs(c *gin.Context, offset, limit, maxTotal int) (list []models.AuditLog, total int64, exceeded bool, err error) {
+	q := d.buildAuditQuery(c)
+	kw := strings.ToLower(strings.TrimSpace(c.Query("keyword")))
+	if kw == "" {
+		if err = q.Count(&total).Error; err != nil {
+			return nil, 0, false, err
+		}
+		if maxTotal > 0 && total > int64(maxTotal) {
+			return nil, total, true, nil
+		}
+		err = q.Order("id DESC").Offset(offset).Limit(limit).Find(&list).Error
+		return list, total, false, err
+	}
+
+	rows, err := q.Order("id DESC").Rows()
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer rows.Close()
+
+	list = make([]models.AuditLog, 0, limit)
+	for rows.Next() {
+		var row models.AuditLog
+		if err = d.DB.ScanRows(rows, &row); err != nil {
+			return nil, 0, false, err
+		}
+		if !matchAuditKeyword(row, kw) {
+			continue
+		}
+		total++
+		if maxTotal > 0 && total > int64(maxTotal) {
+			return nil, total, true, nil
+		}
+		if total > int64(offset) && len(list) < limit {
+			list = append(list, row)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	return list, total, false, nil
 }
 
 // truncateAuditDetail 列表用截断：超过 cap 时按 rune 边界切，避免切出半个汉字。
@@ -191,15 +221,8 @@ func (d *Deps) AdminAuditLogs(c *gin.Context) {
 	if size < 1 || size > 100 {
 		size = 20
 	}
-	q := d.buildAuditQuery(c)
-
-	var total int64
-	if err := q.Count(&total).Error; err != nil {
-		util.ServerError(c, "查询失败")
-		return
-	}
-	var list []models.AuditLog
-	if err := q.Order("id DESC").Offset((page - 1) * size).Limit(size).Find(&list).Error; err != nil {
+	list, total, _, err := d.queryAuditLogs(c, (page-1)*size, size, 0)
+	if err != nil {
 		util.ServerError(c, "查询失败")
 		return
 	}
@@ -238,19 +261,13 @@ func (d *Deps) AdminAuditLogDetail(c *gin.Context) {
 // AdminExportAuditLogs GET /api/v1/admin/audit-logs/export —— 按当前筛选导出 CSV。
 // 上限 50000 行：超限不静默截断，直接提示缩小时间窗（导出一份不完整的取证材料比拒绝导出更危险）。
 func (d *Deps) AdminExportAuditLogs(c *gin.Context) {
-	q := d.buildAuditQuery(c)
-	var total int64
-	if err := q.Count(&total).Error; err != nil {
+	list, _, exceeded, err := d.queryAuditLogs(c, 0, auditExportMaxRows, auditExportMaxRows)
+	if err != nil {
 		util.ServerError(c, "查询失败")
 		return
 	}
-	if total > auditExportMaxRows {
-		util.BadRequest(c, fmt.Sprintf("匹配 %d 条，超过单次导出上限 %d 条，请缩小时间范围或补充筛选条件", total, auditExportMaxRows))
-		return
-	}
-	var list []models.AuditLog
-	if err := q.Order("id DESC").Limit(auditExportMaxRows).Find(&list).Error; err != nil {
-		util.ServerError(c, "查询失败")
+	if exceeded {
+		util.BadRequest(c, fmt.Sprintf("匹配结果超过单次导出上限 %d 条，请缩小时间范围或补充筛选条件", auditExportMaxRows))
 		return
 	}
 

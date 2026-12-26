@@ -11,6 +11,8 @@ import (
 type GiftCardQuery struct {
 	Status string // 空 = 全部
 	Search string // code/name 模糊匹配
+	Name   string // 批次名称模糊匹配
+	UsedBy string // 兑换用户邮箱模糊匹配或用户 ID
 	Page   int
 	Size   int
 }

@@ -174,7 +174,7 @@ func (s *GiftCardService) RedeemWithOrder(userID uint64, code string) (*models.G
 }
 
 // ListCards 管理端查询礼品卡列表。
-func (s *GiftCardService) ListCards(page, size int, status, search string) ([]models.GiftCard, int64, error) {
+func (s *GiftCardService) ListCards(page, size int, status, search, name, usedBy string) ([]models.GiftCard, int64, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -184,6 +184,8 @@ func (s *GiftCardService) ListCards(page, size int, status, search string) ([]mo
 	return s.store.ListGiftCards(context.Background(), contracts.GiftCardQuery{
 		Status: status,
 		Search: search,
+		Name:   name,
+		UsedBy: usedBy,
 		Page:   page,
 		Size:   size,
 	})

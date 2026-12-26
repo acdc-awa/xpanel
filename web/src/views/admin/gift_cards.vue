@@ -12,16 +12,18 @@ import {
   CsInput,
   CsInputNumber,
   CsModal,
-  CsOption,
   CsPage,
   CsPaginationBar,
-  CsSelect,
+  CsPropertyFilter,
   CsTable,
   CsToolbar,
   toast,
   messageBox,
+  type PropertyFilterOption,
+  type PropertyFilterProperty,
+  type PropertyFilterQuery,
+  type TableColumn,
 } from '@acdc-awa/cloudscape-vue'
-import type { TableColumn } from '@acdc-awa/cloudscape-vue'
 import {
   getAdminGiftCards,
   batchCreateGiftCards,
@@ -29,6 +31,7 @@ import {
   purgeGiftCard,
 } from '@/api/gift_card'
 import { errMsg } from '@/api/http'
+import HighlightText from '@/components/base/HighlightText.vue'
 import type { GiftCard } from '@/api/types'
 
 const list = ref<GiftCard[]>([])
@@ -36,8 +39,47 @@ const total = ref(0)
 const loading = ref(false)
 const page = ref(1)
 const size = ref(10)
-const statusFilter = ref('')
-const keyword = ref('')
+const filterProperties: PropertyFilterProperty[] = [
+  { key: 'status', propertyLabel: '状态', groupValuesLabel: '选择状态', single: true },
+  {
+    key: 'name',
+    propertyLabel: '批次名称',
+    groupValuesLabel: '输入批次名称',
+    single: true,
+    placeholder: '输入批次名称后按回车',
+  },
+  {
+    key: 'used_by',
+    propertyLabel: '兑换用户',
+    groupValuesLabel: '输入兑换用户邮箱或 ID',
+    single: true,
+    placeholder: '输入用户邮箱或 ID 后按回车',
+  },
+]
+
+const filterOptions: PropertyFilterOption[] = [
+  { propertyKey: 'status', value: 'unused', label: '未使用' },
+  { propertyKey: 'status', value: 'used', label: '已使用' },
+  { propertyKey: 'status', value: 'disabled', label: '已作废' },
+]
+
+const filterQuery = ref<PropertyFilterQuery>({ tokens: [], operation: 'and' })
+const statusFilter = computed(
+  () => filterQuery.value.tokens.find((t) => t.propertyKey === 'status')?.value || '',
+)
+const nameFilter = computed(
+  () => filterQuery.value.tokens.find((t) => t.propertyKey === 'name')?.value || '',
+)
+const usedByFilter = computed(
+  () => filterQuery.value.tokens.find((t) => t.propertyKey === 'used_by')?.value || '',
+)
+const keyword = computed(() =>
+  filterQuery.value.tokens
+    .filter((t) => !t.propertyKey)
+    .map((t) => t.value.trim())
+    .filter(Boolean)
+    .join(' '),
+)
 
 function fmtTime(t: string | null) {
   return t ? formatDateTimeMinute(t) : '—'
@@ -55,6 +97,8 @@ async function load() {
       size: size.value,
       status: statusFilter.value || undefined,
       search: keyword.value || undefined,
+      name: nameFilter.value || undefined,
+      used_by: usedByFilter.value || undefined,
     })
     if (data.code === 0) {
       list.value = data.data.items
@@ -188,21 +232,20 @@ async function purgeCard(row: any) {
   }
 }
 
-function onFilterChange() {
+function onFilterChange(next?: PropertyFilterQuery) {
+  if (next) filterQuery.value = next
   page.value = 1
   load()
 }
 
-const hasFilters = computed(() => Boolean(statusFilter.value || keyword.value.trim()))
-
 function resetFilters() {
-  statusFilter.value = ''
-  keyword.value = ''
-  onFilterChange()
+  filterQuery.value = { tokens: [], operation: 'and' }
+  page.value = 1
+  load()
 }
 
 const emptyText = computed(() =>
-  statusFilter.value || keyword.value.trim()
+  filterQuery.value.tokens.length > 0
     ? '未找到符合条件的礼品卡记录'
     : '暂无礼品卡记录，点击右上角「批量生成礼品卡」',
 )
@@ -241,22 +284,6 @@ function isMutedRow(row: GiftCard) {
 <template>
   <CsPage>
     <CsToolbar>
-      <CsInput
-        v-model="keyword"
-        placeholder="搜索卡密 / 批次名称"
-        prefix-icon="search"
-        clearable
-        class="filter-search"
-        @keyup.enter="onFilterChange"
-        @clear="onFilterChange"
-      />
-      <CsSelect v-model="statusFilter" placeholder="全部状态" clearable class="filter-select" @change="onFilterChange">
-        <CsOption label="全部状态" value="" />
-        <CsOption label="未使用" value="unused" />
-        <CsOption label="已使用" value="used" />
-        <CsOption label="已作废" value="disabled" />
-      </CsSelect>
-      <CsButton v-if="hasFilters" @click="resetFilters">重置</CsButton>
       <CsButton icon-name="refresh" @click="load">刷新</CsButton>
       <template #actions>
         <CsButton variant="primary" icon-name="add-plus" @click="openCreate">批量生成礼品卡</CsButton>
@@ -265,6 +292,18 @@ function isMutedRow(row: GiftCard) {
 
     <!-- 数据表格 -->
     <CsContainer header="卡密列表">
+      <div class="gift-cards-filter-bar">
+        <CsPropertyFilter
+          v-model:query="filterQuery"
+          :filtering-properties="filterProperties"
+          :filtering-options="filterOptions"
+          filtering-placeholder="按状态、批次名称、兑换用户筛选，或搜索卡密 / 批次名称"
+          :count-text="`共 ${total} 张`"
+          inline-tokens
+          @change="onFilterChange"
+          @clear-all="resetFilters"
+        />
+      </div>
       <CsTable
         :wrap-lines="false"
         :items="list"
@@ -275,7 +314,9 @@ function isMutedRow(row: GiftCard) {
         :empty-text="emptyText"
       >
         <template #cell-name="{ row }">
-          <span :class="{ 'cell-muted': isMutedRow(row) }">{{ row.name || '通用礼品卡' }}</span>
+          <span :class="{ 'cell-muted': isMutedRow(row) }">
+            <HighlightText :text="row.name || '通用礼品卡'" :keyword="[keyword, nameFilter]" />
+          </span>
         </template>
         <template #cell-code="{ row }">
           <button
@@ -285,7 +326,7 @@ function isMutedRow(row: GiftCard) {
             title="点击复制卡密"
             @click="copyText(row.code, '卡密')"
           >
-            {{ row.code }}
+            <HighlightText :text="row.code" :keyword="keyword" />
           </button>
         </template>
         <template #cell-face_value="{ row }">
@@ -298,7 +339,7 @@ function isMutedRow(row: GiftCard) {
         </template>
         <template #cell-used_by="{ row }">
           <span v-if="row.used_by" :class="{ 'cell-mono': !!row.used_by_email }">
-            {{ row.used_by_email || `用户 #${row.used_by}` }}
+            <HighlightText :text="row.used_by_email || `用户 #${row.used_by}`" :keyword="usedByFilter" />
           </span>
           <span v-else class="cell-muted">待兑换</span>
         </template>
@@ -399,12 +440,8 @@ function isMutedRow(row: GiftCard) {
 </template>
 
 <style scoped lang="scss">
-.filter-search {
-  width: min(100%, 220px);
-}
-
-.filter-select {
-  width: min(100%, 140px);
+.gift-cards-filter-bar {
+  margin-block-end: var(--space-s-kll7oj, 12px);
 }
 
 .cell-muted {

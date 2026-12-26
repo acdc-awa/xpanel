@@ -553,6 +553,7 @@ async function waitRestart(id: number): Promise<{ ok: boolean; message?: string 
         :latest-agent-version="latestAgentVersion"
         :latest-xray-version="latestXrayVersion"
         :inbound-count-map="inboundCountMap"
+        :highlight="keyword"
         @toggle-select="toggleSelect"
         @toggle-select-all="toggleSelectAll"
         @open-settings="openSettings"

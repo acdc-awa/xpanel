@@ -164,7 +164,7 @@ type GiftCardService interface {
 	Disable(cardID uint64) error
 	Purge(cardID uint64) error
 	ListBalanceLogs(userID uint64, page, size int) ([]models.BalanceLog, int64, error)
-	ListCards(page, size int, status, search string) ([]models.GiftCard, int64, error)
+	ListCards(page, size int, status, search, name, usedBy string) ([]models.GiftCard, int64, error)
 	Redeem(userID uint64, code string) (*models.GiftCard, int64, error)
 	RedeemWithOrder(userID uint64, code string) (*models.GiftCard, *models.Order, int64, error)
 }

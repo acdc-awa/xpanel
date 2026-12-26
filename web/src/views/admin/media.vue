@@ -12,14 +12,18 @@ import {
   CsModal,
   CsPage,
   CsPopover,
-  CsSelect,
+  CsPropertyFilter,
   CsSpaceBetween,
   CsTable,
   toast,
+  type PropertyFilterOption,
+  type PropertyFilterProperty,
+  type PropertyFilterQuery,
   type TableColumn,
 } from '@acdc-awa/cloudscape-vue'
 import { deleteMedia, listMedia, renameMedia, uploadMedia, type MediaItem } from '@/api/media'
 import { formatDate } from '@/utils/format'
+import HighlightText from '@/components/base/HighlightText.vue'
 import MediaProcessModal from './media/MediaProcessModal.vue'
 
 const loading = ref(false)
@@ -32,16 +36,28 @@ const totalBytes = ref(0)
 const maxTotalBytes = ref(500 * 1024 * 1024)
 const maxFileBytes = ref(5 * 1024 * 1024)
 
-const searchQuery = ref('')
-const extFilter = ref('all')
-
-const extOptions = [
-  { value: 'all', label: '全部格式' },
-  { value: 'webp', label: 'WebP' },
-  { value: 'png', label: 'PNG' },
-  { value: 'jpg', label: 'JPEG' },
-  { value: 'gif', label: 'GIF' },
+const filterProperties: PropertyFilterProperty[] = [
+  { key: 'ext', propertyLabel: '格式', groupValuesLabel: '选择图片格式', single: true },
 ]
+
+const filterOptions: PropertyFilterOption[] = [
+  { propertyKey: 'ext', value: 'webp', label: 'WebP' },
+  { propertyKey: 'ext', value: 'png', label: 'PNG' },
+  { propertyKey: 'ext', value: 'jpg', label: 'JPEG' },
+  { propertyKey: 'ext', value: 'gif', label: 'GIF' },
+]
+
+const filterQuery = ref<PropertyFilterQuery>({ tokens: [], operation: 'and' })
+const searchQuery = computed(() =>
+  filterQuery.value.tokens
+    .filter((t) => !t.propertyKey)
+    .map((t) => t.value.trim())
+    .filter(Boolean)
+    .join(' '),
+)
+const extFilter = computed(
+  () => filterQuery.value.tokens.find((t) => t.propertyKey === 'ext')?.value || 'all',
+)
 
 const mediaColumns: TableColumn[] = [
   { id: 'thumb', header: '预览', width: 72 },
@@ -309,19 +325,19 @@ onBeforeUnmount(() => {
       <template #header>
         <CsHeader variant="h2" :counter="`(${filteredItems.length})`">
           已上传图片
-          <template #actions>
-            <div class="filter-bar">
-              <CsSelect v-model="extFilter" :options="extOptions" class="filter-select" />
-              <CsInput
-                v-model="searchQuery"
-                type="search"
-                placeholder="搜索名称或路径..."
-                class="filter-search"
-              />
-            </div>
-          </template>
         </CsHeader>
       </template>
+
+      <div class="media-filter-bar">
+        <CsPropertyFilter
+          v-model:query="filterQuery"
+          :filtering-properties="filterProperties"
+          :filtering-options="filterOptions"
+          filtering-placeholder="按格式筛选，或搜索名称或路径"
+          :count-text="`共 ${filteredItems.length} 张`"
+          inline-tokens
+        />
+      </div>
 
       <CsEmpty
         v-if="!loading && filteredItems.length === 0"
@@ -369,12 +385,15 @@ onBeforeUnmount(() => {
                   class="table-name-btn"
                   :class="{ 'is-unnamed': !item.name }"
                 >
-                  {{ item.name || '未命名' }}
+                  <HighlightText v-if="item.name" :text="item.name" :keyword="searchQuery" />
+                  <template v-else>未命名</template>
                 </button>
               </template>
               <template #content>
                 <div class="path-popover">
-                  <div class="path-popover-url">{{ item.url }}</div>
+                  <div class="path-popover-url">
+                    <HighlightText :text="item.url" :keyword="searchQuery" />
+                  </div>
                   <div class="path-popover-actions">
                     <CsButton
                       variant="inline-link"
@@ -554,18 +573,8 @@ onBeforeUnmount(() => {
   color: var(--color-text-body-secondary-66ygbb);
 }
 
-.filter-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.filter-select {
-  width: 120px;
-}
-
-.filter-search {
-  width: 220px;
+.media-filter-bar {
+  margin-block-end: var(--space-s-kll7oj, 12px);
 }
 
 .table-thumb-btn {
@@ -765,16 +774,5 @@ onBeforeUnmount(() => {
   font-size: 13px;
   color: rgba(255, 255, 255, 0.9);
   text-align: center;
-}
-
-@media (max-width: $bp-tablet-max) {
-  .filter-bar {
-    width: 100%;
-    flex-wrap: wrap;
-  }
-
-  .filter-search {
-    width: 100%;
-  }
 }
 </style>

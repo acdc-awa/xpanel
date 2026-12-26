@@ -29,6 +29,7 @@ import {
 } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { isReservedOutboundTag } from '@/utils/outbound'
+import HighlightText from '@/components/base/HighlightText.vue'
 import OutboundDrawer from './outbounds/OutboundDrawer.vue'
 
 const route = useRoute()
@@ -41,30 +42,10 @@ const serverOptions = computed(() =>
   servers.value.map((s) => ({ label: `${s.name} (${s.host})`, value: s.id })),
 )
 
-const protocolFilterOptions = [
-  { label: '全部协议', value: '' },
-  { label: '待连线', value: 'draft' },
-  { label: '直连 (freedom)', value: 'freedom' },
-  { label: 'VLESS 链', value: 'vless' },
-  { label: 'Hysteria 2', value: 'hysteria' },
-  { label: 'SOCKS5', value: 'socks' },
-  { label: 'HTTP(S)', value: 'http' },
-  { label: '黑洞 (blackhole)', value: 'blackhole' },
-  { label: '原生 JSON', value: 'custom' },
-]
-
-const statusFilterOptions = [
-  { label: '全部状态', value: '' },
-  { label: '已启用', value: 'enabled' },
-  { label: '已停用', value: 'disabled' },
-]
-
 const outbounds = ref<ServerOutbound[]>([])
 const loading = ref(false)
 
 const keyword = ref('')
-const protocolFilter = ref('')
-const statusFilter = ref('')
 const page = ref(1)
 const pageSize = ref(10)
 
@@ -85,37 +66,21 @@ function isDraftOutbound(row: EffectiveOutbound): boolean {
   return row.protocol !== 'blackhole'
 }
 
-const hasFilters = computed(() =>
-  Boolean(keyword.value.trim() || protocolFilter.value || statusFilter.value),
-)
-
-function resetFilters() {
-  keyword.value = ''
-  protocolFilter.value = ''
-  statusFilter.value = ''
-  page.value = 1
-}
+const hasFilters = computed(() => Boolean(keyword.value.trim()))
 
 const filteredOutbounds = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   return displayOutbounds.value.filter((row) => {
-    if (protocolFilter.value === 'draft') {
-      if (!isDraftOutbound(row)) return false
-    } else if (protocolFilter.value) {
-      if (isDraftOutbound(row) || row.protocol !== protocolFilter.value) return false
-    }
-    if (statusFilter.value === 'enabled' && !row.enabled) return false
-    if (statusFilter.value === 'disabled' && row.enabled) return false
-    if (kw) {
-      const hitTag = (row.tag || '').toLowerCase().includes(kw)
-      const hitRemark = (row.remark || '').toLowerCase().includes(kw)
-      if (!hitTag && !hitRemark) return false
-    }
-    return true
+    if (!kw) return true
+    const hitTag = (row.tag || '').toLowerCase().includes(kw)
+    const hitProtocol = (row.protocol || '').toLowerCase().includes(kw)
+    const hitBadge = protocolBadge(row).text.toLowerCase().includes(kw)
+    const hitRemark = (row.remark || '').toLowerCase().includes(kw)
+    return hitTag || hitProtocol || hitBadge || hitRemark
   })
 })
 
-watch([keyword, protocolFilter, statusFilter, serverFilter], () => {
+watch([keyword, serverFilter], () => {
   page.value = 1
 })
 
@@ -287,28 +252,11 @@ onMounted(async () => {
       />
       <CsInput
         v-model="keyword"
-        placeholder="搜索出站标识 / 备注"
+        placeholder="搜索出站标识 / 协议 / 备注"
         clearable
         prefix-icon="search"
         class="filter-search"
       />
-      <CsSelect
-        v-model="protocolFilter"
-        :options="protocolFilterOptions"
-        clearable
-        placeholder="全部协议"
-        aria-label="按协议筛选出站"
-        class="filter-select filter-select--md"
-      />
-      <CsSelect
-        v-model="statusFilter"
-        :options="statusFilterOptions"
-        clearable
-        placeholder="全部状态"
-        aria-label="按状态筛选出站"
-        class="filter-select filter-select--sm"
-      />
-      <CsButton v-if="hasFilters" @click="resetFilters">重置</CsButton>
       <CsButton icon-name="refresh" @click="refreshAll">刷新</CsButton>
       <template #actions>
         <CsButton variant="primary" icon-name="add-plus" :disabled="!serverFilter" @click="openCreate">
@@ -317,7 +265,7 @@ onMounted(async () => {
       </template>
     </CsToolbar>
 
-    <CsContainer header="出站通道">
+    <CsContainer header="出站管理">
       <CsTable
         :wrap-lines="false"
         track-by="id"
@@ -336,7 +284,7 @@ onMounted(async () => {
             title="点击编辑出站"
             @click="openEdit(row)"
           >
-            {{ row.tag }}
+            <HighlightText :text="row.tag" :keyword="keyword" />
           </button>
           <span
             v-else
@@ -344,13 +292,13 @@ onMounted(async () => {
             :class="{ 'is-muted': !row.enabled }"
             :title="derivedTooltip(row)"
           >
-            {{ row.tag }}
+            <HighlightText :text="row.tag" :keyword="keyword" />
           </span>
         </template>
 
         <template #cell-protocol="{ row }">
           <CsBadge :color="protocolBadge(row).color">
-            {{ protocolBadge(row).text }}
+            <HighlightText :text="protocolBadge(row).text" :keyword="keyword" />
           </CsBadge>
         </template>
 
@@ -367,7 +315,7 @@ onMounted(async () => {
             :class="{ 'cell-muted': !row.enabled }"
             :title="row.remark"
           >
-            {{ row.remark }}
+            <HighlightText :text="row.remark" :keyword="keyword" />
           </span>
           <span v-else class="cell-muted">无</span>
         </template>
@@ -417,20 +365,12 @@ onMounted(async () => {
 </template>
 
 <style scoped lang="scss">
-.filter-search {
-  width: 220px;
-}
-
 .filter-select--server {
   width: 240px;
 }
 
-.filter-select--md {
-  width: 155px;
-}
-
-.filter-select--sm {
-  width: 115px;
+.filter-search {
+  width: 240px;
 }
 
 .name-link-btn,
@@ -479,24 +419,9 @@ onMounted(async () => {
 }
 
 @media (max-width: $bp-tablet-max) {
-  .cs-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-xs-m9b7jf, 8px);
-  }
-
-  :deep(.cs-toolbar-main) {
+  .filter-select--server,
+  .filter-search {
     inline-size: 100%;
-
-    .filter-search {
-      inline-size: 100% !important;
-    }
-
-    .filter-select {
-      flex: 1 1 calc(50% - 4px);
-      min-inline-size: 120px;
-      inline-size: auto;
-    }
   }
 
   :deep(.cs-toolbar-actions) {

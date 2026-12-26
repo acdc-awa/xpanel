@@ -15,6 +15,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { toast, messageBox } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
+import HighlightText from '@/components/base/HighlightText.vue'
 import {
   CsAlert,
   CsBadge,
@@ -719,8 +720,8 @@ async function saveAsFromEditor() {
               @click="selectGroup(g.id)"
             >
               <span class="pick-main">
-                <span class="pick-name">{{ g.name }}</span>
-                <span v-if="g.remark" class="pick-remark">{{ g.remark }}</span>
+                <span class="pick-name"><HighlightText :text="g.name" :keyword="groupKeyword" /></span>
+                <span v-if="g.remark" class="pick-remark"><HighlightText :text="g.remark" :keyword="groupKeyword" /></span>
               </span>
               <span class="pick-meta">
                 <CsBadge v-if="g.id === selectedGroupId && groupDirty" color="severity-medium">未保存</CsBadge>

@@ -9,12 +9,21 @@ export function getMyBalanceLogs(page = 1, size = 20) {
 }
 
 // 管理端：礼品卡列表
-export function getAdminGiftCards(params: { page?: number; size?: number; status?: string; search?: string }) {
+export function getAdminGiftCards(params: {
+  page?: number
+  size?: number
+  status?: string
+  search?: string
+  name?: string
+  used_by?: string
+}) {
   const q = new URLSearchParams()
   if (params.page) q.set('page', String(params.page))
   if (params.size) q.set('size', String(params.size))
   if (params.status) q.set('status', params.status)
   if (params.search) q.set('search', params.search)
+  if (params.name) q.set('name', params.name)
+  if (params.used_by) q.set('used_by', params.used_by)
   return http.get<ApiResp<{ items: GiftCard[]; total: number; page: number; size: number }>>(
     `/admin/gift-cards?${q.toString()}`,
   )

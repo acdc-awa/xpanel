@@ -27,6 +27,7 @@ import {
   type TableColumn,
 } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
+import HighlightText from '@/components/base/HighlightText.vue'
 import {
   getCerts,
   createCert,
@@ -730,7 +731,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
             <template #cell-domain="{ item }">
               <div class="cert-primary-cell">
                 <button type="button" class="cert-link-btn" @click="openCertDrawer(item)">
-                  {{ item.domain }}
+                  <HighlightText :text="item.domain" :keyword="certKeyword" />
                 </button>
                 <CsBadge v-if="allSanCount(item) > 1" color="grey">
                   +{{ allSanCount(item) - 1 }} SAN
@@ -740,7 +741,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
 
             <template #cell-source="{ item }">
               <CsBadge v-if="item.ca_id" color="blue">
-                CA：{{ item.ca_name || '托管 CA' }}
+                CA：<HighlightText :text="item.ca_name || '托管 CA'" :keyword="certKeyword" />
               </CsBadge>
               <CsBadge v-else-if="item.self_signed" color="green">自签</CsBadge>
               <CsBadge v-else color="grey">外部导入</CsBadge>
@@ -767,7 +768,10 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
             </template>
 
             <template #cell-remark="{ item }">
-              <span class="cert-remark-cell" :title="item.remark || ''">{{ item.remark || '—' }}</span>
+              <span class="cert-remark-cell" :title="item.remark || ''">
+                <HighlightText v-if="item.remark" :text="item.remark" :keyword="certKeyword" />
+                <template v-else>—</template>
+              </span>
             </template>
 
             <template #cell-actions="{ item }">
@@ -830,10 +834,10 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
             <template #cell-name="{ item }">
               <div class="cert-primary-cell">
                 <button type="button" class="cert-link-btn" @click="openCADrawer(item)">
-                  {{ item.name }}
+                  <HighlightText :text="item.name" :keyword="caKeyword" />
                 </button>
                 <span v-if="item.common_name && item.common_name !== item.name" class="cert-muted">
-                  ({{ item.common_name }})
+                  (<HighlightText :text="item.common_name" :keyword="caKeyword" />)
                 </span>
               </div>
             </template>
@@ -865,7 +869,10 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
             </template>
 
             <template #cell-remark="{ item }">
-              <span class="cert-remark-cell" :title="item.remark || ''">{{ item.remark || '—' }}</span>
+              <span class="cert-remark-cell" :title="item.remark || ''">
+                <HighlightText v-if="item.remark" :text="item.remark" :keyword="caKeyword" />
+                <template v-else>—</template>
+              </span>
             </template>
 
             <template #cell-actions="{ item }">

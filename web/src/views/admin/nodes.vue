@@ -5,21 +5,24 @@ import {
   CsBadge,
   CsButton,
   CsContainer,
-  CsInput,
   CsPage,
   CsPaginationBar,
   CsProgressRing,
-  CsSelect,
+  CsPropertyFilter,
   CsTable,
   CsTabs,
   CsToggle,
   CsToolbar,
   CsTooltip,
   toast,
+  type PropertyFilterOption,
+  type PropertyFilterProperty,
+  type PropertyFilterQuery,
   type TabItem,
   type TableColumn,
 } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
+import HighlightText from '@/components/base/HighlightText.vue'
 import AccessPointDialog from './servers/AccessPointDialog.vue'
 import {
   getInbounds,
@@ -41,7 +44,7 @@ const route = useRoute()
 const router = useRouter()
 
 // 入站页保留「全部服务器」语义：未选服务器时展示所有服务器的入站。
-const { servers, serverFilter, serverLoading, loadServers, syncServerQuery } = useServerScope({
+const { servers, serverFilter, loadServers, syncServerQuery } = useServerScope({
   autoSelectFirst: false,
 })
 
@@ -51,34 +54,56 @@ const tabs: TabItem[] = [
 ]
 const activeTab = ref('inbounds')
 
-const serverFilterOptions = computed(() => servers.value.map((s) => ({ label: s.name, value: s.id })))
-const protocolFilterOptions = [
-  { label: 'VLESS', value: 'vless' },
-  { label: 'Hysteria 2', value: 'hysteria' },
-  { label: 'Tunnel', value: 'tunnel' },
+const inboundFilterProperties: PropertyFilterProperty[] = [
+  { key: 'server_id', propertyLabel: '服务器', groupValuesLabel: '选择服务器', single: true },
+  { key: 'protocol', propertyLabel: '协议', groupValuesLabel: '选择协议', single: true },
+  { key: 'status', propertyLabel: '状态', groupValuesLabel: '选择状态', single: true },
 ]
-const inboundStatusOptions = [
-  { label: '启用', value: 'enabled' },
-  { label: '停用', value: 'disabled' },
-]
+
+const inboundFilterOptions = computed<PropertyFilterOption[]>(() => [
+  ...servers.value.map((s) => ({ propertyKey: 'server_id', value: String(s.id), label: s.name })),
+  { propertyKey: 'protocol', value: 'vless', label: 'VLESS' },
+  { propertyKey: 'protocol', value: 'hysteria', label: 'Hysteria 2' },
+  { propertyKey: 'protocol', value: 'tunnel', label: 'Tunnel' },
+  { propertyKey: 'status', value: 'enabled', label: '启用' },
+  { propertyKey: 'status', value: 'disabled', label: '停用' },
+])
+
+const inboundFilterQuery = ref<PropertyFilterQuery>({ tokens: [], operation: 'and' })
 
 const list = ref<InboundItem[]>([])
 const loading = ref(false)
-const inboundKeyword = ref('')
-const protocolFilter = ref('')
-const inboundStatusFilter = ref('')
 const inboundPage = ref(1)
 const inboundSize = ref(10)
 
-const hasInboundFilters = computed(() =>
-  Boolean(serverFilter.value || protocolFilter.value || inboundStatusFilter.value || inboundKeyword.value.trim()),
+const inboundKeyword = computed(() =>
+  inboundFilterQuery.value.tokens
+    .filter((t) => !t.propertyKey)
+    .map((t) => t.value.trim())
+    .filter(Boolean)
+    .join(' '),
+)
+const protocolFilter = computed(
+  () => inboundFilterQuery.value.tokens.find((t) => t.propertyKey === 'protocol')?.value || '',
+)
+const inboundStatusFilter = computed(
+  () => inboundFilterQuery.value.tokens.find((t) => t.propertyKey === 'status')?.value || '',
 )
 
+const hasInboundFilters = computed(() => inboundFilterQuery.value.tokens.length > 0)
+
+function onInboundFilterChange(next: PropertyFilterQuery) {
+  inboundFilterQuery.value = next
+  const sidToken = next.tokens.find((t) => t.propertyKey === 'server_id')
+  const nextSid = sidToken ? Number(sidToken.value) : 0
+  serverFilter.value = Number.isFinite(nextSid) && nextSid > 0 ? nextSid : undefined
+  inboundPage.value = 1
+}
+
 function resetInboundFilters() {
+  inboundFilterQuery.value = { tokens: [], operation: 'and' }
   serverFilter.value = undefined
-  protocolFilter.value = ''
-  inboundStatusFilter.value = ''
-  inboundKeyword.value = ''
+  inboundPage.value = 1
 }
 
 function normalizedInboundProtocol(row: InboundItem): 'vless' | 'hysteria' | 'tunnel' {
@@ -216,6 +241,20 @@ onMounted(async () => {
   const q = Number(route.query.server_id)
   if (q > 0) serverFilter.value = q
   await loadServers()
+  if (serverFilter.value) {
+    const srv = servers.value.find((s) => s.id === serverFilter.value)
+    inboundFilterQuery.value = {
+      operation: 'and',
+      tokens: [
+        {
+          propertyKey: 'server_id',
+          operator: '=',
+          value: String(serverFilter.value),
+          label: srv?.name || `#${serverFilter.value}`,
+        },
+      ],
+    }
+  }
   await Promise.all([load(), loadAccessPoints(), loadPermissionGroups()])
   if (route.query.tab === 'access_points') activeTab.value = 'access_points'
   initialized = true
@@ -244,30 +283,46 @@ const apList = ref<UserAccessPoint[]>([])
 const apLoading = ref(false)
 const apGroups = ref<PermissionGroup[]>([])
 const allInbounds = ref<InboundItem[]>([])
-const apKeyword = ref('')
-const apGroupFilter = ref('')
-const apStatusFilter = ref('')
+const apFilterProperties: PropertyFilterProperty[] = [
+  { key: 'group_id', propertyLabel: '权限组', groupValuesLabel: '选择权限组', single: true },
+  { key: 'status', propertyLabel: '状态', groupValuesLabel: '选择状态', single: true },
+]
+
+const apFilterOptions = computed<PropertyFilterOption[]>(() => [
+  { propertyKey: 'group_id', value: 'none', label: '无权限组' },
+  ...apGroups.value.map((g) => ({ propertyKey: 'group_id', value: String(g.id), label: g.name })),
+  { propertyKey: 'status', value: 'enabled', label: '启用' },
+  { propertyKey: 'status', value: 'disabled', label: '停用' },
+])
+
+const apFilterQuery = ref<PropertyFilterQuery>({ tokens: [], operation: 'and' })
 const apPage = ref(1)
 const apSize = ref(10)
 
-const apGroupFilterOptions = computed(() => [
-  { label: '无权限组', value: 'none' },
-  ...apGroups.value.map((g) => ({ label: g.name, value: String(g.id) })),
-])
-
-const apStatusOptions = [
-  { label: '启用', value: 'enabled' },
-  { label: '停用', value: 'disabled' },
-]
-
-const hasApFilters = computed(() =>
-  Boolean(apKeyword.value.trim() || apGroupFilter.value || apStatusFilter.value),
+const apKeyword = computed(() =>
+  apFilterQuery.value.tokens
+    .filter((t) => !t.propertyKey)
+    .map((t) => t.value.trim())
+    .filter(Boolean)
+    .join(' '),
+)
+const apGroupFilter = computed(
+  () => apFilterQuery.value.tokens.find((t) => t.propertyKey === 'group_id')?.value || '',
+)
+const apStatusFilter = computed(
+  () => apFilterQuery.value.tokens.find((t) => t.propertyKey === 'status')?.value || '',
 )
 
+const hasApFilters = computed(() => apFilterQuery.value.tokens.length > 0)
+
+function onApFilterChange(next: PropertyFilterQuery) {
+  apFilterQuery.value = next
+  apPage.value = 1
+}
+
 function resetApFilters() {
-  apKeyword.value = ''
-  apGroupFilter.value = ''
-  apStatusFilter.value = ''
+  apFilterQuery.value = { tokens: [], operation: 'and' }
+  apPage.value = 1
 }
 
 const filteredAccessPoints = computed(() => {
@@ -536,40 +591,6 @@ function inboundTrafficTitle(row: InboundItem): string {
       <!-- ==================== Tab 1: 入站 (Inbounds) ==================== -->
       <div v-if="activeTab === 'inbounds'" class="nodes-tab-body">
         <CsToolbar>
-          <CsInput
-            v-model="inboundKeyword"
-            placeholder="搜索标签 / 备注 / 端口"
-            clearable
-            prefix-icon="search"
-            class="filter-search"
-          />
-          <CsSelect
-            v-model="serverFilter"
-            :options="serverFilterOptions"
-            :loading="serverLoading"
-            clearable
-            filterable
-            placeholder="全部服务器"
-            aria-label="按服务器筛选入站"
-            class="filter-select filter-select--lg"
-          />
-          <CsSelect
-            v-model="protocolFilter"
-            :options="protocolFilterOptions"
-            clearable
-            placeholder="全部协议"
-            aria-label="按协议筛选入站"
-            class="filter-select filter-select--md"
-          />
-          <CsSelect
-            v-model="inboundStatusFilter"
-            :options="inboundStatusOptions"
-            clearable
-            placeholder="全部状态"
-            aria-label="按状态筛选入站"
-            class="filter-select filter-select--sm"
-          />
-          <CsButton v-if="hasInboundFilters" @click="resetInboundFilters">重置</CsButton>
           <CsButton icon-name="refresh" @click="load">刷新</CsButton>
           <TipIcon
             content="在此为 Xray 服务器配置入站：VLESS / Hysteria 2 代理入站支持多源复用（同时承载用户与链式中继），Tunnel 入站用于端口转发与多级穿透。新增/编辑/停用后自动生成配置推送到服务器（离线保存，上线补推）。"
@@ -580,6 +601,18 @@ function inboundTrafficTitle(row: InboundItem): string {
         </CsToolbar>
 
         <CsContainer header="入站列表">
+          <div class="nodes-filter-bar">
+            <CsPropertyFilter
+              v-model:query="inboundFilterQuery"
+              :filtering-properties="inboundFilterProperties"
+              :filtering-options="inboundFilterOptions"
+              filtering-placeholder="按服务器、协议、状态筛选，或搜索标签 / 备注 / 端口"
+              :count-text="`共 ${filteredInbounds.length} 个入站`"
+              inline-tokens
+              @change="onInboundFilterChange"
+              @clear-all="resetInboundFilters"
+            />
+          </div>
           <CsTable
             :wrap-lines="false"
             track-by="id"
@@ -607,10 +640,12 @@ function inboundTrafficTitle(row: InboundItem): string {
                     title="点击编辑入站"
                     @click="openEdit(row)"
                   >
-                    {{ row.tag }}
+                    <HighlightText :text="row.tag" :keyword="inboundKeyword" />
                   </button>
                 </div>
-                <div v-if="row.remark" class="row-remark" :title="row.remark">备注：{{ row.remark }}</div>
+                <div v-if="row.remark" class="row-remark" :title="row.remark">
+                  备注：<HighlightText :text="row.remark" :keyword="inboundKeyword" />
+                </div>
               </div>
             </template>
 
@@ -628,10 +663,10 @@ function inboundTrafficTitle(row: InboundItem): string {
                     :class="{ 'cell-muted': !row.enabled }"
                     :title="row.listen"
                   >
-                    {{ row.listen }}
+                    <HighlightText :text="row.listen" :keyword="inboundKeyword" />
                   </span>
                 </template>
-                <span v-else class="cell-mono" :class="{ 'cell-muted': !row.enabled }">:{{ row.port }}</span>
+                <span v-else class="cell-mono" :class="{ 'cell-muted': !row.enabled }">:<HighlightText :text="row.port" :keyword="inboundKeyword" /></span>
               </div>
             </template>
 
@@ -689,30 +724,6 @@ function inboundTrafficTitle(row: InboundItem): string {
       <!-- ==================== Tab 2: 用户接入点 (Access Points) ==================== -->
       <div v-else class="nodes-tab-body">
         <CsToolbar>
-          <CsInput
-            v-model="apKeyword"
-            placeholder="搜索名称 / 备注 / 目标"
-            clearable
-            prefix-icon="search"
-            class="filter-search"
-          />
-          <CsSelect
-            v-model="apGroupFilter"
-            :options="apGroupFilterOptions"
-            clearable
-            placeholder="全部权限组"
-            aria-label="按权限组筛选接入点"
-            class="filter-select filter-select--md"
-          />
-          <CsSelect
-            v-model="apStatusFilter"
-            :options="apStatusOptions"
-            clearable
-            placeholder="全部状态"
-            aria-label="按状态筛选接入点"
-            class="filter-select filter-select--sm"
-          />
-          <CsButton v-if="hasApFilters" @click="resetApFilters">重置</CsButton>
           <CsButton icon-name="refresh" @click="loadAccessPoints">刷新</CsButton>
           <TipIcon
             content="接入点是用户订阅中实际看到的「节点」，通过白名单权限组控制哪些权限组可见。接入点可直接绑定入站，亦可在拓扑中参与链式转发中转。"
@@ -723,6 +734,18 @@ function inboundTrafficTitle(row: InboundItem): string {
         </CsToolbar>
 
         <CsContainer header="接入点分发列表">
+          <div class="nodes-filter-bar">
+            <CsPropertyFilter
+              v-model:query="apFilterQuery"
+              :filtering-properties="apFilterProperties"
+              :filtering-options="apFilterOptions"
+              filtering-placeholder="按权限组、状态筛选，或搜索名称 / 备注 / 目标"
+              :count-text="`共 ${filteredAccessPoints.length} 个接入点`"
+              inline-tokens
+              @change="onApFilterChange"
+              @clear-all="resetApFilters"
+            />
+          </div>
           <CsTable
             :wrap-lines="false"
             track-by="id"
@@ -750,10 +773,12 @@ function inboundTrafficTitle(row: InboundItem): string {
                     title="点击编辑接入点"
                     @click="openEditAccessPoint(row)"
                   >
-                    {{ row.name }}
+                    <HighlightText :text="row.name" :keyword="apKeyword" />
                   </button>
                 </div>
-                <div v-if="row.remark" class="row-remark" :title="row.remark">备注：{{ row.remark }}</div>
+                <div v-if="row.remark" class="row-remark" :title="row.remark">
+                  备注：<HighlightText :text="row.remark" :keyword="apKeyword" />
+                </div>
               </div>
             </template>
 
@@ -762,14 +787,14 @@ function inboundTrafficTitle(row: InboundItem): string {
                 :color="apTargetColor(row)"
                 :title="apTargetDesc(row) === '无' ? '未绑定入站（可在编辑或拓扑中连线）' : undefined"
               >
-                {{ apTargetDesc(row) }}
+                <HighlightText :text="apTargetDesc(row)" :keyword="apKeyword" />
               </CsBadge>
             </template>
 
             <template #cell-endpoint="{ row }">
               <div class="endpoint-cell">
                 <span v-if="apEndpointText(row)" class="cell-mono" :class="{ 'cell-muted': !row.enabled }">
-                  {{ apEndpointText(row) }}
+                  <HighlightText :text="apEndpointText(row)" :keyword="apKeyword" />
                 </span>
                 <span v-else class="cell-muted">自动继承</span>
                 <CsBadge
@@ -863,22 +888,6 @@ function inboundTrafficTitle(row: InboundItem): string {
   flex-direction: column;
   gap: 20px;
   min-inline-size: 0;
-}
-
-.filter-search {
-  width: 220px;
-}
-
-.filter-select--lg {
-  width: 190px;
-}
-
-.filter-select--md {
-  width: 145px;
-}
-
-.filter-select--sm {
-  width: 115px;
 }
 
 .row-id {
@@ -995,27 +1004,11 @@ function inboundTrafficTitle(row: InboundItem): string {
   gap: 4px;
 }
 
+.nodes-filter-bar {
+  margin-block-end: var(--space-s-kll7oj, 12px);
+}
+
 @media (max-width: $bp-tablet-max) {
-  .cs-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-xs-m9b7jf, 8px);
-  }
-
-  :deep(.cs-toolbar-main) {
-    inline-size: 100%;
-
-    .filter-search {
-      inline-size: 100% !important;
-    }
-
-    .filter-select {
-      flex: 1 1 calc(50% - 4px);
-      min-inline-size: 120px;
-      inline-size: auto;
-    }
-  }
-
   :deep(.cs-toolbar-actions) {
     display: flex;
     flex-wrap: wrap;

@@ -39,8 +39,10 @@ func (d *Deps) AdminGiftCards(c *gin.Context) {
 	size := atoiDefault(c.Query("size"), 20)
 	status := c.Query("status")
 	search := c.Query("search")
+	name := c.Query("name")
+	usedBy := c.Query("used_by")
 
-	list, total, err := d.GiftCard.ListCards(page, size, status, search)
+	list, total, err := d.GiftCard.ListCards(page, size, status, search, name, usedBy)
 	if err != nil {
 		util.ServerError(c, "查询礼品卡失败")
 		return

@@ -8,9 +8,7 @@ import {
   CsContainer,
   CsEmpty,
   CsInput,
-  CsOption,
   CsPage,
-  CsSelect,
   CsTable,
   CsToggle,
   CsToolbar,
@@ -27,6 +25,7 @@ import {
 import type { NoticeAlertType, NoticeItem } from '@/api/types'
 import { errMsg } from '@/api/http'
 import { formatDateTimeMinute } from '@/utils/timezone'
+import HighlightText from '@/components/base/HighlightText.vue'
 
 const router = useRouter()
 
@@ -36,7 +35,6 @@ const noticeList = ref<NoticeItem[]>([])
 const guideList = ref<NoticeItem[]>([])
 const loading = ref(false)
 const keyword = ref('')
-const statusFilter = ref<number | undefined>(undefined)
 
 function alertTypeMeta(t?: NoticeAlertType): { label: string; color: BadgeColor } {
   switch (t) {
@@ -63,11 +61,8 @@ function plainPreview(md: string): string {
 async function load() {
   loading.value = true
   try {
-    const params: { keyword?: string; status?: number } = {}
+    const params: { keyword?: string } = {}
     if (keyword.value.trim()) params.keyword = keyword.value.trim()
-    if (statusFilter.value !== undefined && statusFilter.value !== null && (statusFilter.value as unknown) !== '') {
-      params.status = statusFilter.value
-    }
 
     const { data } = await getAdminNotices(params)
     if (data.code === 0) {
@@ -119,11 +114,7 @@ async function handleToggle(row: NoticeItem, field: 'status' | 'is_pinned' | 'is
 // ---- 排序（拖拽）----
 // 唯一写入点：拖完一次性提交全量顺序（数组下标即 sort_order）。
 // 搜索/筛选时禁用——那时「插到哪」没有确定语义。
-const reorderEnabled = computed(
-  () =>
-    !keyword.value.trim() &&
-    (statusFilter.value === undefined || statusFilter.value === null || (statusFilter.value as unknown) === ''),
-)
+const reorderEnabled = computed(() => !keyword.value.trim())
 
 const alertColumns: TableColumn[] = [
   { id: 'title', header: '标题与内容', minWidth: 220 },
@@ -207,14 +198,10 @@ const sections = computed(() => [
         placeholder="搜索公告标题或内容..."
         clearable
         prefix-icon="search"
-        style="inline-size: min(100%, 220px)"
+        style="inline-size: min(100%, 240px)"
         @keyup.enter="load"
         @clear="load"
       />
-      <CsSelect v-model="statusFilter" placeholder="全部状态" clearable style="inline-size: min(100%, 120px)" @change="load">
-        <CsOption label="已发布" :value="1" />
-        <CsOption label="草稿" :value="0" />
-      </CsSelect>
       <CsButton icon-name="refresh" :loading="loading" @click="load">刷新</CsButton>
       <template #actions>
         <CsButton variant="primary" icon-name="add-plus" @click="openCreate">新建公告</CsButton>
@@ -251,10 +238,10 @@ const sections = computed(() => [
               {{ alertTypeMeta(item.alert_type).label }}
             </CsBadge>
             <button type="button" class="notice-name" title="点击编辑" @click="openEdit(item)">
-              {{ item.title }}
+              <HighlightText :text="item.title" :keyword="keyword" />
             </button>
             <span v-if="plainPreview(item.content)" class="notice-snippet">
-              {{ plainPreview(item.content) }}
+              <HighlightText :text="plainPreview(item.content)" :keyword="keyword" />
             </span>
           </div>
         </template>

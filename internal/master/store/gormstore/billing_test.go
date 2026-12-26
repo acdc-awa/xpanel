@@ -57,6 +57,27 @@ func TestBillingStore_GiftCardListAndDelete(t *testing.T) {
 	if err != nil || total != 1 {
 		t.Fatalf("code 关键词: total=%d err=%v", total, err)
 	}
+	// 批次名称精确维度过滤
+	_, total, err = store.ListGiftCards(ctx, contracts.GiftCardQuery{Name: "日常", Page: 1, Size: 20})
+	if err != nil || total != 1 {
+		t.Fatalf("批次名称过滤: total=%d err=%v", total, err)
+	}
+	// 兑换用户过滤（支持邮箱模糊与数字 ID）
+	redeemer := models.User{UUID: "u-gc-1", Email: "redeemer@test.local", SubscribeToken: "sub-gc-1", Role: models.RoleUser, Status: models.StatusActive}
+	if err := store.db.Create(&redeemer).Error; err != nil {
+		t.Fatalf("create redeemer: %v", err)
+	}
+	if err := store.db.Model(&models.GiftCard{}).Where("code = ?", "CODE-A2").Update("used_by", redeemer.ID).Error; err != nil {
+		t.Fatalf("set used_by: %v", err)
+	}
+	_, total, err = store.ListGiftCards(ctx, contracts.GiftCardQuery{UsedBy: "redeemer@", Page: 1, Size: 20})
+	if err != nil || total != 1 {
+		t.Fatalf("兑换用户邮箱过滤: total=%d err=%v", total, err)
+	}
+	_, total, err = store.ListGiftCards(ctx, contracts.GiftCardQuery{UsedBy: "999999", Page: 1, Size: 20})
+	if err != nil || total != 0 {
+		t.Fatalf("不存在兑换用户 ID 过滤: total=%d err=%v", total, err)
+	}
 	// 分页
 	list, total, err = store.ListGiftCards(ctx, contracts.GiftCardQuery{Page: 2, Size: 2})
 	if err != nil || total != 3 || len(list) != 1 {

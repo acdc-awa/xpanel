@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 
 const props = defineProps<{
-  text?: string | null
+  text?: string | number | null
   keyword?: string | string[]
 }>()
 
@@ -16,7 +16,7 @@ function escapeRegExp(s: string): string {
 }
 
 const segments = computed<Segment[]>(() => {
-  const raw = props.text ?? ''
+  const raw = props.text == null ? '' : String(props.text)
   if (!raw) return []
 
   const list = (Array.isArray(props.keyword) ? props.keyword : [props.keyword ?? ''])

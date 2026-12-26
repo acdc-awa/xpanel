@@ -37,8 +37,8 @@ func auditQuery(t *testing.T, db *gorm.DB, rawQuery string) []models.AuditLog {
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest("GET", "/api/v1/admin/audit-logs"+rawQuery, nil)
 	d := &Deps{DB: db}
-	var out []models.AuditLog
-	require.NoError(t, d.buildAuditQuery(c).Order("id").Find(&out).Error)
+	out, _, _, err := d.queryAuditLogs(c, 0, 1000, 0)
+	require.NoError(t, err)
 	return out
 }
 
@@ -63,6 +63,80 @@ func TestAuditKeywordCoversSnapshots(t *testing.T) {
 	got = auditQuery(t, db, "?keyword=hk-main")
 	require.Len(t, got, 1)
 	assert.EqualValues(t, 3, got[0].TargetID)
+}
+
+// 中文操作标题关键词能映射回对应 action 前缀（对齐 frontend auditRender.ts）。
+func TestAuditKeywordMatchesChineseActionTitles(t *testing.T) {
+	db := newAuditQueryDB(t)
+	require.NoError(t, db.Create(&models.AuditLog{
+		OperatorType: "admin", OperatorID: 1, OperatorName: "admin@x.com",
+		Action: "notices.:id", Category: "system", Status: 200, Detail: `{"v":2}`,
+	}).Error)
+	require.NoError(t, db.Create(&models.AuditLog{
+		OperatorType: "admin", OperatorID: 1, OperatorName: "admin@x.com",
+		Action: "notice.create", Category: "system", Status: 200, Detail: `{"v":2,"method":"POST"}`,
+	}).Error)
+	require.NoError(t, db.Create(&models.AuditLog{
+		OperatorType: "admin", OperatorID: 1, OperatorName: "admin@x.com",
+		Action: "notices.:id.toggle", Category: "system", Status: 200, Detail: `{"v":2}`,
+	}).Error)
+	require.NoError(t, db.Create(&models.AuditLog{
+		OperatorType: "admin", OperatorID: 1, OperatorName: "admin@x.com",
+		Action: "notices.:id", Category: "system", Status: 200, Detail: `{"v":2,"method":"DELETE"}`,
+	}).Error)
+
+	got := auditQuery(t, db, "?keyword=发布")
+	require.Len(t, got, 2)
+	assert.Equal(t, "notice.create", got[0].Action)
+	assert.Equal(t, "notices.:id", got[1].Action)
+
+	got = auditQuery(t, db, "?keyword=更新公告")
+	require.Len(t, got, 1)
+	assert.Equal(t, "notices.:id", got[0].Action)
+
+	got = auditQuery(t, db, "?keyword=删除系统公告")
+	require.Len(t, got, 1)
+	assert.Equal(t, `{"v":2,"method":"DELETE"}`, got[0].Detail)
+
+	got = auditQuery(t, db, "?keyword=切换公告")
+	require.Len(t, got, 1)
+	assert.Equal(t, "notices.:id.toggle", got[0].Action)
+
+	got = auditQuery(t, db, "?keyword=修改服务器")
+	require.Len(t, got, 1)
+	assert.Equal(t, "servers.:id", got[0].Action)
+
+	got = auditQuery(t, db, "?keyword=账号登录")
+	require.Len(t, got, 1)
+	assert.Equal(t, "auth.login", got[0].Action)
+
+	// 校验前端新增分支（如 Xray 报警）与摘要格式化文本（如礼品卡面值）也能直接搜到
+	require.NoError(t, db.Create(&models.AuditLog{
+		OperatorType: "system", OperatorID: 0,
+		Action: "servers.1.xray_start_failed", Category: "servers", Status: 500, Detail: `{"v":2}`,
+	}).Error)
+	require.NoError(t, db.Create(&models.AuditLog{
+		OperatorType: "admin", OperatorID: 1, OperatorName: "admin@x.com",
+		Action: "gift-cards", Category: "billing", Status: 200,
+		Detail: `{"v":2,"method":"POST","body":{"count":5,"face_value_cents":10000}}`,
+	}).Error)
+	require.NoError(t, db.Create(&models.AuditLog{
+		OperatorType: "admin", OperatorID: 1, OperatorName: "admin@x.com",
+		Action: "certs", Category: "inbounds", Status: 200,
+		Detail: `{"v":2,"method":"POST","body":{"domain":"a.example.com"}}`,
+	}).Error)
+
+	got = auditQuery(t, db, "?keyword=启动失败报警")
+	require.Len(t, got, 1)
+	assert.Equal(t, "servers.1.xray_start_failed", got[0].Action)
+
+	got = auditQuery(t, db, "?keyword=¥100.00")
+	require.Len(t, got, 1)
+	assert.Equal(t, "gift-cards", got[0].Action)
+
+	got = auditQuery(t, db, "?keyword=上传证书")
+	require.Len(t, got, 1)
+	assert.Equal(t, "certs", got[0].Action)
 }
 
 // 目标与结果筛选（v5 新增列）。

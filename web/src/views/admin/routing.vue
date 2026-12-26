@@ -29,6 +29,7 @@ import {
   type TableReorderDetail,
 } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
+import HighlightText from '@/components/base/HighlightText.vue'
 import RoutingRuleEditor from './servers/RoutingRuleEditor.vue'
 import TopologyCanvas from '@/components/topology/TopologyCanvas.vue'
 import {
@@ -216,25 +217,7 @@ const routingLoading = ref(false)
 const ruleEditorOpen = ref(false)
 const ruleEditing = ref<ServerRoutingRule | null>(null)
 const ruleKeyword = ref('')
-const ruleOutboundFilter = ref('')
-
-const ruleOutboundOptions = computed(() => [
-  { label: '全部出站', value: '' },
-  ...outboundTags.value.map((t) => ({ label: t, value: t })),
-])
-
-const hasRuleFilters = computed(() =>
-  Boolean(ruleKeyword.value.trim() || ruleOutboundFilter.value)
-)
-
-function onRuleOutboundFilterChange(value: string | number | (string | number)[] | '') {
-  ruleOutboundFilter.value = Array.isArray(value) ? String(value[0] ?? '') : String(value)
-}
-
-function resetRuleFilters() {
-  ruleKeyword.value = ''
-  ruleOutboundFilter.value = ''
-}
+const hasRuleFilters = computed(() => Boolean(ruleKeyword.value.trim()))
 
 const routingColumns: TableColumn[] = [
   { id: 'inbound', header: '来源入站' },
@@ -292,9 +275,6 @@ const displayRoutingRules = computed<EffectiveRoutingRule[]>(() =>
 const filteredRoutingRules = computed<EffectiveRoutingRule[]>(() => {
   const kw = ruleKeyword.value.trim().toLowerCase()
   return displayRoutingRules.value.filter((row) => {
-    if (ruleOutboundFilter.value && row.outbound_tag !== ruleOutboundFilter.value) {
-      return false
-    }
     if (kw) {
       const haystack = [
         row.inbound_tag,
@@ -376,7 +356,7 @@ function goOutbounds() {
 let initialized = false
 watch(serverFilter, (v) => {
   if (!initialized) return
-  resetRuleFilters()
+  ruleKeyword.value = ''
   syncServerQuery()
   if (!v) {
     outbounds.value = []
@@ -495,16 +475,6 @@ onMounted(async () => {
                 prefix-icon="search"
                 class="rule-filter-search"
               />
-              <CsSelect
-                :model-value="ruleOutboundFilter"
-                :options="ruleOutboundOptions"
-                clearable
-                placeholder="全部出站"
-                aria-label="按目标出站筛选"
-                class="rule-filter-select"
-                @change="onRuleOutboundFilterChange"
-              />
-              <CsButton v-if="hasRuleFilters" @click="resetRuleFilters">重置</CsButton>
               <template #actions>
                 <CsButton
                   variant="primary"
@@ -539,7 +509,9 @@ onMounted(async () => {
 
                 <template #cell-inbound="{ row }">
                   <div v-if="row.inboundTagList.length" class="chip-container" :class="{ 'is-muted': !row.enabled }">
-                    <span v-for="tag in row.inboundTagList" :key="tag" class="tag-chip">{{ tag }}</span>
+                    <span v-for="tag in row.inboundTagList" :key="tag" class="tag-chip">
+                      <HighlightText :text="tag" :keyword="ruleKeyword" />
+                    </span>
                   </div>
                   <span v-else class="cell-muted">全部入站</span>
                 </template>
@@ -553,7 +525,9 @@ onMounted(async () => {
                       :title="chip.full"
                     >
                       <span class="rule-chip-label">{{ chip.label }}</span>
-                      <span class="rule-chip-value">{{ chip.value }}</span>
+                      <span class="rule-chip-value">
+                        <HighlightText :text="chip.value" :keyword="ruleKeyword" />
+                      </span>
                     </span>
                     <CsTooltip v-if="row.hiddenCount > 0" :content="row.hiddenTooltip">
                       <span class="rule-chip rule-chip--more">+{{ row.hiddenCount }}</span>
@@ -565,7 +539,7 @@ onMounted(async () => {
                 <template #cell-outbound="{ row }">
                   <div class="outbound-cell" :class="{ 'is-muted': !row.enabled }">
                     <CsBadge :color="outboundBadgeColor(row.outbound_tag)">
-                      {{ row.outbound_tag }}
+                      <HighlightText :text="row.outbound_tag" :keyword="ruleKeyword" />
                     </CsBadge>
                     <CsBadge v-if="row.owner_inbound_id" color="grey">系统直通</CsBadge>
                   </div>
@@ -578,7 +552,7 @@ onMounted(async () => {
                     :class="{ 'cell-muted': !row.enabled }"
                     :title="row.remark"
                   >
-                    {{ row.remark }}
+                    <HighlightText :text="row.remark" :keyword="ruleKeyword" />
                   </span>
                   <span v-else class="cell-muted">—</span>
                 </template>
@@ -711,12 +685,6 @@ onMounted(async () => {
 .server-filter {
   inline-size: 220px;
 }
-.rule-filter-search {
-  inline-size: 260px;
-}
-.rule-filter-select {
-  inline-size: 160px;
-}
 .chip-container {
   display: flex;
   flex-wrap: wrap;
@@ -797,6 +765,10 @@ onMounted(async () => {
   color: var(--color-text-body-secondary-66ygbb, #656871);
 }
 
+.rule-filter-search {
+  inline-size: min(100%, 280px);
+}
+
 @media (max-width: $bp-tablet-max) {
   .server-filter {
     inline-size: 100%;
@@ -811,8 +783,7 @@ onMounted(async () => {
   :deep(.rule-toolbar .cs-toolbar-main) {
     inline-size: 100%;
 
-    .rule-filter-search,
-    .rule-filter-select {
+    .rule-filter-search {
       inline-size: 100%;
     }
   }

@@ -14,6 +14,7 @@ import {
   type TableReorderDetail,
 } from '@acdc-awa/cloudscape-vue'
 import type { ServerItem, ServerNicTraffic } from '@/api/admin'
+import HighlightText from '@/components/base/HighlightText.vue'
 import { compareVersion } from '@/utils/version'
 import { formatDateTime } from '@/utils/timezone'
 import { formatExpireDate, getExpiryStatus, isUrl, normalizeUrl } from '@/utils/vps'
@@ -37,6 +38,7 @@ const props = defineProps<{
   latestAgentVersion?: string
   latestXrayVersion?: string
   inboundCountMap: Record<number, number>
+  highlight?: string
 }>()
 
 const emit = defineEmits<{
@@ -206,9 +208,11 @@ function onTableReorder(detail: TableReorderDetail) {
             :title="item.row.remark ? `备注：${item.row.remark}` : '点击打开服务器设置'"
             @click="emit('open-settings', item.row)"
           >
-            {{ item.row.name }}
+            <HighlightText :text="item.row.name" :keyword="props.highlight" />
           </button>
-          <CsBadge v-if="item.row.location" color="blue">{{ item.row.location }}</CsBadge>
+          <CsBadge v-if="item.row.location" color="blue">
+            <HighlightText :text="item.row.location" :keyword="props.highlight" />
+          </CsBadge>
         </div>
         <button
           type="button"
@@ -216,7 +220,9 @@ function onTableReorder(detail: TableReorderDetail) {
           :title="`点击复制服务器地址：${item.row.host}`"
           @click="emit('copy-text', item.row.host, '服务器地址')"
         >
-          <span class="server-host-text">{{ item.row.host }}</span>
+          <span class="server-host-text">
+            <HighlightText :text="item.row.host" :keyword="props.highlight" />
+          </span>
           <CsIcon name="copy" size="small" class="host-copy-icon" />
         </button>
       </div>

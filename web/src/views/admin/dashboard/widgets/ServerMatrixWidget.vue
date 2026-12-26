@@ -14,6 +14,7 @@ import { useSettleMeasure } from '@/composables/useSettleMeasure'
 import { formatDateTime } from '@/utils/timezone'
 import type { ServerMatrixItem } from '@/api/types'
 import DashboardBoardItem from '../DashboardBoardItem.vue'
+import HighlightText from '@/components/base/HighlightText.vue'
 import type { DashboardContext } from '../types'
 
 const emit = defineEmits<{
@@ -143,7 +144,9 @@ function fmtTime(t: string | null) {
           <template #item="{ row }">
             <div class="sl-row">
               <div class="sl-top">
-                <span class="sl-name" :title="row.host || row.name">{{ row.name }}</span>
+                <span class="sl-name" :title="row.host || row.name">
+                  <HighlightText :text="row.name" :keyword="serverSearchText" />
+                </span>
                 <CsStatusIndicator
                   class="sl-status"
                   :type="row.status === 1 ? 'success' : 'error'"
@@ -216,7 +219,9 @@ function fmtTime(t: string | null) {
           <!-- 1. 服务器（主机地址放进 title，列宽让给状态与负载） -->
           <template #cell-name="{ row }">
             <div class="server-name-cell" :title="row.host || row.name">
-              <span class="server-name">{{ row.name }}</span>
+              <span class="server-name">
+                <HighlightText :text="row.name" :keyword="serverSearchText" />
+              </span>
             </div>
           </template>
 

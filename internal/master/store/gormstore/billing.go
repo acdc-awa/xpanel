@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -353,6 +354,17 @@ func (s *BillingStore) ListGiftCards(ctx context.Context, query contracts.GiftCa
 	if search := strings.TrimSpace(query.Search); search != "" {
 		kw := "%" + search + "%"
 		q = q.Where("code LIKE ? OR name LIKE ?", kw, kw)
+	}
+	if name := strings.TrimSpace(query.Name); name != "" {
+		q = q.Where("name LIKE ?", "%"+name+"%")
+	}
+	if usedBy := strings.TrimSpace(query.UsedBy); usedBy != "" {
+		like := "%" + usedBy + "%"
+		if uid, err := strconv.ParseUint(usedBy, 10, 64); err == nil && uid > 0 {
+			q = q.Where("used_by = ? OR used_by IN (SELECT id FROM users WHERE email LIKE ?)", uid, like)
+		} else {
+			q = q.Where("used_by IN (SELECT id FROM users WHERE email LIKE ?)", like)
+		}
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
