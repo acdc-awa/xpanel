@@ -74,7 +74,7 @@ async function handleLogout() {
     <div class="user-menu-header">
       <div class="u-name" :title="auth.displayName">{{ auth.displayName }}</div>
       <div class="u-sub">
-        <CsBadge class="nowrap-badge" :color="auth.role === 'admin' ? 'blue' : 'grey'">{{ roleLabel }}</CsBadge>
+        <CsBadge :color="auth.role === 'admin' ? 'blue' : 'grey'">{{ roleLabel }}</CsBadge>
         <span v-if="footnote" class="u-footnote">{{ footnote }}</span>
       </div>
     </div>
@@ -142,11 +142,6 @@ async function handleLogout() {
   align-items: center;
   gap: var(--space-xs-m9b7jf, 8px);
   min-inline-size: 0;
-}
-
-.nowrap-badge {
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .u-footnote {

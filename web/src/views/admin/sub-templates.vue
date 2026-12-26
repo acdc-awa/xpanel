@@ -17,6 +17,7 @@ import { toast, messageBox } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import {
   CsAlert,
+  CsBadge,
   CsBox,
   CsButton,
   CsButtonDropdown,
@@ -154,8 +155,8 @@ function groupBadge(g: PermissionGroup): string {
   if (isGroupBound(g)) return `绑定「${g.sub_template_name || '模板'}」`
   return g.template_source === 'custom' ? '自定义' : '系统默认'
 }
-function groupTagClass(g: PermissionGroup): string {
-  return isGroupBound(g) || g.template_source === 'custom' ? 'soft-tag--info' : 'soft-tag--neutral'
+function groupTagColor(g: PermissionGroup): 'blue' | 'grey' {
+  return isGroupBound(g) || g.template_source === 'custom' ? 'blue' : 'grey'
 }
 function formatUpdatedAt(iso?: string): string {
   return iso ? formatDateTimeMinute(iso, '') : ''
@@ -722,8 +723,8 @@ async function saveAsFromEditor() {
                 <span v-if="g.remark" class="pick-remark">{{ g.remark }}</span>
               </span>
               <span class="pick-meta">
-                <span v-if="g.id === selectedGroupId && groupDirty" class="soft-tag soft-tag--warn">未保存</span>
-                <span class="soft-tag" :class="groupTagClass(g)">{{ groupBadge(g) }}</span>
+                <CsBadge v-if="g.id === selectedGroupId && groupDirty" color="severity-medium">未保存</CsBadge>
+                <CsBadge :color="groupTagColor(g)">{{ groupBadge(g) }}</CsBadge>
               </span>
             </button>
           </div>
@@ -732,15 +733,14 @@ async function saveAsFromEditor() {
         <!-- 右：模板编辑器 -->
         <CsContainer :header="selectedGroup ? selectedGroup.name : '配置订阅模板'">
           <template #actions>
-            <span v-if="editorSyncing" class="soft-tag soft-tag--neutral">加载中</span>
-            <span v-else-if="groupDirty" class="soft-tag soft-tag--warn">未保存</span>
-            <span
+            <CsBadge v-if="editorSyncing" color="grey">加载中</CsBadge>
+            <CsBadge v-else-if="groupDirty" color="severity-medium">未保存</CsBadge>
+            <CsBadge
               v-if="selectedGroup"
-              class="soft-tag"
-              :class="isBoundGroup || selectedGroup.template_source === 'custom' ? 'soft-tag--info' : 'soft-tag--neutral'"
+              :color="isBoundGroup || selectedGroup.template_source === 'custom' ? 'blue' : 'grey'"
             >
               {{ templateSourceLabel }}
-            </span>
+            </CsBadge>
           </template>
 
           <div v-if="!selectedGroup" class="list-hint" style="padding: 60px 0">
@@ -797,12 +797,12 @@ async function saveAsFromEditor() {
                 <CsLoading :loading="previewLoading">
                   <div v-if="previewData" class="preview-header">
                     <div class="preview-stats">
-                      <span class="soft-tag soft-tag--neutral">
+                      <CsBadge color="grey">
                         注入节点数：<strong>{{ previewData.proxy_count }}</strong>
-                      </span>
-                      <span v-if="previewData.is_sample_nodes" class="soft-tag soft-tag--warn">
+                      </CsBadge>
+                      <CsBadge v-if="previewData.is_sample_nodes" color="severity-medium" wrap>
                         该权限组暂无可用接入点，以下为样例模拟结果
-                      </span>
+                      </CsBadge>
                     </div>
                     <div style="display: flex; gap: 8px">
                       <CsButton icon-name="refresh" @click="fetchPreview">刷新预览</CsButton>
@@ -885,8 +885,8 @@ async function saveAsFromEditor() {
                 </span>
               </span>
               <span class="pick-meta">
-                <span v-if="tpl.id === libForm.id && libDirty" class="soft-tag soft-tag--warn">未保存</span>
-                <span v-if="tpl.usage_count" class="soft-tag soft-tag--info">{{ tpl.usage_count }} 组</span>
+                <CsBadge v-if="tpl.id === libForm.id && libDirty" color="severity-medium">未保存</CsBadge>
+                <CsBadge v-if="tpl.usage_count" color="blue">{{ tpl.usage_count }} 组</CsBadge>
               </span>
             </button>
           </div>
@@ -900,13 +900,13 @@ async function saveAsFromEditor() {
             <TipIcon content="与组级模板语法一致：$PROXIES$（节点池）、$ALL_PROXIES$（全部节点名称）、$FILTER_PROXIES(关键词)$（按地区过滤）、$PANEL_HOST$（面板域名）。" />
           </template>
           <template #actions>
-            <span v-if="libPaneOpen && libDirty" class="soft-tag soft-tag--warn">未保存</span>
+            <CsBadge v-if="libPaneOpen && libDirty" color="severity-medium">未保存</CsBadge>
             <CsTooltip
               v-if="libOrigin?.usage_count"
               :content="(libOrigin.group_names || []).join('、')"
               :disabled="!libOrigin.group_names?.length"
             >
-              <span class="soft-tag soft-tag--info">被 {{ libOrigin.usage_count }} 个组使用</span>
+              <CsBadge color="blue">被 {{ libOrigin.usage_count }} 个组使用</CsBadge>
             </CsTooltip>
           </template>
 
@@ -1097,35 +1097,6 @@ async function saveAsFromEditor() {
 .toolbar-status {
   font-size: 12px;
   color: var(--color-text-body-secondary-66ygbb);
-}
-
-/* ===== 状态标签（与权限组 / 套餐页一致） ===== */
-.soft-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.soft-tag--info {
-  color: var(--color-text-status-info-su6k9n);
-  background: var(--color-background-status-info-lki61z);
-  border-color: var(--color-border-status-info-e5c14y);
-}
-.soft-tag--warn {
-  color: var(--color-text-status-warning-fabq6h, #8d6605);
-  background: var(--color-background-status-warning-52cylj);
-  border-color: var(--color-border-status-warning-zj1tu9, #8d6605);
-}
-.soft-tag--neutral {
-  color: var(--color-text-body-secondary-66ygbb, #656871);
-  background: var(--color-background-cell-shaded-twxsbz);
-  border-color: var(--color-border-divider-default-diwd4w, #e9ebed);
 }
 
 /* YAML 校验结果改用 CsAlert；这里只补编辑器与提示条之间的间距 */

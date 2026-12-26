@@ -324,12 +324,6 @@ const revenuePieTotal = computed(() =>
   background: var(--color-background-container-content-mjfil9);
 }
 
-/* 避让 CsBoardItem 右下角缩放手柄 */
-.ranking-tab-content :deep([class*='awsui_wrapper_'])::-webkit-scrollbar-track {
-  margin-block: 4px 4px;
-  margin-inline: 0 18px;
-}
-
 .revenue-chart-wrap {
   width: 100%;
   height: 100%;

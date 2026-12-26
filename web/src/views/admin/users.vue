@@ -444,7 +444,7 @@ const tableColumns = computed<TableColumn[]>(() => {
               >
                 <HighlightText :text="row.email" :keyword="activeKeywords" />
               </button>
-              <CsBadge v-if="row.role === 'admin'" class="nowrap-badge" color="severity-medium">管理员</CsBadge>
+              <CsBadge v-if="row.role === 'admin'" color="severity-medium">管理员</CsBadge>
             </div>
             <div v-if="row.remark" class="user-remark" :title="row.remark">
               备注：<HighlightText :text="row.remark" :keyword="activeKeywords" />
@@ -453,7 +453,7 @@ const tableColumns = computed<TableColumn[]>(() => {
         </template>
 
         <template #cell-status="{ row }">
-          <CsBadge class="nowrap-badge" :color="row.status === 1 ? 'green' : 'red'">
+          <CsBadge :color="row.status === 1 ? 'green' : 'red'">
             {{ row.status === 1 ? '正常' : '已封禁' }}
           </CsBadge>
         </template>
@@ -465,7 +465,7 @@ const tableColumns = computed<TableColumn[]>(() => {
         </template>
 
         <template #cell-group="{ row }">
-          <CsBadge class="nowrap-badge" :color="userGroupBadgeColor(row)">
+          <CsBadge :color="userGroupBadgeColor(row)">
             {{ userGroupDisplay(row).name }}
           </CsBadge>
         </template>

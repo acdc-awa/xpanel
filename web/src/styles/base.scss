@@ -20,45 +20,6 @@ a { color: inherit; text-decoration: none; }
 
 .font-bold { font-weight: 700 !important; }
 
-.nowrap-badge {
-  white-space: nowrap !important;
-  flex-shrink: 0;
-}
-
-// 临时兜底：@acdc-awa/cloudscape-vue v0.1.4 的 vendor 规则在深色模式下会给内置
-// toolbar 内层额外绘制 border-block-start，与 CsTopNavigation 的 border-block-end
-// 叠成双线（缩放下夹出暗缝）。升级至含 e:\cloudscape-vue 修复的新版本后可移除。
-.cs-app-toolbar-slot > div {
-  border-block-start: 0 !important;
-}
-
-// 临时兜底：@acdc-awa/cloudscape-vue v0.1.4 在 dashboard-tables.css 无条件写了
-// scrollbar-width: thin !important，导致 Chromium 121+ 禁用 ::-webkit-scrollbar
-// 并退回带三角箭头的原生滚动条。升级至含修复的新版本后可移除。
-@supports selector(::-webkit-scrollbar) {
-  .cs-cloudscape-table [class*='awsui_wrapper_'] {
-    scrollbar-width: auto !important;
-    scrollbar-color: auto !important;
-  }
-
-  .cs-cloudscape-table [class*='awsui_wrapper_']::-webkit-scrollbar-track {
-    margin: 4px;
-  }
-
-  .cs-cloudscape-table [class*='awsui_wrapper_']::-webkit-scrollbar-button {
-    display: none;
-  }
-
-  .cs-cloudscape-table [class*='awsui_wrapper_']::-webkit-scrollbar-thumb {
-    background-color: color-mix(in srgb, var(--color-text-status-inactive-fqjc97) 48%, transparent);
-    border-radius: 999px;
-  }
-
-  .cs-cloudscape-table [class*='awsui_wrapper_']::-webkit-scrollbar-thumb:hover {
-    background-color: color-mix(in srgb, var(--color-text-body-secondary-66ygbb) 78%, transparent);
-  }
-}
-
 // 通用响应式表单网格系统 (Form Grids)
 //
 // 列数按「可用宽度」自动收，不用视口断点：侧栏在窄屏消失、内容宽度跳变，

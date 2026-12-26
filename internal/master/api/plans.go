@@ -95,12 +95,17 @@ func toPublicPlanView(p *models.Plan, occ models.PlanOccupancy) publicPlanView {
 // 默认只返回未归档套餐；?include_archived=1 时连同已归档一起返回（管理端「显示已归档」）。
 func (d *Deps) AdminPlans(c *gin.Context) {
 	q := d.DB
-	if c.Query("include_archived") == "1" || c.Query("include_archived") == "true" {
+	includeArchived := c.Query("include_archived") == "1" || c.Query("include_archived") == "true"
+	if includeArchived {
 		q = q.Unscoped()
 	}
 	var list []models.Plan
-	// 与商城同序（sort_order 优先），管理端所见即用户端展示顺序
-	if err := q.Order("sort_order ASC, id ASC").Find(&list).Error; err != nil {
+	// 与商城同序（sort_order 优先）；包含已归档时将已归档统一排到末尾，避免夹在可用套餐中间
+	orderSQL := "sort_order ASC, id ASC"
+	if includeArchived {
+		orderSQL = "CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END ASC, sort_order ASC, id ASC"
+	}
+	if err := q.Order(orderSQL).Find(&list).Error; err != nil {
 		util.ServerError(c, "查询失败")
 		return
 	}

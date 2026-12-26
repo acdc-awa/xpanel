@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {
+  CsBadge,
   CsButton,
   CsCheckbox,
   CsIcon,
@@ -69,24 +70,6 @@ function connsSummary(row: ServerItem): string {
   return `TCP ${row.conn_tcp_established}, UDP ${row.conn_udp}`
 }
 
-type TagTone = 'info' | 'warn' | 'error' | 'neutral'
-
-function toneOfColor(color: BadgeColor): TagTone {
-  switch (color) {
-    case 'red':
-    case 'severity-critical':
-    case 'severity-high':
-      return 'error'
-    case 'severity-medium':
-    case 'severity-low':
-      return 'warn'
-    case 'blue':
-      return 'info'
-    default:
-      return 'neutral'
-  }
-}
-
 function statusMetaOf(row: ServerItem) {
   const comm = onlineChip(row)
   const xray = xrayChip(row)
@@ -104,15 +87,15 @@ function statusMetaOf(row: ServerItem) {
     `连接：${connsSummary(row)}`,
   ]
 
-  const extraBadges: Array<{ text: string; tone: TagTone; tip: string }> = []
+  const extraBadges: Array<{ text: string; color: BadgeColor; tip: string }> = []
   if (row.status === 1 && xray.color !== 'green') {
-    extraBadges.push({ text: xray.text, tone: toneOfColor(xray.color), tip: xray.tip })
+    extraBadges.push({ text: xray.text, color: xray.color, tip: xray.tip })
   }
   if (row.status === 1 && push.color !== 'green' && push.color !== 'grey') {
-    extraBadges.push({ text: push.text, tone: toneOfColor(push.color), tip: push.tip })
+    extraBadges.push({ text: push.text, color: push.color, tip: push.tip })
   }
   if (alert) {
-    extraBadges.push({ text: alert.text, tone: 'warn', tip: alert.tip })
+    extraBadges.push({ text: alert.text, color: 'severity-medium', tip: alert.tip })
   }
 
   return { comm, extraBadges, tip: tipParts.join('；') }
@@ -225,7 +208,7 @@ function onTableReorder(detail: TableReorderDetail) {
           >
             {{ item.row.name }}
           </button>
-          <span v-if="item.row.location" class="soft-tag soft-tag--info">{{ item.row.location }}</span>
+          <CsBadge v-if="item.row.location" color="blue">{{ item.row.location }}</CsBadge>
         </div>
         <button
           type="button"
@@ -248,7 +231,7 @@ function onTableReorder(detail: TableReorderDetail) {
           />
         </CsTooltip>
         <CsTooltip v-for="b in item.status.extraBadges" :key="b.text" :content="b.tip">
-          <span class="soft-tag status-extra-badge" :class="`soft-tag--${b.tone}`">{{ b.text }}</span>
+          <CsBadge class="status-extra-badge" :color="b.color">{{ b.text }}</CsBadge>
         </CsTooltip>
       </div>
     </template>
@@ -490,43 +473,6 @@ function onTableReorder(detail: TableReorderDetail) {
 
 .cell-muted {
   color: var(--color-text-status-inactive-fqjc97, #656871);
-}
-
-.soft-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.soft-tag--info {
-  color: var(--color-text-status-info-su6k9n);
-  background: var(--color-background-status-info-lki61z);
-  border-color: var(--color-border-status-info-e5c14y);
-}
-
-.soft-tag--warn {
-  color: var(--color-text-status-warning-fabq6h, #8d6605);
-  background: var(--color-background-status-warning-52cylj);
-  border-color: rgba(245, 158, 11, 0.3);
-}
-
-.soft-tag--error {
-  color: var(--color-text-status-error-ri38gt, #db0000);
-  background: var(--color-background-status-error-edh6bo);
-  border-color: rgba(239, 68, 68, 0.3);
-}
-
-.soft-tag--neutral {
-  color: var(--color-text-body-secondary-66ygbb, #656871);
-  background: var(--color-background-cell-shaded-twxsbz);
-  border-color: var(--color-border-divider-default-diwd4w, #e9ebed);
 }
 
 .row-actions {

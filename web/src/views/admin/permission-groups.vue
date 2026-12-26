@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from '@acdc-awa/cloudscape-vue'
 import {
+  CsBadge,
   CsButton,
   CsContainer,
   CsEmpty,
@@ -10,6 +11,7 @@ import {
   CsSpinner,
   CsTable,
   CsToolbar,
+  type BadgeColor,
   type TableColumn,
   type TableReorderDetail,
 } from '@acdc-awa/cloudscape-vue'
@@ -95,8 +97,8 @@ function templateBadge(row: PermissionGroup) {
   return row.template_source === 'custom' ? '自定义模板' : '系统默认'
 }
 
-function templateBadgeTone(row: PermissionGroup): 'info' | 'neutral' {
-  return row.template_mode === 'bound' || row.template_source === 'custom' ? 'info' : 'neutral'
+function templateBadgeColor(row: PermissionGroup): BadgeColor {
+  return row.template_mode === 'bound' || row.template_source === 'custom' ? 'blue' : 'grey'
 }
 
 function apCount(row: PermissionGroup): number {
@@ -147,9 +149,9 @@ function apCount(row: PermissionGroup): number {
             title="点击前往「订阅模板」页调整模板或绑定"
             @click="openTemplates(row)"
           >
-            <span class="soft-tag soft-tag--clickable" :class="`soft-tag--${templateBadgeTone(row)}`">
+            <CsBadge :color="templateBadgeColor(row)">
               {{ templateBadge(row) }}
-            </span>
+            </CsBadge>
           </button>
         </template>
 
@@ -210,40 +212,6 @@ function apCount(row: PermissionGroup): number {
   color: var(--color-text-status-inactive-fqjc97, #656871);
 }
 
-.soft-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.soft-tag--info {
-  color: var(--color-text-status-info-su6k9n);
-  background: var(--color-background-status-info-lki61z);
-  border-color: var(--color-border-status-info-e5c14y);
-}
-
-.soft-tag--neutral {
-  color: var(--color-text-body-secondary-66ygbb, #656871);
-  background: var(--color-background-cell-shaded-twxsbz);
-  border-color: var(--color-border-divider-default-diwd4w, #e9ebed);
-}
-
-.soft-tag--clickable {
-  cursor: pointer;
-  transition: filter 0.15s ease;
-
-  &:hover {
-    filter: brightness(0.96);
-  }
-}
-
 .pg-id {
   margin-block-start: 2px;
   font-family: var(--x-font-mono);
@@ -266,6 +234,15 @@ function apCount(row: PermissionGroup): number {
   padding: 0;
   cursor: pointer;
   line-height: 0;
+
+  :deep(.cs-badge) {
+    cursor: pointer;
+    transition: filter 0.15s ease;
+  }
+
+  &:hover :deep(.cs-badge) {
+    filter: brightness(0.96);
+  }
 }
 
 .pg-ap-count {

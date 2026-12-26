@@ -325,7 +325,7 @@ function orderMethodLabel(row: Order) {
           <span v-else class="cell-muted">—</span>
         </template>
         <template #cell-status="{ row }">
-          <CsBadge class="nowrap-badge" :color="orderStatusMap[row.status]?.color ?? 'grey'">
+          <CsBadge :color="orderStatusMap[row.status]?.color ?? 'grey'">
             {{ orderStatusMap[row.status]?.text ?? row.status }}
           </CsBadge>
         </template>

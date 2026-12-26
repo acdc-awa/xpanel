@@ -620,9 +620,9 @@ function inboundTrafficTitle(row: InboundItem): string {
 
             <template #cell-protocol="{ row }">
               <div class="proto-cell">
-                <CsBadge class="nowrap-badge" :color="inboundChipColor(row)">{{ inboundChipText(row) }}</CsBadge>
+                <CsBadge :color="inboundChipColor(row)">{{ inboundChipText(row) }}</CsBadge>
                 <template v-if="isUdsListen(row.listen)">
-                  <CsBadge class="nowrap-badge" color="grey">UDS</CsBadge>
+                  <CsBadge color="grey">UDS</CsBadge>
                   <span
                     class="cell-mono uds-path-cell"
                     :class="{ 'cell-muted': !row.enabled }"
@@ -662,7 +662,7 @@ function inboundTrafficTitle(row: InboundItem): string {
                     @change="toggle(row)"
                   />
                 </CsTooltip>
-                <CsBadge v-if="stopReason(row)" class="nowrap-badge" color="red">{{ stopReason(row) }}</CsBadge>
+                <CsBadge v-if="stopReason(row)" color="red">{{ stopReason(row) }}</CsBadge>
               </div>
             </template>
 
@@ -759,7 +759,6 @@ function inboundTrafficTitle(row: InboundItem): string {
 
             <template #cell-target="{ row }">
               <CsBadge
-                class="nowrap-badge"
                 :color="apTargetColor(row)"
                 :title="apTargetDesc(row) === '无' ? '未绑定入站（可在编辑或拓扑中连线）' : undefined"
               >
@@ -775,7 +774,6 @@ function inboundTrafficTitle(row: InboundItem): string {
                 <span v-else class="cell-muted">自动继承</span>
                 <CsBadge
                   v-if="apIPVersionLabel(row.ip_version)"
-                  class="nowrap-badge"
                   :color="row.enabled ? 'blue' : 'grey'"
                   :title="`ip-version: ${row.ip_version}`"
                 >
@@ -787,7 +785,6 @@ function inboundTrafficTitle(row: InboundItem): string {
             <template #cell-security="{ row }">
               <CsBadge
                 v-if="row.resolved_security"
-                class="nowrap-badge"
                 :color="apSecurityColor(row)"
               >
                 {{ apSecurityText(row) }}
@@ -801,16 +798,15 @@ function inboundTrafficTitle(row: InboundItem): string {
                   <CsBadge
                     v-for="gid in row.permission_group_ids.slice(0, 3)"
                     :key="gid"
-                    class="nowrap-badge"
                     color="blue"
                   >
                     {{ groupName(gid) }}
                   </CsBadge>
-                  <CsBadge v-if="row.permission_group_ids.length > 3" class="nowrap-badge" color="grey">
+                  <CsBadge v-if="row.permission_group_ids.length > 3" color="grey">
                     +{{ row.permission_group_ids.length - 3 }}
                   </CsBadge>
                 </template>
-                <CsBadge v-else class="nowrap-badge" color="severity-medium">无</CsBadge>
+                <CsBadge v-else color="severity-medium">无</CsBadge>
               </div>
             </template>
 

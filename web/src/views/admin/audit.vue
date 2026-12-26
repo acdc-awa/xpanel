@@ -457,6 +457,7 @@ const operatorKeywords = computed(() => {
           :filtering-options="filteringOptions"
           filtering-placeholder="按属性（分类、操作人、目标类型、时间范围、结果等）或关键词筛选"
           :count-text="countText"
+          inline-tokens
           @change="onFilterChange"
           @clear-all="resetFilters"
         >

@@ -349,7 +349,7 @@ onMounted(async () => {
         </template>
 
         <template #cell-protocol="{ row }">
-          <CsBadge class="nowrap-badge" :color="protocolBadge(row).color">
+          <CsBadge :color="protocolBadge(row).color">
             {{ protocolBadge(row).text }}
           </CsBadge>
         </template>

@@ -234,15 +234,14 @@ function close() {
           <span class="cs-text-mono">{{ item.version }}</span>
         </template>
         <template #cell-status="{ item }">
-          <CsBadge v-if="item.skipped" class="nowrap-badge" color="grey">已跳过</CsBadge>
+          <CsBadge v-if="item.skipped" color="grey">已跳过</CsBadge>
           <CsBadge
             v-else-if="item.status"
-            class="nowrap-badge"
             :color="item.status.phase === 'success' ? 'green' : item.status.phase === 'failed' ? 'red' : 'blue'"
           >
             {{ phaseLabels[item.status.phase] || item.status.phase }}
           </CsBadge>
-          <CsBadge v-else class="nowrap-badge" color="grey">等待</CsBadge>
+          <CsBadge v-else color="grey">等待</CsBadge>
         </template>
         <template #cell-progress="{ item }">
           <span v-if="item.skipped" class="cs-text-secondary">{{ item.reason }}</span>

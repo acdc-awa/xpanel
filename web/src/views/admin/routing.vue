@@ -564,10 +564,10 @@ onMounted(async () => {
 
                 <template #cell-outbound="{ row }">
                   <div class="outbound-cell" :class="{ 'is-muted': !row.enabled }">
-                    <CsBadge class="nowrap-badge" :color="outboundBadgeColor(row.outbound_tag)">
+                    <CsBadge :color="outboundBadgeColor(row.outbound_tag)">
                       {{ row.outbound_tag }}
                     </CsBadge>
-                    <CsBadge v-if="row.owner_inbound_id" class="nowrap-badge" color="grey">系统直通</CsBadge>
+                    <CsBadge v-if="row.owner_inbound_id" color="grey">系统直通</CsBadge>
                   </div>
                 </template>
 

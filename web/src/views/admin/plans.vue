@@ -3,6 +3,7 @@ import { formatMoney } from '@/utils/format'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
+  CsBadge,
   CsButton,
   CsCheckbox,
   CsContainer,
@@ -31,7 +32,9 @@ async function load() {
   try {
     const { data } = await getPlans(showArchived.value)
     if (data.code === 0) {
-      list.value = data.data.items
+      // 可用套餐在前、已归档套餐统一沉底，各组保持原有顺序
+      const items = data.data.items
+      list.value = [...items.filter((p) => !p.archived), ...items.filter((p) => p.archived)]
     } else toast.error(data.message)
   } catch (e) {
     toast.error(errMsg(e, '加载套餐失败'))
@@ -51,7 +54,7 @@ const planColumns: TableColumn[] = [
   { id: 'quota', header: '流量 / 周期', width: 132 },
   { id: 'stock', header: '库存', width: 112 },
   { id: 'group', header: '权限组', minWidth: 90 },
-  { id: 'status', header: '上架状态', width: 130 },
+  { id: 'status', header: '上架状态', width: 152 },
   { id: 'actions', header: '操作', width: 128 },
 ]
 
@@ -199,7 +202,7 @@ async function restore(row: any) {
               {{ row.name }}
             </button>
             <span class="plan-id">#{{ row.id }}</span>
-            <span v-if="row.is_featured && !row.archived" class="soft-tag soft-tag--warn">热门推荐</span>
+            <CsBadge v-if="row.is_featured && !row.archived" color="severity-medium">热门推荐</CsBadge>
           </div>
         </template>
 
@@ -221,7 +224,7 @@ async function restore(row: any) {
             <span class="plan-stock-main cell-mono" :class="{ 'is-sold-out': row.sold_out }">
               {{ row.used_count ?? 0 }} / {{ row.capacity_limit > 0 ? row.capacity_limit : '不限' }}
             </span>
-            <span v-if="row.sold_out" class="soft-tag soft-tag--error">已售罄</span>
+            <CsBadge v-if="row.sold_out" color="red">已售罄</CsBadge>
             <span v-else-if="row.pending_count" class="plan-stock-sub">含 {{ row.pending_count }} 待付</span>
           </div>
         </template>
@@ -231,7 +234,7 @@ async function restore(row: any) {
         </template>
 
         <template #cell-status="{ row }">
-          <span v-if="row.archived" class="soft-tag soft-tag--neutral">已归档</span>
+          <CsBadge v-if="row.archived" color="grey">已归档</CsBadge>
           <div v-else class="plan-flags">
             <button
               type="button"
@@ -239,9 +242,9 @@ async function restore(row: any) {
               title="可新购：商店展示并允许非持有者购买，点击切换"
               @click="toggleFlag(row, 'purchasable')"
             >
-              <span class="soft-tag soft-tag--clickable" :class="row.purchasable ? 'soft-tag--success' : 'soft-tag--neutral'">
+              <CsBadge :color="row.purchasable ? 'green' : 'grey'">
                 {{ row.purchasable ? '可新购' : '停售' }}
-              </span>
+              </CsBadge>
             </button>
             <button
               type="button"
@@ -249,9 +252,9 @@ async function restore(row: any) {
               title="可续费：持有者余额直付顺延，点击切换"
               @click="toggleFlag(row, 'renewable')"
             >
-              <span class="soft-tag soft-tag--clickable" :class="row.renewable ? 'soft-tag--info' : 'soft-tag--neutral'">
+              <CsBadge :color="row.renewable ? 'blue' : 'grey'">
                 {{ row.renewable ? '可续费' : '停续' }}
-              </span>
+              </CsBadge>
             </button>
           </div>
         </template>
@@ -346,37 +349,6 @@ async function restore(row: any) {
   color: var(--color-text-status-inactive-fqjc97, #656871);
 }
 
-.soft-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.soft-tag--info {
-  color: var(--color-text-status-info-su6k9n);
-  background: var(--color-background-status-info-lki61z);
-  border-color: var(--color-border-status-info-e5c14y);
-}
-
-.soft-tag--success {
-  color: var(--color-text-status-success-1i2jf8, #00802f);
-  background: var(--color-background-status-success-1woffs);
-  border-color: var(--color-border-status-success-zsy8d6, #037f0c);
-}
-
-.soft-tag--warn {
-  color: var(--color-text-status-warning-fabq6h, #8d6605);
-  background: var(--color-background-status-warning-52cylj);
-  border-color: var(--color-border-status-warning-zj1tu9, #8d6605);
-}
-
 .plan-stock-cell {
   display: flex;
   flex-direction: column;
@@ -403,27 +375,6 @@ async function restore(row: any) {
   color: var(--color-text-body-secondary-66ygbb, #656871);
 }
 
-.soft-tag--error {
-  color: var(--color-text-status-error-ri38gt, #db0000);
-  background: var(--color-background-status-error-edh6bo);
-  border-color: rgba(239, 68, 68, 0.3);
-}
-
-.soft-tag--neutral {
-  color: var(--color-text-body-secondary-66ygbb, #656871);
-  background: var(--color-background-cell-shaded-twxsbz);
-  border-color: var(--color-border-divider-default-diwd4w, #e9ebed);
-}
-
-.soft-tag--clickable {
-  cursor: pointer;
-  transition: filter 0.15s ease;
-
-  &:hover {
-    filter: brightness(0.96);
-  }
-}
-
 .plan-id {
   font-family: var(--x-font-mono);
   font-variant-numeric: tabular-nums;
@@ -441,6 +392,15 @@ async function restore(row: any) {
   padding: 0;
   cursor: pointer;
   line-height: 0;
+
+  :deep(.cs-badge) {
+    cursor: pointer;
+    transition: filter 0.15s ease;
+  }
+
+  &:hover :deep(.cs-badge) {
+    filter: brightness(0.96);
+  }
 }
 
 .plan-price--muted {

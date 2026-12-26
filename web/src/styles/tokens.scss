@@ -11,6 +11,9 @@
   --x-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas,
     'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei', monospace;
 
+  /* ===== 组件形状 token ===== */
+  --cs-badge-border-radius: 10px; /* design-allow: 试用 Badge 10px 圆角 */
+
   /* ===== 层级常量 ===== */
   --x-z-fullscreen: 1500;
   /* 图片放大灯箱：高于 Cloudscape CsDrawer(4500) 与 CsModal(5000)，低于 CsToast(7000) 与全局浮层(9000) */

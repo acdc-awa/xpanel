@@ -732,18 +732,18 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
                 <button type="button" class="cert-link-btn" @click="openCertDrawer(item)">
                   {{ item.domain }}
                 </button>
-                <CsBadge v-if="allSanCount(item) > 1" color="grey" class="nowrap-badge">
+                <CsBadge v-if="allSanCount(item) > 1" color="grey">
                   +{{ allSanCount(item) - 1 }} SAN
                 </CsBadge>
               </div>
             </template>
 
             <template #cell-source="{ item }">
-              <CsBadge v-if="item.ca_id" color="blue" class="nowrap-badge">
+              <CsBadge v-if="item.ca_id" color="blue">
                 CA：{{ item.ca_name || '托管 CA' }}
               </CsBadge>
-              <CsBadge v-else-if="item.self_signed" color="green" class="nowrap-badge">自签</CsBadge>
-              <CsBadge v-else color="grey" class="nowrap-badge">外部导入</CsBadge>
+              <CsBadge v-else-if="item.self_signed" color="green">自签</CsBadge>
+              <CsBadge v-else color="grey">外部导入</CsBadge>
             </template>
 
             <template #cell-key_type="{ item }">
@@ -752,7 +752,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
 
             <template #cell-expire="{ item }">
               <div class="cert-expire-cell">
-                <CsBadge :color="expireBadge(item.not_after).color" class="nowrap-badge">
+                <CsBadge :color="expireBadge(item.not_after).color">
                   {{ expireBadge(item.not_after).text }}
                 </CsBadge>
                 <span class="cert-muted-mono">{{ item.not_after || '—' }}</span>
@@ -760,7 +760,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
             </template>
 
             <template #cell-refs="{ item }">
-              <CsBadge v-if="item.refs && item.refs.length > 0" color="grey" class="nowrap-badge">
+              <CsBadge v-if="item.refs && item.refs.length > 0" color="grey">
                 {{ item.refs.length }} 个入站
               </CsBadge>
               <span v-else class="cert-muted">无</span>
@@ -839,7 +839,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
             </template>
 
             <template #cell-mode="{ item }">
-              <CsBadge :color="item.has_key ? 'green' : 'severity-medium'" class="nowrap-badge">
+              <CsBadge :color="item.has_key ? 'green' : 'severity-medium'">
                 {{ item.has_key ? '完整（可签发）' : '纯公钥（仅验签）' }}
               </CsBadge>
             </template>
@@ -850,7 +850,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
 
             <template #cell-expire="{ item }">
               <div class="cert-expire-cell">
-                <CsBadge :color="expireBadge(item.not_after).color" class="nowrap-badge">
+                <CsBadge :color="expireBadge(item.not_after).color">
                   {{ expireBadge(item.not_after).text }}
                 </CsBadge>
                 <span class="cert-muted-mono">{{ item.not_after || '—' }}</span>
@@ -858,7 +858,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
             </template>
 
             <template #cell-issued="{ item }">
-              <CsBadge v-if="item.issued_count > 0" color="grey" class="nowrap-badge">
+              <CsBadge v-if="item.issued_count > 0" color="grey">
                 {{ item.issued_count }} 张
               </CsBadge>
               <span v-else class="cert-muted">0</span>
@@ -896,7 +896,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
         <!-- 叶子证书信息 -->
         <CsContainer header="叶子证书信息">
           <template #actions>
-            <CsBadge :color="expireBadge(selectedCert.not_after).color" class="nowrap-badge">
+            <CsBadge :color="expireBadge(selectedCert.not_after).color">
               {{ expireBadge(selectedCert.not_after).text }}
             </CsBadge>
           </template>
@@ -986,9 +986,9 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
           <div class="chain-list">
             <div v-for="(ca, idx) in selectedCert.chain" :key="idx" class="chain-item">
               <div class="chain-item-head">
-                <CsBadge color="grey" class="nowrap-badge">L{{ idx + 1 }}</CsBadge>
+                <CsBadge color="grey">L{{ idx + 1 }}</CsBadge>
                 <strong class="chain-cn">{{ ca.common_name || ca.organization || '上级 CA' }}</strong>
-                <CsBadge v-if="ca.key_type" color="grey" class="nowrap-badge">
+                <CsBadge v-if="ca.key_type" color="grey">
                   {{ formatKeyType(ca.key_type) }}
                 </CsBadge>
               </div>
@@ -1044,7 +1044,7 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
       <CsSpaceBetween v-if="selectedCA" size="l">
         <CsContainer header="CA 证书信息">
           <template #actions>
-            <CsBadge :color="expireBadge(selectedCA.not_after).color" class="nowrap-badge">
+            <CsBadge :color="expireBadge(selectedCA.not_after).color">
               {{ expireBadge(selectedCA.not_after).text }}
             </CsBadge>
           </template>
@@ -1113,9 +1113,9 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
           <div class="chain-list">
             <div v-for="(ca, idx) in selectedCA.chain" :key="idx" class="chain-item">
               <div class="chain-item-head">
-                <CsBadge color="grey" class="nowrap-badge">L{{ idx + 1 }}</CsBadge>
+                <CsBadge color="grey">L{{ idx + 1 }}</CsBadge>
                 <strong class="chain-cn">{{ ca.common_name || ca.organization || '上级 CA' }}</strong>
-                <CsBadge v-if="ca.key_type" color="grey" class="nowrap-badge">
+                <CsBadge v-if="ca.key_type" color="grey">
                   {{ formatKeyType(ca.key_type) }}
                 </CsBadge>
               </div>
@@ -1453,11 +1453,6 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
   color: var(--color-text-body-secondary-66ygbb);
   font-size: 12px;
   line-height: 1.5;
-}
-
-.nowrap-badge {
-  white-space: nowrap !important;
-  flex-shrink: 0;
 }
 
 .cert-tag-list {
