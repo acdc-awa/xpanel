@@ -960,12 +960,12 @@ func (d *Deps) AdminCreateServerRoutingRule(c *gin.Context) {
 	if req.Priority != nil {
 		priority = *req.Priority
 	} else {
-		// 默认追加到当前服务器出站末尾（顺序由页面拖拽维护）。
+		// 默认追加到当前服务器路由规则末尾（顺序由页面拖拽维护）。
 		var maxP int
 		var cnt int64
-		d.DB.Model(&models.ServerOutbound{}).Where("server_id = ?", id).Count(&cnt)
+		d.DB.Model(&models.ServerRoutingRule{}).Where("server_id = ?", id).Count(&cnt)
 		if cnt > 0 {
-			d.DB.Model(&models.ServerOutbound{}).Where("server_id = ?", id).
+			d.DB.Model(&models.ServerRoutingRule{}).Where("server_id = ?", id).
 				Select("COALESCE(MAX(priority), -1)").Scan(&maxP)
 			priority = maxP + 1
 		}

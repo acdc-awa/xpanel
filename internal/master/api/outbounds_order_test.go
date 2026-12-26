@@ -90,3 +90,62 @@ func TestAdminReorderServerOutbounds(t *testing.T) {
 		t.Fatalf("default_outbound_tag = %q, want %q", gotSrv.DefaultOutboundTag, "proxy-a")
 	}
 }
+
+func TestAdminCreateServerRoutingRuleDefaultPriority(t *testing.T) {
+	deps, db := setupTestDeps(t)
+	gin.SetMode(gin.TestMode)
+
+	srv := models.Server{
+		Name: "S1", Host: "1.1.1.1", NodeID: "n1", Secret: "s", Status: 1,
+		DefaultOutboundTag: "direct",
+	}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 故意让出站最大 priority = 10，确保新建路由规则不会误读 ServerOutbound 表。
+	if err := db.Create(&models.ServerOutbound{
+		ServerID: srv.ID, Tag: "direct", Protocol: "freedom", Enabled: true, Priority: 10,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	callCreate := func(domain string) models.ServerRoutingRule {
+		body, _ := json.Marshal(map[string]any{
+			"outbound_tag": "direct",
+			"domain":       domain,
+		})
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(srv.ID, 10)}}
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/servers/1/routing", bytes.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		deps.AdminCreateServerRoutingRule(c)
+		if w.Code != http.StatusOK {
+			t.Fatalf("create routing rule want 200, got %d body=%s", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Data struct {
+				Rule models.ServerRoutingRule `json:"rule"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp.Data.Rule
+	}
+
+	// 场景 1：0 条路由规则（尽管出站有 priority=10）→ 应从 0 开始
+	r1 := callCreate("domain:example.com")
+	if r1.Priority != 0 {
+		t.Fatalf("first routing rule priority = %d, want 0", r1.Priority)
+	}
+
+	// 场景 2：已有路由规则 priority=5（小于出站 priority=10）→ 应追加为 6
+	if err := db.Model(&models.ServerRoutingRule{}).Where("id = ?", r1.ID).Update("priority", 5).Error; err != nil {
+		t.Fatal(err)
+	}
+	r2 := callCreate("domain:example.org")
+	if r2.Priority != 6 {
+		t.Fatalf("second routing rule priority = %d, want 6", r2.Priority)
+	}
+}
