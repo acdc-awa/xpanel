@@ -2200,7 +2200,7 @@ watch(
                 <CsInputNumber v-model="localRatio" :min="0" :step="0.1" :precision="2" style="width: 100%" class="mono" />
               </CsFormItem>
 
-              <CsFormItem label="流量配额 (GB)" :error="fieldError('traffic_quota')">
+              <CsFormItem label="流量配额 (GiB)" :error="fieldError('traffic_quota')">
                 <CsInputNumber v-model="localTotalGB" :min="0" :step="10" :precision="0" style="width: 100%" class="mono" />
               </CsFormItem>
 

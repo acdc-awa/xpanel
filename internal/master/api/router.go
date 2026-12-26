@@ -192,6 +192,7 @@ func registerAPI(r *gin.Engine, d *Deps) {
 			admin.GET("/servers/:id/user-rates", d.AdminServerUserRates)
 			admin.POST("/servers", d.AdminCreateServer)
 			admin.PUT("/servers/:id", d.AdminUpdateServer)
+			admin.PUT("/servers/:id/nic-calibration", d.AdminCalibrateServerNIC)
 			admin.DELETE("/servers/:id", d.AdminDeleteServer)
 			admin.POST("/servers/:id/reset-secret", d.AdminResetSecret)
 			admin.GET("/servers/:id/upgrade-status", d.AdminGetServerUpgradeStatus)

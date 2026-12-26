@@ -74,8 +74,13 @@ type NodeMetricsSnapshot struct {
 	// UserRates 每（用户, 入站）瞬时速率（2026-11-01，仅快车道携带；nil = 旧 agent 不上报）。
 	// 只在内存里，不落库：与 CPU/内存实时值同口径，历史曲线不进 node_reports。
 	UserRates []protocol.UserRatePayload `json:"user_rates,omitempty"`
+	// BootID 与 NICs（2026-12-23）：内核启动标识与本机探测网卡清单（心跳上报，供面板选网卡）。
+	BootID string             `json:"boot_id,omitempty"`
+	NICs   []protocol.NICInfo `json:"nics,omitempty"`
 	// MetricsAt 最近一帧快车道指标的到达时刻（零值 = 从未收到过快车道数据）。
-	MetricsAt  time.Time `json:"metrics_at"`
+	MetricsAt time.Time `json:"metrics_at"`
+	// OnlineAt 最近一帧 online 活跃用户遥测（含速率）的到达时刻（telemetry_v2）。
+	OnlineAt   time.Time `json:"online_at"`
 	ReportedAt time.Time `json:"reported_at"`
 }
 
@@ -97,20 +102,36 @@ type Conn struct {
 	// lastReportAt 上次 node_reports 落库时刻（采样节流）。仅 readPump 所在 goroutine
 	// 读写，无需加锁；重连新建 Conn 时为零值，首帧心跳立即落库。
 	lastReportAt time.Time
-	// lastDBUpdate 上次向 SQLite servers 表同步 last_seen_at 的时刻（节流保护，避免高频心跳压满单连接池）。
+	// lastDBUpdate 上次向 SQLite servers 表同步 last_seen_at 的时刻（节流保护，避免高频帧压满单连接池）。
 	lastDBUpdate time.Time
+	// lastOnlineDBUpdate 上次向 SQLite servers.online_ips 同步的时刻（telemetry_v2 独立 30s 节流）。
+	lastOnlineDBUpdate time.Time
+	// lastOnlineEmpty 上次写入 servers.online_ips 是否已为空数组 "[]"（避免停机期间每 30s 重复空写）。
+	lastOnlineEmpty bool
 	// lastXrayState 上次上报的 xray 运行状态（内存缓存，用于避免高频心跳每帧查库判断跃迁）。
 	lastXrayState string
 	// lastXrayError 上次上报的 xray 告警文本（内存缓存，用于告警出现或清空时立即落库，不干等 30s 节流）。
 	lastXrayError string
 	// lastDiskHash 上次上报的磁盘配置哈希（内存缓存，用于避免高频心跳每帧查库判断偏离）。
 	lastDiskHash string
+	// bootID 本连接的 Linux 内核启动标识（telemetry_v2 由 auth 首帧交接，供 metrics 网卡差分防误判）。
+	bootID string
 	// lastDriftRepairAt 上次因磁盘偏离发起冷推修复的时刻（unix 秒，节流用）：偏离期间
 	// 每帧心跳都会命中，而冷推包含 Stop+Start，必须限频；失败由待推送补推循环（2 分钟）兜底。
 	lastDriftRepairAt atomic.Int64
 	// metricsLane 该连接是否走快车道（收到过首帧 metrics 即置位）：置位后心跳只写慢字段，
 	// 实时字段（CPU/网速）一律以快车道为准，避免心跳里缺失的零值把快车道读数覆盖掉。
 	metricsLane atomic.Bool
+	// telemetryV2 该连接是否处于遥测协议 v2（auth 扩展字段 / online / node_event 置位）：
+	// 置位后 metrics 接管 mem/disk 与 last_seen_at 30s 落库，online 独占在线名单与每用户速率，
+	// node_event + auth 独占 xray 状态与配置哈希。
+	telemetryV2 atomic.Bool
+	// telemetryV2Disabled 当主控 auth_ok.caps 显式不含 CapTelemetryV2（回滚开关）时置位，
+	// 防止后续意外到达的 online/node_event 帧绕过回滚开关强行切入 v2 语义。
+	telemetryV2Disabled atomic.Bool
+	// xrayRunning 当前节点 xray 运行态（auth / node_event / heartbeat 维护），
+	// 用于拦截 xray 刚停机瞬间迟到的 online 帧把已清零的在线名单写回。
+	xrayRunning atomic.Bool
 
 	// 1 分钟落库采样窗口内的聚合指标跟踪（避免单点采样漏采瞬时尖峰）：
 	windowRxRateMax float64
@@ -199,23 +220,31 @@ type Hub struct {
 	enforcedAt  map[uint64]time.Time // 事件驱动处置节流：userID → 上次同步成功时刻（watchdog 定期清理）
 	enforcedSeq uint64               // ClearEnforcedThrottle 递增序列，防在途同步完成后写回陈旧节流记录
 
-	// 服务器网卡日聚合（2026-11-15）：按累计字节差分成日累加，60s 落库一次。
+	// 服务器网卡分桶聚合（2026-12-23 schema v11）：按单张网卡 + boot_id 差分落小时/重置分钟桶，60s 落库一次。
 	// nicMu 只保护 map/计数器的读写（帧路径与 watchdog 并发），DB 写入在锁外完成。
 	nicMu        sync.Mutex
 	nicAcc       map[uint64]*nicAccumulator
+	nicConfigs   map[uint64]*models.Server // 缓存各服务器重置规则（用于 O(1) 计算桶起点）
+	nicLoc       *time.Location            // 缓存业务时区（每轮 flush/加载刷新，快车道 0 DB 读）
 	lastNICFlush time.Time
 	nicFlushMu   sync.Mutex // 串行化 flush（watchdog 与 Shutdown 可能先后触发）
 
 	pushLocks sync.Map // map[uint64]*sync.Mutex：按 serverID 串行化 PushPending，防上线/定时器/编辑并发重入
 	syncLocks sync.Map // map[uint64]*sync.Mutex：按 serverID 串行化 SyncUsers，防并发热更旧快照覆盖新快照
+
+	// advertisedCaps 仅用于单测覆写 auth_ok.caps（nil 时使用 masterAdvertisedCaps），避免并发改包级变量。
+	advertisedCaps []string
+}
+
+type nicDeltaPair struct {
+	rx int64
+	tx int64
 }
 
 // nicAccumulator 单个服务器的网卡累计计数器状态。
 type nicAccumulator struct {
-	lastRx, lastTx uint64 // 上一帧的原始累计字节
-	have           bool   // 是否已有基线；false 时下一帧只建基线不计增量
-	pendingRx      int64  // 尚未落库的当日增量
-	pendingTx      int64
+	baseline services.NICBaseline
+	pending  map[int64]*nicDeltaPair // bucketStart (UTC unix 秒) → 尚未落库的增量
 }
 
 // nicFlushInterval 网卡日聚合落库周期。与 node_reports 的 1 分钟采样同节奏：
@@ -252,6 +281,7 @@ func NewHub(db *gorm.DB, traffic contracts.TrafficService, config contracts.Conf
 	h.enforcedAt = make(map[uint64]time.Time)
 	h.upgradeStatus = make(map[uint64]*protocol.UpgradeProgressPayload)
 	h.nicAcc = make(map[uint64]*nicAccumulator)
+	h.nicConfigs = make(map[uint64]*models.Server)
 	h.lastNICFlush = time.Now()
 	h.loadNICBaselines()
 	h.wg.Add(1)
@@ -306,6 +336,7 @@ func (h *Hub) ServeWS(c *gin.Context) {
 		return
 	}
 
+	now := time.Now()
 	conn := &Conn{
 		ServerID:      server.ID,
 		NodeID:        server.NodeID,
@@ -313,30 +344,50 @@ func (h *Hub) ServeWS(c *gin.Context) {
 		Send:          make(chan []byte, 64),
 		done:          make(chan struct{}),
 		lastXrayState: server.XrayState,
+		lastXrayError: server.XrayLastError,
 		lastDiskHash:  server.XrayDiskHash,
 	}
-	conn.LastSeen.Store(time.Now().Unix())
+	conn.xrayRunning.Store(server.XrayRunning)
+	conn.LastSeen.Store(now.Unix())
 	h.register(conn)
-	// 认证回执携带能力声明：节点据此决定流量批次是「等落库回执才删」还是「发完即删」。
-	// 旧节点忽略 caps；本字段是新节点防重复计量的开关，不能省。
+	// 认证回执携带能力声明：
+	//   - CapTrafficAck：流量批次等落库回执才删；
+	//   - CapMetricsSplit：旧快车道兼容；
+	//   - CapTelemetryV2：遥测协议 v2（拆分 metrics/online/node_event，停发周期 heartbeat）。
+	advCaps := h.advertisedCaps
+	if advCaps == nil {
+		advCaps = masterAdvertisedCaps
+	}
 	_ = h.writeRaw(ws, protocol.MsgAuthOK, msg.ID, protocol.AuthOKPayload{
 		OK:   true,
-		Caps: []string{protocol.CapTrafficAck, protocol.CapMetricsSplit},
+		Caps: append([]string(nil), advCaps...),
 	})
 	_ = ws.SetReadDeadline(time.Time{})
 
-	// 标记在线
-	h.DB.Model(&models.Server{}).Where("id = ?", server.ID).
-		Updates(map[string]any{"status": 1, "last_seen_at": time.Now()})
+	// 同步写入在线状态与 auth 首帧携带的元数据/初始状态（caps / boot_id / nics / xray_* / disk_hash）：
+	// 必须在启动 CertPusher / CAPusher / PushPending 之前落库并写内存，消灭上线瞬间能力与哈希竞态窗口。
+	// needRepair 不在 applyAuthMetadata 内并发启动，而是交由下方上线 goroutine 在 CertPusher/PushPending 后串行执行。
+	allowV2 := hasCap(advCaps, protocol.CapTelemetryV2)
+	if !allowV2 {
+		conn.telemetryV2Disabled.Store(true)
+	}
+	needRepair := h.applyAuthMetadata(conn, auth, now, allowV2)
+
+	// 先启动写泵，保证随后的上线推送 goroutine（CertPusher/PushPending/repairDisk/SyncUsers/PushAgentSettings）
+	// 发起的指令能立即发出，不阻塞 WS 收发循环。
+	go h.writePump(conn)
 
 	// 节点上线：先补推证书/同步 GC，再补推待推送配置（避免配置引用本地证书但文件尚未落盘导致 -test 失败）；
-	// 同时异步对齐最新用户名单与下发运行时设置（均不阻塞 WS 收发循环）。
-	go func(id uint64) {
+	// 若 auth 首帧检出磁盘哈希偏离，则在证书与待推送就位后串行执行 repairDisk 冷推修复。
+	go func(id uint64, repair bool) {
 		if h.CertPusher != nil {
 			h.CertPusher(id)
 		}
 		h.PushPending(id)
-	}(server.ID)
+		if repair {
+			h.repairDisk(id)
+		}
+	}(server.ID, needRepair)
 	// 重连即对齐最新有效用户名单：离线期间发生的用户超额/到期/禁用，PushPending 推的
 	// 可能是旧配置，热更一次立即移除，不必等 1h 校准（2026-09-01）
 	go func(id uint64) {
@@ -347,7 +398,6 @@ func (h *Hub) ServeWS(c *gin.Context) {
 	// 下发当前运行时设置（上报/心跳周期，设置页可调；旧 agent 静默忽略，yaml 兜底）
 	go h.PushAgentSettings(server.ID)
 
-	go h.writePump(conn)
 	h.readPump(conn)
 }
 
@@ -518,6 +568,10 @@ func (h *Hub) readPump(conn *Conn) {
 			h.handleHeartbeat(conn, msg)
 		case protocol.MsgMetrics:
 			h.handleMetrics(conn, msg)
+		case protocol.MsgOnline:
+			h.handleOnline(conn, msg)
+		case protocol.MsgNodeEvent:
+			h.handleNodeEvent(conn, msg)
 		case protocol.MsgResult:
 			h.handleResult(msg)
 		case protocol.MsgTrafficReport:
@@ -711,6 +765,13 @@ func (h *Hub) handleHeartbeat(conn *Conn, msg *protocol.Message) {
 
 	// 1. 每一帧心跳都无条件立即更新纯内存快照的**慢字段**（0 磁盘 I/O）。
 	//    就地更新而不是整结构替换：快车道的 CPU/网速/速率不能被慢帧的零值清空。
+	if !h.isCurrentConn(conn) {
+		return
+	}
+	conn.xrayRunning.Store(hb.XrayRunning)
+	if hb.BootID != "" {
+		conn.bootID = hb.BootID
+	}
 	metricsLane := conn.metricsLane.Load()
 	h.upsertMetrics(conn.ServerID, func(m *NodeMetricsSnapshot) {
 		m.Mem = hb.Mem
@@ -720,6 +781,12 @@ func (h *Hub) handleHeartbeat(conn *Conn, msg *protocol.Message) {
 		m.OnlineUsers = onlineUsers
 		m.OnlineIPs = hb.OnlineIPs
 		m.XrayRunning = hb.XrayRunning
+		if hb.BootID != "" {
+			m.BootID = hb.BootID
+		}
+		if len(hb.NICs) > 0 {
+			m.NICs = hb.NICs
+		}
 		// 连接数两车道都携带（服务器列表读 servers 表的三个列，需要在慢车道上也落库）；
 		// nil = 旧 agent / 非 Linux 节点没上报，不能覆盖快车道已有的值。
 		if hb.Conns != nil {
@@ -741,12 +808,16 @@ func (h *Hub) handleHeartbeat(conn *Conn, msg *protocol.Message) {
 	//    否则心跳里缺失的零值会把均值/峰值拉低。
 	if !metricsLane {
 		h.recordFastWindow(conn, hb.CPU, hb.RxRate, hb.TxRate, hb.RxBytes, hb.TxBytes)
-		h.accumulateNIC(conn.ServerID, hb.RxBytes, hb.TxBytes)
+		bootID := hb.BootID
+		if bootID == "" {
+			bootID = conn.bootID
+		}
+		h.accumulateNIC(conn.ServerID, now, bootID, hb.NICCounters, hb.RxBytes, hb.TxBytes)
 	}
 	h.recordSlowWindow(conn, hb.Mem, uint64(hb.MemTotal), hb.Disk, uint64(hb.DiskTotal), onlineUsers)
 	h.recordConnWindow(conn, hb.Conns)
 
-	// 3. 构建 servers 表更新字段
+	// 3. 构建 servers 表更新字段（与 auth / node_event 共用 applyNodeState 判定状态跃迁与磁盘偏离）
 	updates := map[string]any{
 		"status":       1,
 		"last_seen_at": now,
@@ -766,57 +837,15 @@ func (h *Hub) handleHeartbeat(conn *Conn, msg *protocol.Message) {
 		updates["conn_tcp_total"] = hb.Conns.TCPTotal
 		updates["conn_udp"] = hb.Conns.UDP
 	}
-	prevXrayState := conn.lastXrayState
-	stateChanged := false
-	if hb.XrayState != "" {
-		if hb.XrayState != conn.lastXrayState {
-			stateChanged = true
-			conn.lastXrayState = hb.XrayState
-		}
-		updates["xray_state"] = hb.XrayState
-		updates["xray_failures"] = hb.XrayFailures
-		if hb.XrayLastError != "" {
-			errText := truncateRunes(hb.XrayLastError, 500)
-			if errText != conn.lastXrayError {
-				stateChanged = true
-				conn.lastXrayError = errText
-			}
-			updates["xray_last_error"] = errText
-			if hb.XrayErrorAt > 0 {
-				updates["xray_error_at"] = time.Unix(hb.XrayErrorAt, 0)
-			}
-		} else {
-			// 新 agent 已上报 XrayState 且清空了 XrayLastError（重启成功或稳定运行过宽限期）：
-			// 同步清空库内历史告警，避免已恢复的警告永久滞留面板（旧 agent 不带 XrayState 不会进入此分支）。
-			if conn.lastXrayError != "" {
-				stateChanged = true
-				conn.lastXrayError = ""
-			}
-			updates["xray_last_error"] = ""
-			updates["xray_error_at"] = nil
-		}
+	st := nodeStateInput{
+		XrayState:     hb.XrayState,
+		XrayLastError: hb.XrayLastError,
+		XrayErrorAt:   hb.XrayErrorAt,
+		XrayFailures:  hb.XrayFailures,
+		DiskHash:      hb.DiskHash,
+		RunningHash:   hb.RunningHash,
 	}
-	if hb.DiskHash != "" {
-		updates["xray_disk_hash"] = hb.DiskHash
-		updates["xray_running_hash"] = hb.RunningHash
-		// 仅当节点上报的磁盘哈希与上次内存记录不一致时才查库判定偏离，避免高频心跳每帧打库
-		if hb.DiskHash != conn.lastDiskHash {
-			conn.lastDiskHash = hb.DiskHash
-			if h.Config != nil {
-				if pend, perr := h.Config.GetPending(conn.ServerID); perr == nil && pend != nil &&
-					pend.Status == "pushed" && pend.AppliedHash != "" && hb.DiskHash != pend.AppliedHash {
-					// 磁盘偏离必须冷推整份配置，不能靠热更：偏离意味着节点运行/落盘的结构不是
-					// 主控以为的那份（迁移换机、第三方改盘、.good 回退），此时热更会因
-					// handler not found 整条失败，连带阻断「顺带落盘」分支，偏离永远修不回来
-					// （2026-11-15 zouter-HK 迁移卡死的根因）。
-					// 不再用 usersSynced 门控：热更失败时它恰好是 false，会把唯一自愈路堵死。
-					if conn.beginDriftRepair(now) {
-						go h.repairDisk(conn.ServerID)
-					}
-				}
-			}
-		}
-	}
+	prevXrayState, stateChanged, needRepair := h.applyNodeState(conn, st, updates, now)
 	if len(hb.OnlineIPs) == 0 {
 		updates["online_ips"] = "[]"
 	} else if b, err := json.Marshal(hb.OnlineIPs); err == nil {
@@ -833,14 +862,283 @@ func (h *Hub) handleHeartbeat(conn *Conn, msg *protocol.Message) {
 		h.DB.Model(&models.Server{}).Where("id = ?", conn.ServerID).Updates(updates)
 	}
 
+	if needRepair {
+		go h.repairDisk(conn.ServerID)
+	}
+
 	// 报警：状态跃迁才记一条系统审计
 	if stateChanged {
-		h.raiseXrayAlarm(conn.ServerID, prevXrayState, hb)
+		h.raiseXrayAlarm(conn.ServerID, prevXrayState, st.XrayState, st.XrayFailures, st.XrayLastError)
 	}
 
 	// 4. node_reports 采样落库（见 nodeReportSampleInterval）：
 	// 监控指标行按固定间隔（默认 1 分钟）抽稀，写入窗口内的真实峰值与均值，零额外存储增长。
 	h.flushNodeReport(conn, now)
+}
+
+// nodeStateInput 抽离出的节点状态/配置哈希公共输入（auth 首帧、node_event、旧 heartbeat 三处共用）。
+type nodeStateInput struct {
+	XrayState     string
+	XrayLastError string
+	XrayErrorAt   int64
+	XrayFailures  int
+	DiskHash      string
+	RunningHash   string
+}
+
+// applyNodeState 统一处理 xray 状态字段更新、跃迁判定与磁盘偏离检测，避免多条信道逻辑分叉。
+func (h *Hub) applyNodeState(conn *Conn, st nodeStateInput, updates map[string]any, now time.Time) (prevXrayState string, stateChanged bool, needRepair bool) {
+	prevXrayState = conn.lastXrayState
+	if st.XrayState != "" {
+		if st.XrayState != conn.lastXrayState {
+			stateChanged = true
+			conn.lastXrayState = st.XrayState
+		}
+		updates["xray_state"] = st.XrayState
+		updates["xray_failures"] = st.XrayFailures
+		if st.XrayLastError != "" {
+			errText := truncateRunes(st.XrayLastError, 500)
+			if errText != conn.lastXrayError {
+				stateChanged = true
+				conn.lastXrayError = errText
+			}
+			updates["xray_last_error"] = errText
+			if st.XrayErrorAt > 0 {
+				updates["xray_error_at"] = time.Unix(st.XrayErrorAt, 0)
+			}
+		} else {
+			// 新 agent 已上报 XrayState 且清空了 XrayLastError（重启成功或稳定运行过宽限期）：
+			// 同步清空库内历史告警，避免已恢复的警告永久滞留面板（旧 agent 不带 XrayState 不会进入此分支）。
+			if conn.lastXrayError != "" {
+				stateChanged = true
+				conn.lastXrayError = ""
+			}
+			updates["xray_last_error"] = ""
+			updates["xray_error_at"] = nil
+		}
+	}
+	if st.DiskHash != "" {
+		updates["xray_disk_hash"] = st.DiskHash
+		updates["xray_running_hash"] = st.RunningHash
+		// 仅当节点上报的磁盘哈希与上次内存记录不一致时才查库判定偏离，避免高频帧打库
+		if st.DiskHash != conn.lastDiskHash {
+			conn.lastDiskHash = st.DiskHash
+			if h.Config != nil {
+				if pend, perr := h.Config.GetPending(conn.ServerID); perr == nil && pend != nil &&
+					pend.Status == "pushed" && pend.AppliedHash != "" && st.DiskHash != pend.AppliedHash {
+					if conn.beginDriftRepair(now) {
+						needRepair = true
+					}
+				}
+			}
+		}
+	}
+	return prevXrayState, stateChanged, needRepair
+}
+
+// masterAdvertisedCaps 主控在 auth_ok.caps 中默认下发的能力集合。
+var masterAdvertisedCaps = []string{
+	protocol.CapTrafficAck,
+	protocol.CapMetricsSplit,
+	protocol.CapTelemetryV2,
+}
+
+func hasCap(caps []string, target string) bool {
+	for _, c := range caps {
+		if c == target {
+			return true
+		}
+	}
+	return false
+}
+
+// applyAuthMetadata 在 ServeWS 认证通过后同步落库并更新内存中的元数据与初始节点状态，
+// 确保随后启动的 CAPusher / PushPending 已持有最新 agent_caps 与 xray_disk_hash。
+// 返回 needRepair 交由调用方在 CertPusher/PushPending 之后串行触发 repairDisk，避免抢跑竞态。
+// allowTelemetryV2 控制是否置位 conn.telemetryV2，确保主控移除 CapTelemetryV2 回滚时不会误丢弃旧 metrics 字段。
+// 旧 agent 仅发送 node_id/secret 时本函数只写入 status=1 与 last_seen_at，与旧行为一致。
+func (h *Hub) applyAuthMetadata(conn *Conn, auth protocol.AuthPayload, now time.Time, allowTelemetryV2 bool) (needRepair bool) {
+	updates := map[string]any{
+		"status":       1,
+		"last_seen_at": now,
+	}
+	if auth.Version != "" {
+		updates["agent_version"] = auth.Version
+	}
+	if len(auth.Caps) > 0 {
+		updates["agent_caps"] = strings.Join(auth.Caps, ",")
+	}
+	if auth.XrayVersion != "" {
+		updates["xray_version"] = auth.XrayVersion
+	}
+	if auth.BootID != "" {
+		conn.bootID = auth.BootID
+	}
+	if allowTelemetryV2 && (hasCap(auth.Caps, protocol.CapTelemetryV2) || auth.XrayRunning != nil) {
+		conn.telemetryV2.Store(true)
+	}
+	if auth.XrayRunning != nil {
+		conn.xrayRunning.Store(*auth.XrayRunning)
+		updates["xray_running"] = *auth.XrayRunning
+		if !*auth.XrayRunning {
+			updates["online_ips"] = "[]"
+			conn.lastOnlineEmpty = true
+		}
+	}
+	st := nodeStateInput{
+		XrayState:     auth.XrayState,
+		XrayLastError: auth.XrayLastError,
+		XrayErrorAt:   auth.XrayErrorAt,
+		XrayFailures:  auth.XrayFailures,
+		DiskHash:      auth.DiskHash,
+		RunningHash:   auth.RunningHash,
+	}
+	prevXrayState, stateChanged, repair := h.applyNodeState(conn, st, updates, now)
+
+	if auth.BootID != "" || len(auth.NICs) > 0 || auth.XrayRunning != nil {
+		h.upsertMetrics(conn.ServerID, func(m *NodeMetricsSnapshot) {
+			if auth.BootID != "" {
+				m.BootID = auth.BootID
+			}
+			if len(auth.NICs) > 0 {
+				m.NICs = auth.NICs
+			}
+			if auth.XrayRunning != nil {
+				m.XrayRunning = *auth.XrayRunning
+				if !*auth.XrayRunning {
+					m.OnlineUsers = 0
+					m.OnlineIPs = nil
+					m.UserRates = nil
+				}
+			}
+			m.ReportedAt = now
+		})
+	}
+
+	if h.DB != nil {
+		conn.lastDBUpdate = now
+		h.DB.Model(&models.Server{}).Where("id = ?", conn.ServerID).Updates(updates)
+	}
+	if stateChanged {
+		h.raiseXrayAlarm(conn.ServerID, prevXrayState, st.XrayState, st.XrayFailures, st.XrayLastError)
+	}
+	return repair
+}
+
+// handleOnline 接收活跃用户遥测帧（telemetry_v2，默认 5s）：在线人数、在线 IP 快照与每用户速率。
+func (h *Hub) handleOnline(conn *Conn, msg *protocol.Message) {
+	if !h.isCurrentConn(conn) || conn.telemetryV2Disabled.Load() {
+		return
+	}
+	var p protocol.OnlinePayload
+	if err := msg.PayloadTo(&p); err != nil {
+		return
+	}
+	now := time.Now()
+	conn.touch()
+	conn.telemetryV2.Store(true)
+
+	onlineUsers := p.OnlineUsers
+	if len(p.OnlineIPs) > 0 {
+		onlineUsers = xray.CountDistinctOnlineUsers(p.OnlineIPs)
+	}
+	// 防迟到帧回灌：若 auth / node_event 已判定 xray 未运行，丢弃本帧非零在线数据。
+	if !conn.xrayRunning.Load() {
+		onlineUsers = 0
+		p.OnlineIPs = nil
+		p.UserRates = nil
+	} else if onlineUsers == 0 {
+		p.OnlineIPs = nil
+	}
+
+	h.upsertMetrics(conn.ServerID, func(m *NodeMetricsSnapshot) {
+		m.OnlineUsers = onlineUsers
+		m.OnlineIPs = p.OnlineIPs
+		m.UserRates = p.UserRates
+		m.OnlineAt = now
+		m.ReportedAt = now
+	})
+	h.recordOnlineWindow(conn, onlineUsers)
+	// 建连首帧若 online 早于 metrics 到达，不抢先写出 CPU/Mem/Disk 全 0 的半残监控行；
+	// 等首帧 metrics 到达后由其一并落出首行完整 node_reports。
+	if !conn.lastReportAt.IsZero() || conn.windowCPUCount > 0 {
+		h.flushNodeReport(conn, now)
+	}
+
+	// 节流落库 servers.online_ips（30s 一次，避免高频帧给 SQLite 单连接池加压；已为空且仍为空时跳过重复空写）
+	if h.DB != nil && (conn.lastOnlineDBUpdate.IsZero() || now.Sub(conn.lastOnlineDBUpdate) >= 30*time.Second) {
+		isEmpty := len(p.OnlineIPs) == 0
+		if !isEmpty || !conn.lastOnlineEmpty || conn.lastOnlineDBUpdate.IsZero() {
+			conn.lastOnlineDBUpdate = now
+			rawIPs := "[]"
+			if !isEmpty {
+				if b, err := json.Marshal(p.OnlineIPs); err == nil {
+					rawIPs = string(b)
+				}
+			}
+			conn.lastOnlineEmpty = isEmpty
+			h.DB.Model(&models.Server{}).Where("id = ?", conn.ServerID).Update("online_ips", rawIPs)
+		}
+	}
+}
+
+// handleNodeEvent 接收节点 Xray 状态与配置哈希事件帧（telemetry_v2，变更即推 + 本地 60s 巡检有变才推）。
+func (h *Hub) handleNodeEvent(conn *Conn, msg *protocol.Message) {
+	if !h.isCurrentConn(conn) || conn.telemetryV2Disabled.Load() {
+		return
+	}
+	var ev protocol.NodeEventPayload
+	if err := msg.PayloadTo(&ev); err != nil {
+		return
+	}
+	now := time.Now()
+	conn.touch()
+	conn.telemetryV2.Store(true)
+	conn.xrayRunning.Store(ev.XrayRunning)
+
+	h.upsertMetrics(conn.ServerID, func(m *NodeMetricsSnapshot) {
+		m.XrayRunning = ev.XrayRunning
+		if !ev.XrayRunning {
+			m.OnlineUsers = 0
+			m.OnlineIPs = nil
+			m.UserRates = nil
+		}
+		m.ReportedAt = now
+	})
+
+	updates := map[string]any{
+		"status":       1,
+		"last_seen_at": now,
+		"xray_running": ev.XrayRunning,
+	}
+	if ev.XrayVersion != "" {
+		updates["xray_version"] = ev.XrayVersion
+	}
+	if !ev.XrayRunning {
+		updates["online_ips"] = "[]"
+		conn.lastOnlineEmpty = true
+	}
+	st := nodeStateInput{
+		XrayState:     ev.XrayState,
+		XrayLastError: ev.XrayLastError,
+		XrayErrorAt:   ev.XrayErrorAt,
+		XrayFailures:  ev.XrayFailures,
+		DiskHash:      ev.DiskHash,
+		RunningHash:   ev.RunningHash,
+	}
+	prevXrayState, stateChanged, needRepair := h.applyNodeState(conn, st, updates, now)
+
+	// node_event 本身就是低频变更事件，收到即刻落库
+	if h.DB != nil {
+		conn.lastDBUpdate = now
+		h.DB.Model(&models.Server{}).Where("id = ?", conn.ServerID).Updates(updates)
+	}
+	if needRepair {
+		go h.repairDisk(conn.ServerID)
+	}
+	if stateChanged {
+		h.raiseXrayAlarm(conn.ServerID, prevXrayState, st.XrayState, st.XrayFailures, st.XrayLastError)
+	}
 }
 
 // recordFastWindow 快车道窗口聚合：CPU 均值累加、网速峰值、末次累计字节。
@@ -857,15 +1155,25 @@ func (h *Hub) recordFastWindow(conn *Conn, cpu, rxRate, txRate float64, rxBytes,
 	conn.windowTxBytes = txBytes
 }
 
-// recordSlowWindow 慢车道窗口聚合：内存/磁盘末值、在线人数峰值。
-func (h *Hub) recordSlowWindow(conn *Conn, mem float64, memTotal uint64, disk float64, diskTotal uint64, onlineUsers int) {
-	if onlineUsers > conn.windowUsersMax {
-		conn.windowUsersMax = onlineUsers
-	}
+// recordMemDiskWindow 内存与磁盘窗口末值聚合（telemetry_v2 由 metrics 喂，旧模式由 heartbeat 喂）。
+func (h *Hub) recordMemDiskWindow(conn *Conn, mem float64, memTotal uint64, disk float64, diskTotal uint64) {
 	conn.windowMemLast = mem
 	conn.windowMemTotal = memTotal
 	conn.windowDiskLast = disk
 	conn.windowDiskTotal = diskTotal
+}
+
+// recordOnlineWindow 在线人数窗口峰值聚合（telemetry_v2 由 online 喂，旧模式由 heartbeat 喂）。
+func (h *Hub) recordOnlineWindow(conn *Conn, onlineUsers int) {
+	if onlineUsers > conn.windowUsersMax {
+		conn.windowUsersMax = onlineUsers
+	}
+}
+
+// recordSlowWindow 慢车道窗口聚合（旧模式 heartbeat 使用）：内存/磁盘末值、在线人数峰值。
+func (h *Hub) recordSlowWindow(conn *Conn, mem float64, memTotal uint64, disk float64, diskTotal uint64, onlineUsers int) {
+	h.recordMemDiskWindow(conn, mem, memTotal, disk, diskTotal)
+	h.recordOnlineWindow(conn, onlineUsers)
 }
 
 // recordConnWindow 连接数窗口聚合：整机 socket 数是瞬时量，取窗口末值（与内存/磁盘同口径）。
@@ -927,37 +1235,52 @@ func (h *Hub) flushNodeReport(conn *Conn, now time.Time) {
 	conn.windowConnSeen = false
 }
 
-// loadNICBaselines 从日聚合表恢复每个服务器的差分基线。
-//
-// 主控重启后内存累计器清零；没有基线就只能从下一条帧重新起算，停机期间的网卡流量会漏掉。
-// 日表每行都记录了「写入时的原始累计值」，取每个服务器最新一行的 last_raw 继续差分即可。
-func (h *Hub) loadNICBaselines() {
-	if h.DB == nil || !h.DB.Migrator().HasTable(&models.ServerNICTrafficDaily{}) {
-		return
+// isCurrentConn 判断 conn 是否仍是该服务器当前的有效连接（防旧连接关闭前滞后帧倒灌）。
+// 未注册 conn（如单测直接调 handleHeartbeat/handleMetrics）放行，仅当注册表里已换成另一条连接时拒绝。
+func (h *Hub) isCurrentConn(conn *Conn) bool {
+	if conn == nil {
+		return false
 	}
-	var rows []models.ServerNICTrafficDaily
-	if err := h.DB.Raw(`SELECT d.* FROM server_nic_traffic_daily d
-		JOIN (SELECT server_id, MAX(date) AS md FROM server_nic_traffic_daily GROUP BY server_id) x
-		ON d.server_id = x.server_id AND d.date = x.md`).Scan(&rows).Error; err != nil {
-		log.Printf("nodegate: 读取网卡流量基线失败: %v", err)
-		return
+	h.mu.RLock()
+	cur, ok := h.conns[conn.ServerID]
+	h.mu.RUnlock()
+	if !ok {
+		return true
 	}
-	for _, r := range rows {
-		if r.LastRawRx == 0 && r.LastRawTx == 0 {
-			continue // 没有真实基线（防御旧数据/回填跳过 0/0 后的残留）
-		}
-		h.nicAcc[r.ServerID] = &nicAccumulator{lastRx: r.LastRawRx, lastTx: r.LastRawTx, have: true}
-	}
+	return cur == conn
 }
 
-// accumulateNIC 在指标帧上累计网卡字节差分。
-//
-// 快车道连接只由 metrics 帧调用；旧 agent（无快车道）由心跳调用——与 recordFastWindow
-// 的归属完全一致，两处都调会双计。
-func (h *Hub) accumulateNIC(serverID uint64, rx, tx uint64) {
-	// 0/0 = 该帧没携带网卡数据（旧 agent / 非 Linux 节点 / 确实空闲）。不建基线：
-	// 否则下一帧非零值会被当成本周期新增，把「自开机累计」整段写进当天。
-	if rx == 0 && tx == 0 {
+// loadNICBaselines 从分桶表恢复每个服务器的差分基线，并预加载服务器重置配置。
+func (h *Hub) loadNICBaselines() {
+	if h.DB == nil {
+		return
+	}
+	loc := services.BusinessLocation(h.DB)
+	h.nicMu.Lock()
+	h.nicLoc = loc
+	h.nicMu.Unlock()
+	if h.DB.Migrator().HasTable(&models.Server{}) {
+		var srvs []models.Server
+		if err := h.DB.Select("id", "nic_reset_mode", "nic_reset_anchor", "nic_reset_days").Find(&srvs).Error; err == nil {
+			h.nicMu.Lock()
+			if h.nicConfigs == nil {
+				h.nicConfigs = make(map[uint64]*models.Server, len(srvs))
+			}
+			for i := range srvs {
+				cp := srvs[i]
+				h.nicConfigs[cp.ID] = &cp
+			}
+			h.nicMu.Unlock()
+		}
+	}
+	if !h.DB.Migrator().HasTable(&models.ServerNICTraffic{}) {
+		return
+	}
+	var rows []models.ServerNICTraffic
+	if err := h.DB.Raw(`SELECT d.* FROM server_nic_traffic d
+		JOIN (SELECT server_id, MAX(bucket_start) AS mb FROM server_nic_traffic GROUP BY server_id) x
+		ON d.server_id = x.server_id AND d.bucket_start = x.mb`).Scan(&rows).Error; err != nil {
+		log.Printf("nodegate: 读取网卡流量基线失败: %v", err)
 		return
 	}
 	h.nicMu.Lock()
@@ -965,19 +1288,103 @@ func (h *Hub) accumulateNIC(serverID uint64, rx, tx uint64) {
 	if h.nicAcc == nil {
 		h.nicAcc = make(map[uint64]*nicAccumulator)
 	}
-	a := h.nicAcc[serverID]
-	if a == nil {
-		a = &nicAccumulator{}
-		h.nicAcc[serverID] = a
+	for _, r := range rows {
+		base, ok := services.DecodeNICBaseline(r.BaselineJSON)
+		if !ok {
+			continue
+		}
+		h.nicAcc[r.ServerID] = &nicAccumulator{
+			baseline: base,
+			pending:  make(map[int64]*nicDeltaPair),
+		}
 	}
-	if !a.have {
-		a.lastRx, a.lastTx = rx, tx
-		a.have = true
+}
+
+// ReloadNICConfig 刷新内存缓存的服务器重置规则（编辑服务器保存后调用）。
+func (h *Hub) ReloadNICConfig(serverID uint64) {
+	if h.DB == nil {
 		return
 	}
-	a.pendingRx += services.NICDelta(rx, a.lastRx)
-	a.pendingTx += services.NICDelta(tx, a.lastTx)
-	a.lastRx, a.lastTx = rx, tx
+	var srv models.Server
+	if err := h.DB.Select("id", "nic_reset_mode", "nic_reset_anchor", "nic_reset_days").
+		First(&srv, serverID).Error; err != nil {
+		return
+	}
+	h.nicMu.Lock()
+	if h.nicConfigs == nil {
+		h.nicConfigs = make(map[uint64]*models.Server)
+	}
+	h.nicConfigs[serverID] = &srv
+	h.nicMu.Unlock()
+}
+
+func (h *Hub) nicConfigFor(serverID uint64) *models.Server {
+	h.nicMu.Lock()
+	cfg := h.nicConfigs[serverID]
+	h.nicMu.Unlock()
+	if cfg != nil || h.DB == nil {
+		return cfg
+	}
+	h.ReloadNICConfig(serverID)
+	h.nicMu.Lock()
+	cfg = h.nicConfigs[serverID]
+	h.nicMu.Unlock()
+	return cfg
+}
+
+func (h *Hub) nicLocation() *time.Location {
+	h.nicMu.Lock()
+	loc := h.nicLoc
+	h.nicMu.Unlock()
+	if loc != nil {
+		return loc
+	}
+	if h.DB == nil {
+		return time.UTC
+	}
+	loc = services.BusinessLocation(h.DB)
+	h.nicMu.Lock()
+	h.nicLoc = loc
+	h.nicMu.Unlock()
+	return loc
+}
+
+// accumulateNIC 在指标帧上累计网卡字节差分（按单口基线 + boot_id 防暴涨，并即时落到精确桶起点）。
+//
+// 快车道连接只由 metrics 帧调用；旧 agent（无快车道）由心跳调用——与 recordFastWindow
+// 的归属完全一致，两处都调会双计。
+func (h *Hub) accumulateNIC(serverID uint64, now time.Time, bootID string, counters []protocol.NICCounter, legacyRx, legacyTx uint64) {
+	if len(counters) == 0 && legacyRx == 0 && legacyTx == 0 {
+		return
+	}
+	loc := h.nicLocation()
+	cfg := h.nicConfigFor(serverID)
+	bucketStart := services.NICBucketStart(now, cfg, loc)
+
+	h.nicMu.Lock()
+	defer h.nicMu.Unlock()
+	if h.nicAcc == nil {
+		h.nicAcc = make(map[uint64]*nicAccumulator)
+	}
+	a := h.nicAcc[serverID]
+	if a == nil {
+		a = &nicAccumulator{pending: make(map[int64]*nicDeltaPair)}
+		h.nicAcc[serverID] = a
+	}
+	if a.pending == nil {
+		a.pending = make(map[int64]*nicDeltaPair)
+	}
+	drx, dtx := services.ComputeNICDelta(&a.baseline, bootID, counters, legacyRx, legacyTx)
+	if drx == 0 && dtx == 0 {
+		return
+	}
+	p := a.pending[bucketStart]
+	if p == nil {
+		p = &nicDeltaPair{}
+		a.pending[bucketStart] = p
+	}
+	p.rx += drx
+	p.tx += dtx
 }
 
 // maybeFlushNIC 到落库周期就写入；watchdog 15s tick 调用。
@@ -988,14 +1395,12 @@ func (h *Hub) maybeFlushNIC(now time.Time) {
 	h.flushNIC(now)
 }
 
-// flushNIC 把各服务器的待落库增量写入日聚合表。
+// flushNIC 把各服务器的待落库分桶增量写入 server_nic_traffic。
 //
 // 一致性要点：
-//   - 先在锁内取快照（pending + 同一时刻的 last_raw），DB 写在锁外；
+//   - 先在锁内取快照（每个 (server, bucketStart) 的增量 + 同一时刻的基线快照），DB 写在锁外；
 //   - 写入成功后只扣掉快照部分：期间新到的帧留在 pending，下一轮再写；
-//   - 写入失败不扣 pending，下一 tick 重试；
-//   - last_raw 必须与本次写入的增量来自同一快照：崩溃后从 last_raw 续算时，
-//     不会把「已写进日表」的增量再算一遍，也不会漏掉「还没写」的那段。
+//   - 写入失败不扣 pending，下一 tick 重试。
 func (h *Hub) flushNIC(now time.Time) {
 	h.nicFlushMu.Lock()
 	defer h.nicFlushMu.Unlock()
@@ -1003,19 +1408,50 @@ func (h *Hub) flushNIC(now time.Time) {
 		h.lastNICFlush = now
 		return
 	}
+	// 每轮落库顺带刷新业务时区缓存，确保设置页改时区后最多 1 分钟生效，同时快车道保持 0 DB 读。
+	freshLoc := services.BusinessLocation(h.DB)
+	h.nicMu.Lock()
+	h.nicLoc = freshLoc
+	h.nicMu.Unlock()
 
 	type item struct {
-		serverID       uint64
-		rx, tx         int64
-		lastRx, lastTx uint64
+		serverID     uint64
+		bucketStart  int64
+		rx, tx       int64
+		baselineJSON string
 	}
 	var items []item
 	h.nicMu.Lock()
 	for sid, a := range h.nicAcc {
-		if a.pendingRx == 0 && a.pendingTx == 0 {
+		if len(a.pending) == 0 {
 			continue
 		}
-		items = append(items, item{serverID: sid, rx: a.pendingRx, tx: a.pendingTx, lastRx: a.lastRx, lastTx: a.lastTx})
+		var maxBucket int64
+		for bStart, p := range a.pending {
+			if p.rx == 0 && p.tx == 0 {
+				continue
+			}
+			if bStart > maxBucket {
+				maxBucket = bStart
+			}
+		}
+		baseJSON := services.EncodeNICBaseline(a.baseline)
+		for bStart, p := range a.pending {
+			if p.rx == 0 && p.tx == 0 {
+				continue
+			}
+			bj := ""
+			if bStart == maxBucket {
+				bj = baseJSON
+			}
+			items = append(items, item{
+				serverID:     sid,
+				bucketStart:  bStart,
+				rx:           p.rx,
+				tx:           p.tx,
+				baselineJSON: bj,
+			})
+		}
 	}
 	h.nicMu.Unlock()
 	if len(items) == 0 {
@@ -1023,35 +1459,39 @@ func (h *Hub) flushNIC(now time.Time) {
 		return
 	}
 
-	loc := services.BusinessLocation(h.DB)
-	date := now.In(loc).Format("2006-01-02")
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		for _, it := range items {
-			row := models.ServerNICTrafficDaily{
-				ServerID: it.serverID, Date: date,
-				RxBytes: it.rx, TxBytes: it.tx,
-				LastRawRx: it.lastRx, LastRawTx: it.lastTx,
+			row := models.ServerNICTraffic{
+				ServerID:     it.serverID,
+				BucketStart:  it.bucketStart,
+				RxBytes:      it.rx,
+				TxBytes:      it.tx,
+				BaselineJSON: it.baselineJSON,
 			}
 			var doUpdates clause.Set
 			if tx.Dialector != nil && tx.Dialector.Name() == "mysql" {
-				doUpdates = clause.Assignments(map[string]any{
-					"rx_bytes":    gorm.Expr("server_nic_traffic_daily.rx_bytes + VALUES(rx_bytes)"),
-					"tx_bytes":    gorm.Expr("server_nic_traffic_daily.tx_bytes + VALUES(tx_bytes)"),
-					"last_raw_rx": gorm.Expr("VALUES(last_raw_rx)"),
-					"last_raw_tx": gorm.Expr("VALUES(last_raw_tx)"),
-					"updated_at":  gorm.Expr("VALUES(updated_at)"),
-				})
+				assigns := map[string]any{
+					"rx_bytes":   gorm.Expr("server_nic_traffic.rx_bytes + VALUES(rx_bytes)"),
+					"tx_bytes":   gorm.Expr("server_nic_traffic.tx_bytes + VALUES(tx_bytes)"),
+					"updated_at": gorm.Expr("VALUES(updated_at)"),
+				}
+				if it.baselineJSON != "" {
+					assigns["baseline_json"] = gorm.Expr("VALUES(baseline_json)")
+				}
+				doUpdates = clause.Assignments(assigns)
 			} else {
-				doUpdates = clause.Assignments(map[string]any{
-					"rx_bytes":    gorm.Expr("rx_bytes + excluded.rx_bytes"),
-					"tx_bytes":    gorm.Expr("tx_bytes + excluded.tx_bytes"),
-					"last_raw_rx": gorm.Expr("excluded.last_raw_rx"),
-					"last_raw_tx": gorm.Expr("excluded.last_raw_tx"),
-					"updated_at":  gorm.Expr("excluded.updated_at"),
-				})
+				assigns := map[string]any{
+					"rx_bytes":   gorm.Expr("rx_bytes + excluded.rx_bytes"),
+					"tx_bytes":   gorm.Expr("tx_bytes + excluded.tx_bytes"),
+					"updated_at": gorm.Expr("excluded.updated_at"),
+				}
+				if it.baselineJSON != "" {
+					assigns["baseline_json"] = gorm.Expr("excluded.baseline_json")
+				}
+				doUpdates = clause.Assignments(assigns)
 			}
 			if err := tx.Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "server_id"}, {Name: "date"}},
+				Columns:   []clause.Column{{Name: "server_id"}, {Name: "bucket_start"}},
 				DoUpdates: doUpdates,
 			}).Create(&row).Error; err != nil {
 				return err
@@ -1060,25 +1500,31 @@ func (h *Hub) flushNIC(now time.Time) {
 		return nil
 	})
 	if err != nil {
-		log.Printf("nodegate: 网卡流量日聚合落库失败（下轮重试）: %v", err)
+		log.Printf("nodegate: 网卡流量分桶落库失败（下轮重试）: %v", err)
 		return
 	}
 
 	h.nicMu.Lock()
 	for _, it := range items {
 		if a := h.nicAcc[it.serverID]; a != nil {
-			a.pendingRx -= it.rx
-			a.pendingTx -= it.tx
+			if p := a.pending[it.bucketStart]; p != nil {
+				p.rx -= it.rx
+				p.tx -= it.tx
+				if p.rx == 0 && p.tx == 0 {
+					delete(a.pending, it.bucketStart)
+				}
+			}
 		}
 	}
 	h.nicMu.Unlock()
 	h.lastNICFlush = now
 }
 
-// ForgetNIC 服务器删除时清掉内存累计器（日表行由 API 在同一事务里删除）。
+// ForgetNIC 服务器删除时清掉内存累计器与重置配置缓存（账本行由 API 在同一事务里删除）。
 func (h *Hub) ForgetNIC(serverID uint64) {
 	h.nicMu.Lock()
 	delete(h.nicAcc, serverID)
+	delete(h.nicConfigs, serverID)
 	h.nicMu.Unlock()
 }
 
@@ -1099,10 +1545,14 @@ func (h *Hub) upsertMetrics(serverID uint64, mutate func(*NodeMetricsSnapshot)) 
 	mutate(m)
 }
 
-// handleMetrics 接收快车道实时指标帧（2026-11-01）：CPU/网速/连接数/每用户速率。
-// 只写内存快照与 1 分钟采样窗口，**不落 servers 表**——慢字段（版本/状态/哈希）仍由
-// 心跳按 30s 节流落库，高频帧不该带来额外的 SQLite 写入。
+// handleMetrics 接收整机实时资源指标帧（CPU / 内存 / 磁盘 / 网速 / 连接数 / 网卡计数）。
+// - 旧 metrics_split 模式：只写内存快照与快窗口，不写 servers 表（慢字段与 last_seen_at 仍由心跳维护）；
+// - telemetry_v2 模式：一并更新内存/磁盘与慢窗口，并接管 servers.last_seen_at 与连接数的 30s 节流落库，
+//   不覆盖由 online 维护的 UserRates 和由 auth/node_event 维护的 XrayRunning。
 func (h *Hub) handleMetrics(conn *Conn, msg *protocol.Message) {
+	if !h.isCurrentConn(conn) {
+		return
+	}
 	var m protocol.MetricsPayload
 	if err := msg.PayloadTo(&m); err != nil {
 		return
@@ -1110,6 +1560,11 @@ func (h *Hub) handleMetrics(conn *Conn, msg *protocol.Message) {
 	now := time.Now()
 	conn.touch()
 	conn.metricsLane.Store(true) // 首帧即宣告本连接走快车道，心跳从此只写慢字段
+	if m.BootID != "" {
+		conn.bootID = m.BootID
+	}
+	v2 := conn.telemetryV2.Load()
+	hasMemDisk := v2 || m.MemTotal > 0 || m.DiskTotal > 0
 
 	h.upsertMetrics(conn.ServerID, func(s *NodeMetricsSnapshot) {
 		s.CPU = m.CPU
@@ -1117,15 +1572,93 @@ func (h *Hub) handleMetrics(conn *Conn, msg *protocol.Message) {
 		s.TxRate = m.TxRate
 		s.RxBytes = m.RxBytes
 		s.TxBytes = m.TxBytes
-		s.XrayRunning = m.XrayRunning
-		s.Conns = m.Conns
-		s.UserRates = m.UserRates
+		if hasMemDisk {
+			s.Mem = m.Mem
+			s.MemTotal = uint64(m.MemTotal)
+			s.Disk = m.Disk
+			s.DiskTotal = uint64(m.DiskTotal)
+		}
+		if !v2 {
+			s.XrayRunning = m.XrayRunning
+			s.UserRates = m.UserRates
+		}
+		if m.Conns != nil {
+			s.Conns = m.Conns
+		} else if !v2 {
+			s.Conns = nil
+		}
+		if m.BootID != "" {
+			s.BootID = m.BootID
+		}
 		s.MetricsAt = now
+		if v2 {
+			s.ReportedAt = now
+		}
 	})
 	h.recordFastWindow(conn, m.CPU, m.RxRate, m.TxRate, m.RxBytes, m.TxBytes)
+	if hasMemDisk {
+		h.recordMemDiskWindow(conn, m.Mem, uint64(m.MemTotal), m.Disk, uint64(m.DiskTotal))
+	}
 	h.recordConnWindow(conn, m.Conns)
-	h.accumulateNIC(conn.ServerID, m.RxBytes, m.TxBytes)
+	bootID := m.BootID
+	if bootID == "" {
+		bootID = conn.bootID
+	}
+	h.accumulateNIC(conn.ServerID, now, bootID, m.NICCounters, m.RxBytes, m.TxBytes)
+
+	// telemetry_v2 下已停发周期 heartbeat：由 metrics 接管 servers.last_seen_at 与连接数的 30s 节流落库。
+	if v2 && h.DB != nil && (conn.lastDBUpdate.IsZero() || now.Sub(conn.lastDBUpdate) >= 30*time.Second) {
+		conn.lastDBUpdate = now
+		updates := map[string]any{
+			"status":       1,
+			"last_seen_at": now,
+		}
+		if m.Conns != nil {
+			updates["conn_tcp_established"] = m.Conns.TCPEstablished
+			updates["conn_tcp_total"] = m.Conns.TCPTotal
+			updates["conn_udp"] = m.Conns.UDP
+		}
+		h.DB.Model(&models.Server{}).Where("id = ?", conn.ServerID).Updates(updates)
+	}
 	h.flushNodeReport(conn, now)
+}
+
+// RefreshNICs 通过按需 get_status 拉取节点最新网卡清单与 boot_id 并刷新内存快照（如改完统计网卡后调用）。
+func (h *Hub) RefreshNICs(serverID uint64) {
+	if !h.IsOnline(serverID) {
+		return
+	}
+	res, err := h.Ask(serverID, protocol.MsgGetStatus, nil, AskTimeout)
+	if err != nil || res == nil || !res.OK {
+		return
+	}
+	h.CacheStatusData(serverID, res.Data)
+}
+
+// CacheStatusData 将 get_status 回执中的网卡清单与 boot_id 同步进内存快照，供列表/详情页即时展示。
+func (h *Hub) CacheStatusData(serverID uint64, data any) {
+	if data == nil {
+		return
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return
+	}
+	var sd protocol.StatusData
+	if err := json.Unmarshal(raw, &sd); err != nil {
+		return
+	}
+	if len(sd.NICs) == 0 && sd.BootID == "" {
+		return
+	}
+	h.upsertMetrics(serverID, func(m *NodeMetricsSnapshot) {
+		if len(sd.NICs) > 0 {
+			m.NICs = sd.NICs
+		}
+		if sd.BootID != "" {
+			m.BootID = sd.BootID
+		}
+	})
 }
 
 func (h *Hub) handleResult(msg *protocol.Message) {
@@ -1467,8 +2000,8 @@ func truncateRunes(s string, n int) string {
 // raiseXrayAlarm xray 状态跃迁报警（2026-09-21）：只在"进入 failed"（连续失败达上限、
 // 节点已停止自动拉起）与"failed → running"（已恢复）两个跃迁上记一条 system 审计 +
 // 主控日志，不按心跳刷屏。面板审计页「服务器」分类可见。
-func (h *Hub) raiseXrayAlarm(serverID uint64, prevState string, hb protocol.HeartbeatPayload) {
-	if prevState == hb.XrayState {
+func (h *Hub) raiseXrayAlarm(serverID uint64, prevState, curState string, failures int, lastErr string) {
+	if prevState == curState || h.DB == nil {
 		return
 	}
 	var srv models.Server
@@ -1478,12 +2011,12 @@ func (h *Hub) raiseXrayAlarm(serverID uint64, prevState string, hb protocol.Hear
 	var action, detail string
 	var status int
 	switch {
-	case hb.XrayState == "failed":
+	case curState == "failed":
 		action = "servers.xray_start_failed"
 		status = 500
 		detail = fmt.Sprintf("服务器「%s」(#%d) xray 连续 %d 次启动失败，已停止自动拉起：%s",
-			srv.Name, serverID, hb.XrayFailures, hb.XrayLastError)
-	case prevState == "failed" && hb.XrayState == "running":
+			srv.Name, serverID, failures, lastErr)
+	case prevState == "failed" && curState == "running":
 		action = "servers.xray_recovered"
 		status = 200
 		detail = fmt.Sprintf("服务器「%s」(#%d) xray 已恢复运行", srv.Name, serverID)
@@ -1647,20 +2180,31 @@ func (h *Hub) syncUsersToAll(onDone func(allOK bool)) {
 // PushAgentSettings 向单个节点下发运行时设置（上报/心跳周期，设置页「节点上报」可调）。
 // 节点连接建立与设置保存时调用；失败仅记日志，由 watchdog 2 分钟补推循环重试
 // （settingsSynced 未置位即补推，成功或重连重发后停止）。
-func (h *Hub) PushAgentSettings(serverID uint64) {
+func (h *Hub) PushAgentSettings(serverID uint64) bool {
 	payload := protocol.AgentSettingsPayload{
 		ReportIntervalSec:    services.AgentReportIntervalSec(h.DB),
 		HeartbeatIntervalSec: services.AgentHeartbeatIntervalSec(h.DB),
 		MetricsIntervalSec:   services.AgentMetricsIntervalSec(h.DB),
+		OnlineIntervalSec:    services.AgentOnlineIntervalSec(h.DB),
+	}
+	if h.DB != nil && h.DB.Migrator().HasTable(&models.Server{}) {
+		var srv models.Server
+		if err := h.DB.Select("nic_interfaces").First(&srv, serverID).Error; err == nil {
+			ifaces := services.ParseNICInterfaces(srv.NICInterfaces)
+			if ifaces == nil {
+				ifaces = []string{} // 空非 nil 切片 = 通知 agent 切回自动识别
+			}
+			payload.NICInterfaces = &ifaces
+		}
 	}
 	res, err := h.Ask(serverID, protocol.MsgAgentSettings, payload, AskTimeout)
 	if err != nil {
 		log.Printf("nodegate: 下发运行时设置失败 (server=%d): %v", serverID, err)
-		return
+		return false
 	}
 	if res != nil && !res.OK {
 		log.Printf("nodegate: 节点 %d 拒绝运行时设置: %s", serverID, res.Error)
-		return
+		return false
 	}
 	// 成功下发：标记当前连接已同步（连接重建时新 Conn 零值自动回到未同步）
 	h.mu.RLock()
@@ -1668,6 +2212,7 @@ func (h *Hub) PushAgentSettings(serverID uint64) {
 		c.settingsSynced.Store(true)
 	}
 	h.mu.RUnlock()
+	return true
 }
 
 // BroadcastAgentSettings 向所有在线节点下发运行时设置（设置保存后调用，非阻塞）。

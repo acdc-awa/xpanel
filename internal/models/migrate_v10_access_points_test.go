@@ -275,13 +275,13 @@ func TestMigrateV10AccessLayerAndShareToAP(t *testing.T) {
 		t.Fatalf("second AutoMigrate altered ap1: before=%+v after=%+v", ap1, ap1Again)
 	}
 
-	// 8. Fail-closed：v9 面板必须被拒绝读取 v10 库
+	// 8. Fail-closed：v9 面板必须被拒绝读取迁移后的库，当前版本面板应放行
 	if err := checkSchemaCompat(db, 9); err == nil {
-		t.Fatal("v9 面板读 v10 库应被 fail-closed 拒绝")
+		t.Fatal("v9 面板读迁移后的库应被 fail-closed 拒绝")
 	} else if !strings.Contains(err.Error(), "备份") {
 		t.Fatalf("拒绝文案缺少恢复提示: %v", err)
 	}
-	if err := checkSchemaCompat(db, 10); err != nil {
-		t.Fatalf("v10 面板读 v10 库应放行: %v", err)
+	if err := checkSchemaCompat(db, DBSchemaVersion); err != nil {
+		t.Fatalf("当前版本面板读迁移后的库应放行: %v", err)
 	}
 }

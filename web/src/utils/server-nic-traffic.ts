@@ -1,20 +1,20 @@
 import type { NicQuotaDirection, ServerItem, ServerNicTraffic } from '@/api/admin'
-import { formatBytes } from './format'
-import { daysUntilDate, formatDateOnly } from './timezone'
+import { formatDecimalBytes } from './format'
+import { formatDateOnly } from './timezone'
 
 // 服务器网卡周期流量的展示口径（单一来源，卡片与概览共用）。
 //
-// 数据源是节点上报的累计物理网卡 Rx/Tx（整机口径，含 SSH/系统更新等全部流量），
-// 不是 xray 用户流量；周期与额度都由后端解析，前端只负责格式化。
+// 数据源是节点上报的选定物理网卡累计 Rx/Tx（整机口径，含 SSH/系统更新等全部流量），
+// 不是 xray 用户流量；单位统一采用 1000 进制 GB（对齐主流 VPS/IDC 账单）。
 
 /** 取服务器附带的网卡周期数据（列表接口未附带时为 undefined）。 */
 export function nicTrafficOf(server: ServerItem): ServerNicTraffic | undefined {
   return server.nic_traffic
 }
 
-/** 日表里是否有过数据（tracked_since 为空 = 节点从未上报过可用的网卡计数）。 */
+/** 是否有可用数据（tracked_since 非空，或本周期已手动校准）。 */
 export function hasNicTrafficData(t: ServerNicTraffic | undefined | null): boolean {
-  return Boolean(t?.tracked_since)
+  return Boolean(t?.tracked_since || t?.calibrated)
 }
 
 /** 额度口径的展示名。 */
@@ -31,43 +31,62 @@ export function quotaDirectionLabel(dir: NicQuotaDirection | undefined): string 
   }
 }
 
-/** 周期区间（结束日按「含」显示：后端存的是左闭右开的下一周期起点）。 */
-export function nicCycleRangeText(t: ServerNicTraffic): string {
-  const [y, m, d] = t.cycle_end.split('-').map(Number)
-  const end = new Date(Date.UTC(y, (m || 1) - 1, d || 1))
-  end.setUTCDate(end.getUTCDate() - 1)
-  const endInclusive = end.toISOString().slice(0, 10)
-  return `${t.cycle_start} 至 ${endInclusive}`
+function compactMinuteLabel(ts: string): string {
+  if (!ts) return ''
+  return ts.endsWith(' 00:00') ? ts.slice(0, 10) : ts
 }
 
-/** 本周期距重置的天数（cycle_end 是左闭右开的下一周期起点；已过或当天都算 0）。 */
-export function nicDaysToReset(t: ServerNicTraffic): number | null {
-  const days = daysUntilDate(t.cycle_end)
-  return days === null ? null : Math.max(days, 0)
+/** 周期区间展示文本（精确到分钟；整点 00:00 可简写为日期）。 */
+export function nicCycleRangeText(t: ServerNicTraffic): string {
+  if (!t.cycle_end) {
+    return t.cycle_start ? `自 ${compactMinuteLabel(t.cycle_start)} 起累计` : '自首次记录起累计'
+  }
+  return `${compactMinuteLabel(t.cycle_start)} 至 ${compactMinuteLabel(t.cycle_end)}`
 }
 
 /**
- * 卡片上的重置提示：`3 天后重置 · 11-19`（跨年才带年份），当天重置只说「今天重置」。
- * 完整区间与数据完整性不在这里展开——由 tooltip 承担，卡片只留「还剩几天、什么时候重置」。
+ * 卡片/表格上的重置提示（精确到小时和分钟）：
+ *   - 不重置：`不重置`
+ *   - ≥ 24 小时：`3 天后重置 ｜ 11-19 14:30`（00:00 简写为 `11-19`，跨年带年份）
+ *   - 1-24 小时：`4 小时后重置（14:30）`
+ *   - < 1 小时：`25 分钟后重置（14:30）`
  */
 export function nicResetText(t: ServerNicTraffic): string {
-  const days = nicDaysToReset(t)
-  if (days === null) return ''
-  if (days === 0) return '今天重置'
-  const [y, m, d] = t.cycle_end.split('-')
-  const date = y === formatDateOnly(new Date()).slice(0, 4) ? `${m}-${d}` : t.cycle_end
-  return `${days} 天后重置 · ${date}`
+  if (!t.cycle_end || !t.cycle_end_unix) {
+    return t.cycle_mode === 'none' ? '不重置' : ''
+  }
+  const diffSec = t.cycle_end_unix - Math.floor(Date.now() / 1000)
+  const [datePart, timePart] = t.cycle_end.split(' ')
+  const clock = timePart || '00:00'
+  if (diffSec <= 0) {
+    return '即将重置'
+  }
+  if (diffSec < 3600) {
+    const mins = Math.max(1, Math.ceil(diffSec / 60))
+    return `${mins} 分钟后重置（${clock}）`
+  }
+  if (diffSec < 86400) {
+    const hours = Math.floor(diffSec / 3600)
+    const mins = Math.floor((diffSec % 3600) / 60)
+    const dur = mins > 0 ? `${hours} 小时 ${mins} 分` : `${hours} 小时`
+    return `${dur}后重置（${clock}）`
+  }
+  const days = Math.floor(diffSec / 86400)
+  const [y, m, d] = datePart.split('-')
+  const curYear = formatDateOnly(new Date()).slice(0, 4)
+  const shortDate = y === curYear ? `${m}-${d}` : datePart
+  const suffix = clock === '00:00' ? shortDate : `${shortDate} ${clock}`
+  return `${days} 天后重置 ｜ ${suffix}`
 }
 
 /**
- * 本周期用量拆分（按额度口径取数；无额度时额度为 ∞）。
- * 拆开是为了分别排版：∞ 在等宽字体里又小又偏下，卡片上单独给它正文字体。
+ * 本周期用量拆分（按 1000 进制 GB，无额度时额度为 ∞）。
  */
 export function nicUsageParts(t: ServerNicTraffic): { used: string; quota: string } {
   if (t.quota_bytes > 0) {
-    return { used: formatBytes(t.quota_used_bytes), quota: formatBytes(t.quota_bytes) }
+    return { used: formatDecimalBytes(t.quota_used_bytes), quota: formatDecimalBytes(t.quota_bytes) }
   }
-  return { used: formatBytes(t.total_bytes), quota: '∞' }
+  return { used: formatDecimalBytes(t.total_bytes), quota: '∞' }
 }
 
 /** 本周期用量单行文本（纯文本场景）。 */
@@ -102,20 +121,25 @@ export function nicQuotaStateText(t: ServerNicTraffic | undefined): string {
 /** 数据不完整时的说明（partial=false 返回空串）。 */
 export function nicPartialText(t: ServerNicTraffic | undefined): string {
   if (!t?.partial || !t.tracked_since) return ''
-  return `本周期数据自 ${t.tracked_since} 起`
+  return `本周期数据自 ${compactMinuteLabel(t.tracked_since)} 起`
 }
 
-/** 卡片/概览的悬停说明：口径 + 区间 + 双向明细。 */
+/** 卡片/概览的悬停说明：1000 进制 GB 口径 + 区间 + 双向明细 + 校准说明。 */
 export function nicTrafficTooltip(t: ServerNicTraffic | undefined): string {
   if (!t) return '该服务器尚未上报网卡流量'
-  if (!hasNicTrafficData(t)) return '节点尚未上报可用的网卡计数（需要 agent 升级或节点在线）'
+  if (!hasNicTrafficData(t)) return '服务器尚未上报可用的网卡计数（需要 Agent 升级或服务器在线）'
   const parts = [
-    '网卡整机口径，含 SSH、系统更新等全部流量',
+    '网卡整机口径（按 1000 进制 GB 计费，含 SSH/系统更新等全部流量）',
     `本周期 ${nicCycleRangeText(t)}（${t.cycle_label}）`,
-    `下行 ${formatBytes(t.rx_bytes)}，上行 ${formatBytes(t.tx_bytes)}，合计 ${formatBytes(t.total_bytes)}`,
+    `下行 ${formatDecimalBytes(t.rx_bytes)}，上行 ${formatDecimalBytes(t.tx_bytes)}，合计 ${formatDecimalBytes(t.total_bytes)}`,
   ]
   if (t.quota_bytes > 0) {
     parts.push(`额度按${quotaDirectionLabel(t.quota_direction)}计算，已用 ${nicQuotaPercentText(t)}`)
+  }
+  if (t.calibrated) {
+    parts.push(
+      `本周期已手动校准（原始实测 下行 ${formatDecimalBytes(t.raw_rx_bytes)}，上行 ${formatDecimalBytes(t.raw_tx_bytes)}；跨周期自动归零）`,
+    )
   }
   const partial = nicPartialText(t)
   if (partial) parts.push(partial)

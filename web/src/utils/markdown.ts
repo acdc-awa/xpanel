@@ -84,9 +84,9 @@ export const DEFAULT_PLAN_MARKDOWN = `### **{{traffic}}** / **{{price}}** / {{du
 - 全量优质节点与中转链路授权
 - 全面兼容 Mihomo / Clash 生态`
 
-function formatPlanTraffic(gb: number): string {
-  if (gb >= 1024) return `${+(gb / 1024).toFixed(2)} TB`
-  return `${gb} GB`
+function formatPlanTraffic(gib: number): string {
+  if (gib >= 1024) return `${+(gib / 1024).toFixed(2)} TiB`
+  return `${gib} GiB`
 }
 
 /**

@@ -198,3 +198,75 @@ func TestAdminServerOnlineIPs_MemoryFirstAndOfflineZero(t *testing.T) {
 }
 
 // TestAdminServerOnlineIPs_ForwardUserDeduplicationAndName 验证自用代理用户跨协议去重并正确回显邮箱
+
+// TestAdminServerUserRatesUsesOnlineAt 验证 user-rates 接口在 telemetry_v2 下优先使用 OnlineAt 作为
+// supported 与 sampled_at，旧 Agent（OnlineAt 为零）回退 MetricsAt。
+func TestAdminServerUserRatesUsesOnlineAt(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := db.AutoMigrate(&models.Server{}, &models.User{}, &models.Inbound{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	srv := models.Server{Name: "rates-node", Host: "1.2.3.4"}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	h := nodegate.NewHub(db, nil, nil)
+	h.SetOnlineForTest(srv.ID, time.Now())
+
+	query := func() (bool, int64) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+		c.Params = gin.Params{{Key: "id", Value: strconv.FormatUint(srv.ID, 10)}}
+		(&Deps{DB: db, Hub: h}).AdminServerUserRates(c)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", w.Code)
+		}
+		var resp struct {
+			Code int `json:"code"`
+			Data struct {
+				Supported bool  `json:"supported"`
+				SampledAt int64 `json:"sampled_at"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		return resp.Data.Supported, resp.Data.SampledAt
+	}
+
+	onlineT := time.Unix(1700000100, 0)
+	metricsNewerT := time.Unix(1700000200, 0)
+
+	// 1. 仅 OnlineAt（首帧 online 先于 metrics 到达）→ supported=true, sampled_at=OnlineAt
+	h.SetMetricsForTest(srv.ID, &nodegate.NodeMetricsSnapshot{
+		ServerID: srv.ID,
+		OnlineAt: onlineT,
+	})
+	if ok, ts := query(); !ok || ts != onlineT.Unix() {
+		t.Fatalf("仅有 OnlineAt 时应返回 supported=true ts=%d，实际 ok=%v ts=%d", onlineT.Unix(), ok, ts)
+	}
+
+	// 2. MetricsAt 比 OnlineAt 更新 → 仍返回 OnlineAt（不虚报速率新鲜度）
+	h.SetMetricsForTest(srv.ID, &nodegate.NodeMetricsSnapshot{
+		ServerID:  srv.ID,
+		OnlineAt:  onlineT,
+		MetricsAt: metricsNewerT,
+	})
+	if ok, ts := query(); !ok || ts != onlineT.Unix() {
+		t.Fatalf("OnlineAt 与 MetricsAt 并存时应取 OnlineAt=%d，实际 ok=%v ts=%d", onlineT.Unix(), ok, ts)
+	}
+
+	// 3. 仅 MetricsAt（旧 Agent）→ 回退 MetricsAt
+	h.SetMetricsForTest(srv.ID, &nodegate.NodeMetricsSnapshot{
+		ServerID:  srv.ID,
+		MetricsAt: metricsNewerT,
+	})
+	if ok, ts := query(); !ok || ts != metricsNewerT.Unix() {
+		t.Fatalf("旧 Agent 无 OnlineAt 时应回退 MetricsAt=%d，实际 ok=%v ts=%d", metricsNewerT.Unix(), ok, ts)
+	}
+}

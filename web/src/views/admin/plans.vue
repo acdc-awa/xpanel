@@ -152,8 +152,8 @@ function priceLabel(cents: number) {
   return formatMoney(cents)
 }
 
-function trafficLabel(gb: number) {
-  return gb >= 1024 ? `${(gb / 1024).toFixed(1)} TB` : `${gb} GB`
+function trafficLabel(gib: number) {
+  return gib >= 1024 ? `${(gib / 1024).toFixed(1)} TiB` : `${gib} GiB`
 }
 
 function groupNameOf(id?: number) {

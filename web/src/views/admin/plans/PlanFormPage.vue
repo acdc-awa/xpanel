@@ -256,7 +256,7 @@ async function handleSubmit() {
               <CsFormField label="有效期（天）">
                 <CsInputNumber v-model="form.duration_days" :min="1" style="width: 100%" />
               </CsFormField>
-              <CsFormField label="流量配额（GB）">
+              <CsFormField label="流量配额（GiB）">
                 <CsInputNumber v-model="form.traffic_gb" :min="1" style="width: 100%" />
               </CsFormField>
             </CsColumnLayout>

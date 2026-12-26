@@ -107,7 +107,6 @@ const filtered = computed(() => {
       s.name.toLowerCase().includes(kw) ||
       s.host.toLowerCase().includes(kw) ||
       (s.location ?? '').toLowerCase().includes(kw) ||
-      (s.billing_cycle ?? '').toLowerCase().includes(kw) ||
       (s.price ?? '').toLowerCase().includes(kw) ||
       (s.idc_address ?? '').toLowerCase().includes(kw),
   )

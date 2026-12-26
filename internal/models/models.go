@@ -66,7 +66,7 @@ func All() []any {
 		&ServerOutbound{}, &ServerRoutingRule{},
 		&Plan{}, &Order{}, &Cert{}, &CACert{},
 		&TrafficLog{}, &TrafficDaily{}, &NodeReport{}, &TrafficBatch{},
-		&ServerNICTrafficDaily{},
+		&ServerNICTraffic{},
 		&AuditLog{}, &Setting{},
 		&PermissionGroup{},
 		&UserAccessPoint{}, &PermissionGroupAccessPoint{},
@@ -119,6 +119,11 @@ func AutoMigrate(db *gorm.DB) error {
 	// v10：接入点客户端 TLS 配置收口——先将旧 access_layers 与 inbounds 6 个分享列平滑回填到
 	// user_access_points，再删除 access_layers 表、layer_id 索引与 6 列。同样须早于 AutoMigrate。
 	if err := migrateV10AccessLayerAndShareToAP(db); err != nil {
+		return err
+	}
+	// v11：服务器资产与网卡流量周期解耦 + 小时/分钟桶账本——先将 billing_cycle 并入 price、
+	// 旧周期字段映射到新重置模型、旧日表迁移进 server_nic_traffic，再删旧列与旧日表。须早于 AutoMigrate。
+	if err := migrateV11ServerNICAndDropBillingCycle(db); err != nil {
 		return err
 	}
 	if err := db.AutoMigrate(All()...); err != nil {

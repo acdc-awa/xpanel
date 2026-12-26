@@ -120,7 +120,7 @@ function statusMetaOf(row: ServerItem) {
 
 function assetMetaOf(row: ServerItem) {
   const expiry = getExpiryStatus(row.expire_at)
-  const cyclePrice = [row.billing_cycle, row.price].filter(Boolean).join(' ')
+  const cyclePrice = (row.price || '').trim()
   const titleParts: string[] = []
   if (expiry?.tip) titleParts.push(expiry.tip)
   else if (row.expire_at) titleParts.push(`到期日：${formatExpireDate(row.expire_at)}`)
@@ -138,7 +138,7 @@ function trafficMetaOf(nic: ServerNicTraffic | undefined) {
   const hasData = hasNicTrafficData(nic)
   const parts = nic && hasData ? nicUsageParts(nic) : null
   const color = nic ? nicQuotaColor(nic) : undefined
-  const resetText = nic && hasData && nic.quota_bytes > 0 ? nicResetText(nic) : ''
+  const resetText = nic && hasData ? nicResetText(nic) : ''
   return {
     nic,
     hasData,

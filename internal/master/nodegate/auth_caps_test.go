@@ -74,8 +74,92 @@ func TestServeWSAuthOKAdvertisesTrafficAck(t *testing.T) {
 		t.Fatalf("auth_ok 必须声明 %s（否则节点降级为发完即删），实际 payload=%s",
 			protocol.CapTrafficAck, string(msg.Payload))
 	}
+	if !caps.HasCap(protocol.CapMetricsSplit) {
+		t.Fatalf("auth_ok 必须声明 %s，实际 payload=%s",
+			protocol.CapMetricsSplit, string(msg.Payload))
+	}
+	if !caps.HasCap(protocol.CapTelemetryV2) {
+		t.Fatalf("auth_ok 必须声明 %s（否则节点无法启用遥测 v2），实际 payload=%s",
+			protocol.CapTelemetryV2, string(msg.Payload))
+	}
 
 	// 收尾：auth_ok 之后 ServeWS 还要写在线状态、起后台推送，等网关注销再让测试返回。
+	closeWSAndWait(t, h, ws, srv.ID)
+}
+
+// TestServeWSAuthMetadataAppliedBeforePushPending 验证 auth 首帧携带的 caps/disk_hash/boot_id/nics
+// 在 CertPusher/PushPending 执行之前就已同步落库并写入内存快照，消灭上线竞态窗口。
+func TestServeWSAuthMetadataAppliedBeforePushPending(t *testing.T) {
+	h := newTestHub(t)
+	srv := models.Server{NodeID: "node-hello", Secret: util.HashSecret("sec-hello"), Name: "hello"}
+	if err := h.DB.Create(&srv).Error; err != nil {
+		t.Fatalf("建服务器记录: %v", err)
+	}
+
+	checked := make(chan error, 1)
+	h.CertPusher = func(serverID uint64) {
+		var got models.Server
+		if err := h.DB.First(&got, serverID).Error; err != nil {
+			checked <- err
+			return
+		}
+		if got.AgentCaps != "push_ca,sync_certs" || got.AgentVersion != "v0.5.0" ||
+			got.XrayVersion != "26.12.22" || got.XrayDiskHash != "disk-h1" || !got.XrayRunning {
+			checked <- errf("CertPusher 运行时 auth 元数据尚未落库: caps=%q ver=%q xray=%q hash=%q running=%v",
+				got.AgentCaps, got.AgentVersion, got.XrayVersion, got.XrayDiskHash, got.XrayRunning)
+			return
+		}
+		snap, ok := h.GetLatestMetrics(serverID)
+		if !ok || snap.BootID != "boot-hello" || len(snap.NICs) != 1 || snap.NICs[0].Name != "eth0" {
+			checked <- errf("CertPusher 运行时内存快照未同步 auth 元数据: ok=%v snap=%+v", ok, snap)
+			return
+		}
+		checked <- nil
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/node/ws", h.ServeWS)
+	ts := httptest.NewServer(r)
+	defer ts.Close()
+
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(ts.URL, "http")+"/node/ws?node_id=node-hello", nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer ws.Close()
+
+	running := true
+	auth, err := protocol.Encode(protocol.MsgAuth, "", protocol.AuthPayload{
+		NodeID:      "node-hello",
+		Secret:      "sec-hello",
+		Version:     "v0.5.0",
+		XrayVersion: "26.12.22",
+		Caps:        []string{protocol.CapPushCA, protocol.CapSyncCerts},
+		BootID:      "boot-hello",
+		NICs:        []protocol.NICInfo{{Name: "eth0", IsDefault: true, Selected: true}},
+		XrayRunning: &running,
+		XrayState:   "running",
+		DiskHash:    "disk-h1",
+		RunningHash: "run-h1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.WriteMessage(websocket.TextMessage, auth); err != nil {
+		t.Fatalf("写 auth: %v", err)
+	}
+	_, data, err := ws.ReadMessage()
+	if err != nil {
+		t.Fatalf("读 auth_ok: %v", err)
+	}
+	msg, err := protocol.Decode(data)
+	if err != nil || msg.Type != protocol.MsgAuthOK {
+		t.Fatalf("应回 auth_ok，实际 %v %s", err, string(data))
+	}
+	if cerr := <-checked; cerr != nil {
+		t.Fatal(cerr)
+	}
 	closeWSAndWait(t, h, ws, srv.ID)
 }
 

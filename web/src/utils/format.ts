@@ -20,14 +20,27 @@ export function formatSignedMoney(cents: number): string {
   return `${n >= 0 ? '+' : ''}${formatMoney(n)}`
 }
 
-/** 字节数格式化为可读大小（B/KB/MB/GB/TB）。 */
+/** 字节数格式化为二进制可读大小（1024 进制：B / KiB / MiB / GiB / TiB，用于用户流量、套餐、入站与系统内存/磁盘）。 */
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
   let i = 0
   let v = bytes
   while (v >= 1024 && i < units.length - 1) {
     v /= 1024
+    i++
+  }
+  return `${v.toFixed(i === 0 || v >= 100 ? 0 : 1)} ${units[i]}`
+}
+
+/** 字节数格式化为十进制可读大小（1000 进制：B / KB / MB / GB / TB，用于服务器网卡周期流量与 IDC 额度对账）。 */
+export function formatDecimalBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let i = 0
+  let v = bytes
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000
     i++
   }
   return `${v.toFixed(i === 0 || v >= 100 ? 0 : 1)} ${units[i]}`

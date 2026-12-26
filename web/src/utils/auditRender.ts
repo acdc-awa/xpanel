@@ -654,8 +654,9 @@ const captchaDict: Dict = {
 
 const agentDict: Dict = {
   agent_report_interval: { label: '流量上报周期', fmt: seconds },
-  agent_heartbeat_interval: { label: '状态心跳周期', fmt: seconds },
   agent_metrics_interval: { label: '实时指标周期', fmt: seconds },
+  agent_online_interval: { label: '在线用户与速率周期', fmt: seconds },
+  agent_heartbeat_interval: { label: '状态心跳周期（兼容旧版 Agent）', fmt: seconds },
 }
 
 function renderSettings(ctx: Ctx) {

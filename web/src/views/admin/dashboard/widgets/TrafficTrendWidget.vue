@@ -17,10 +17,10 @@ const trendOptions: SegmentedOption[] = [
   { id: 30, text: '30 天' },
 ]
 
-const GB = 1024 * 1024 * 1024
+const GiB = 1024 * 1024 * 1024
 
-function toGb(bytes: number): number {
-  return Number((bytes / GB).toFixed(2))
+function toGiB(bytes: number): number {
+  return Number((bytes / GiB).toFixed(2))
 }
 
 const series = computed<BarSeries[]>(() => {
@@ -29,14 +29,14 @@ const series = computed<BarSeries[]>(() => {
     {
       type: 'bar',
       title: '下行流量 (Ingress)',
-      data: trend.map((t) => ({ x: t.date.slice(5), y: toGb(t.down_bytes) })),
-      valueFormatter: (value) => `${value.toFixed(2)} GB`,
+      data: trend.map((t) => ({ x: t.date.slice(5), y: toGiB(t.down_bytes) })),
+      valueFormatter: (value) => `${value.toFixed(2)} GiB`,
     },
     {
       type: 'bar',
       title: '上行流量 (Egress)',
-      data: trend.map((t) => ({ x: t.date.slice(5), y: toGb(t.up_bytes) })),
-      valueFormatter: (value) => `${value.toFixed(2)} GB`,
+      data: trend.map((t) => ({ x: t.date.slice(5), y: toGiB(t.up_bytes) })),
+      valueFormatter: (value) => `${value.toFixed(2)} GiB`,
     },
   ]
 })

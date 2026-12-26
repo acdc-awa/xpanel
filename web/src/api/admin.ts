@@ -387,9 +387,12 @@ export interface CaptchaGroup {
 // 节点上报周期（秒；agent_settings 消息下发到在线节点，保存即时生效）
 export interface AgentGroup {
   agent_report_interval: string
+  /** 兼容旧版 Agent 的状态心跳周期，默认 5s（telemetry_v2 新版 Agent 已停发周期 heartbeat） */
   agent_heartbeat_interval: string
-  /** 快车道实时指标周期（CPU / 网速 / 连接数 / 每用户速率），默认 3s */
+  /** 整机实时指标周期（CPU / 内存 / 磁盘 / 网速 / 连接数 / 网卡计数），默认 3s */
   agent_metrics_interval: string
+  /** 在线用户与每用户速率周期（telemetry_v2），默认 5s */
+  agent_online_interval: string
 }
 
 // 时区：business_timezone 决定按天口径（今日/每日汇总），display_timezone 决定前端展示（browser=跟随浏览器）
@@ -520,15 +523,16 @@ export interface ServerItem {
   conn_tcp_established: number // TCP 已建立连接数
   conn_tcp_total: number // TCP 表项总数（不含 LISTEN）
   conn_udp: number // UDP 绑定 socket 数（不是会话数）
-  expire_at?: string // VPS 到期日（YYYY-MM-DD，空串=未设置）
-  billing_cycle?: string // 计费周期（月付/季付/年付等）
-  price?: string // 续费价格
+  expire_at?: string // VPS 到期日（YYYY-MM-DD，空串=未设置；仅作到期提醒）
+  price?: string // 续费价格/备注（如 年付 ¥120 / $5.99/月）
   idc_address?: string // IDC 控制台地址
-  // 网卡周期流量配置（空/0 = 自动：按计费周期+到期日推导，识别不出按自然月）
-  nic_reset_period?: string // 流量重置周期（与计费周期解耦）
-  nic_cycle_start?: string // 统计周期起点 YYYY-MM-DD（存量逃生口）
-  nic_cycle_days?: number // 固定天数周期（0=按计费周期长度）
-  nic_quota_gb?: number // 每周期流量额度（GB，0=不限）
+  // 网卡周期流量独立配置（schema v11：与到期日解耦，精确到分钟，1000 进制 GB）
+  nic_reset_mode?: NicResetMode
+  nic_reset_anchor?: string // natural_month 为 HH:MM；其余模式为 YYYY-MM-DD HH:MM
+  nic_reset_days?: number // 仅 fixed_days 模式使用（1..3650）
+  nic_interfaces?: string[] // 手动指定统计网卡（空数组=自动识别 IPv4+IPv6 默认路由并集）
+  detected_nics?: DetectedNicInfo[] // Agent 建连首帧与按需状态查询上报的本机网卡清单
+  nic_quota_gb?: number // 每周期流量额度（1000 进制 GB，0=不限）
   nic_quota_direction?: NicQuotaDirection // 额度口径
   nic_traffic?: ServerNicTraffic // 本周期用量 + 进度（列表接口附带）
   show_in_availability?: boolean // 是否在用户端「节点可用性」栏目展示
@@ -539,17 +543,43 @@ export interface ServerItem {
 
 export type NicQuotaDirection = 'total' | 'rx' | 'tx' | 'max'
 
-/** 服务器网卡周期流量（整机物理网卡口径，不是 xray 用户流量）。 */
+export type NicResetMode =
+  | 'natural_month'
+  | 'monthly'
+  | 'quarterly'
+  | 'semi_annual'
+  | 'yearly'
+  | 'fixed_days'
+  | 'none'
+
+export interface DetectedNicInfo {
+  name: string
+  rx_bytes: number
+  tx_bytes: number
+  is_default?: boolean
+  is_virtual?: boolean
+  selected?: boolean
+}
+
+/** 服务器网卡周期流量（整机物理网卡口径，1000 进制 GB，不是 xray 用户流量）。 */
 export interface ServerNicTraffic {
-  rx_bytes: number // 本周期网卡接收（下行）
-  tx_bytes: number // 本周期网卡发送（上行）
+  rx_bytes: number // 生效下行（含本周期校准）
+  tx_bytes: number // 生效上行（含本周期校准）
   total_bytes: number // Rx+Tx
-  cycle_start: string // YYYY-MM-DD（含）
-  cycle_end: string // YYYY-MM-DD（不含）
-  cycle_label: string // 自然月 / 计费周期（月付，按到期日）/ 自定义 30 天
-  tracked_since?: string // 日表最早一天；空=还没有数据
+  raw_rx_bytes: number // 原始实测下行
+  raw_tx_bytes: number // 原始实测上行
+  calibrated: boolean // 本周期是否已手动校准
+  cal_rx_offset?: number
+  cal_tx_offset?: number
+  cycle_start: string // 业务时区 YYYY-MM-DD HH:MM（none 无起点时为空）
+  cycle_end?: string // 业务时区 YYYY-MM-DD HH:MM（不含；none 为空）
+  cycle_start_unix?: number
+  cycle_end_unix?: number
+  cycle_mode: NicResetMode
+  cycle_label: string
+  tracked_since?: string // 账本最早记录时刻 YYYY-MM-DD HH:MM；空=还没有数据
   partial: boolean // 数据起点晚于周期起点（本周期不完整）
-  quota_gb: number // 0=不限
+  quota_gb: number // 1000 进制 GB，0=不限
   quota_bytes: number
   quota_direction: NicQuotaDirection
   quota_used_bytes: number // 已按 quota_direction 取口径
@@ -581,12 +611,12 @@ export function createServer(payload: {
   location?: string
   remark?: string
   expire_at?: string | null // YYYY-MM-DD；null/空=不设到期日
-  billing_cycle?: string
   price?: string
   idc_address?: string
-  nic_reset_period?: string // ''=跟随计费周期 / natural_month / 1m / 3m / 6m
-  nic_cycle_start?: string
-  nic_cycle_days?: number
+  nic_reset_mode?: NicResetMode
+  nic_reset_anchor?: string
+  nic_reset_days?: number
+  nic_interfaces?: string[]
   nic_quota_gb?: number
   nic_quota_direction?: NicQuotaDirection
   sort_order?: number
@@ -611,12 +641,12 @@ export function updateServer(
     default_outbound_tag?: string
     routing_domain_strategy?: string
     expire_at?: string | null // 缺省=不更新；null/空串=清空；否则 YYYY-MM-DD
-    billing_cycle?: string
     price?: string
     idc_address?: string
-    nic_reset_period?: string // ''=跟随计费周期 / natural_month / 1m / 3m / 6m
-  nic_cycle_start?: string
-    nic_cycle_days?: number
+    nic_reset_mode?: NicResetMode
+    nic_reset_anchor?: string
+    nic_reset_days?: number
+    nic_interfaces?: string[]
     nic_quota_gb?: number
     nic_quota_direction?: NicQuotaDirection
     sort_order?: number
@@ -625,6 +655,19 @@ export function updateServer(
   },
 ) {
   return http.put<ApiResp<{ server: ServerItem }>>(`/admin/servers/${id}`, payload)
+}
+
+export function calibrateServerNic(
+  id: number,
+  payload: {
+    clear?: boolean
+    mode?: 'total' | 'split'
+    used_gb?: number
+    rx_gb?: number
+    tx_gb?: number
+  },
+) {
+  return http.put<ApiResp<{ nic_traffic: ServerNicTraffic }>>(`/admin/servers/${id}/nic-calibration`, payload)
 }
 
 export function resetServerSecret(id: number) {

@@ -110,7 +110,15 @@ const (
 	//  ② 退役 access_layers 表与 inbounds 上 6 个订阅/分享列（layer_id / share_addr_strategy /
 	//     share_addr / share_port / share_sni / share_allow_insecure）：启动迁移先将旧生效值幂等回填至
 	//     关联接入点，再删除表、索引与列（详见 migrate_v10_access_points.go）。
-	DBSchemaVersion = 10
+	//
+	// v11（2026-12-23，服务器资产与网卡流量周期解耦 + 小时/分钟桶账本）：向后不兼容，提升 Min=11——
+	//  ① servers 退役 billing_cycle / nic_reset_period / nic_cycle_start / nic_cycle_days 四列
+	//     （billing_cycle 合并进 price，旧周期规则迁移至 nic_reset_mode / nic_reset_anchor / nic_reset_days）；
+	//  ② servers 新增 nic_interfaces（手动指定统计网卡）与 nic_cal_cycle_start / nic_cal_rx_offset /
+	//     nic_cal_tx_offset（本周期手动校准，跨周期自动失效）；
+	//  ③ 退役 server_nic_traffic_daily 日表，迁移至 server_nic_traffic（UTC 时间戳小时桶 + 重置分钟自动切桶 +
+	//     单口基线/boot_id JSON），并统一切换服务器网卡额度与展示为 1000 进制 GB。
+	DBSchemaVersion = 11
 
 	// DBMinCompatibleVersion 能安全读取当前 schema 的最老面板 schema 版本。
 	// 注意：做了不向后兼容的迁移时才与 DBSchemaVersion 同步提升。
@@ -157,7 +165,12 @@ const (
 	// inbounds 上 layer_id / share_addr_strategy / share_addr / share_port / share_sni /
 	// share_allow_insecure 六列，v9 面板对 inbounds / access_layers 的读写都会报 "no such table /
 	// no such column"。出路：前进到 v10，或停服用升级前备份恢复。
-	DBMinCompatibleVersion = 10
+	//
+	// v11 与 DBSchemaVersion 同步提升，依据同样是**硬故障**：v11 删掉了 server_nic_traffic_daily 表与
+	// servers 上 billing_cycle / nic_reset_period / nic_cycle_start / nic_cycle_days 四列，
+	// v10 面板对 servers / server_nic_traffic_daily 的读写会直接报 "no such table / no such column"。
+	// 出路：前进到 v11，或停服用升级前备份恢复。
+	DBMinCompatibleVersion = 11
 )
 
 // settings 键（复用既有 settings 键值表，避免新表）。

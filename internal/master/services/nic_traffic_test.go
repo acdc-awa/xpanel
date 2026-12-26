@@ -4,234 +4,195 @@ import (
 	"testing"
 	"time"
 
+	"github.com/acdc-awa/xpanel-node/pkg/protocol"
 	"github.com/acdc-awa/xpanel/internal/models"
 )
 
-func TestBillingCycleMonths(t *testing.T) {
-	cases := []struct {
-		label string
-		want  int
-		ok    bool
-	}{
-		{"月付", 1, true},
-		{"月", 1, true},
-		{"每月", 1, true},
-		{"monthly", 1, true},
-		{"季付", 3, true},
-		{"季度", 3, true},
-		{"quarterly", 3, true},
-		{"半年付", 6, true},
-		{"6个月", 6, true},
-		{"yearly", 12, true},
-		{"年付", 12, true},
-		{"两年付", 24, true},
-		{"2 年", 24, true},
-		{"三年付", 36, true},
-		{"一次性", 0, false},
-		{"永久", 0, false},
-		{"lifetime", 0, false},
-		{"", 0, false},
-		{"随便写", 0, false},
+func TestResolveNICCycle_MinutePrecision(t *testing.T) {
+	loc := time.FixedZone("Asia/Shanghai", 8*3600)
+	at := func(y int, m time.Month, d, hh, mm int) time.Time {
+		return time.Date(y, m, d, hh, mm, 0, 0, loc)
 	}
-	for _, c := range cases {
-		got, ok := BillingCycleMonths(c.label)
-		if got != c.want || ok != c.ok {
-			t.Errorf("BillingCycleMonths(%q) = (%d,%v), want (%d,%v)", c.label, got, ok, c.want, c.ok)
-		}
+
+	// 1. 自然月 08:00（对齐 UTC 00:00）：12-01 07:59 还在上一周期 [11-01 08:00, 12-01 08:00)
+	sNat := &models.Server{NICResetMode: NICResetModeNaturalMonth, NICResetAnchor: "08:00"}
+	c1 := ResolveNICCycle(sNat, at(2026, 12, 1, 7, 59), loc)
+	if !c1.Start.Equal(at(2026, 11, 1, 8, 0)) || !c1.End.Equal(at(2026, 12, 1, 8, 0)) {
+		t.Fatalf("自然月 08:00 边界前算错: [%s, %s)", c1.Start, c1.End)
+	}
+	c2 := ResolveNICCycle(sNat, at(2026, 12, 1, 8, 0), loc)
+	if !c2.Start.Equal(at(2026, 12, 1, 8, 0)) || !c2.End.Equal(at(2027, 1, 1, 8, 0)) {
+		t.Fatalf("自然月 08:00 边界点算错: [%s, %s)", c2.Start, c2.End)
+	}
+
+	// 2. 每月固定日 15 日 14:37（锚点在未来也能向过去滚动）
+	sMon := &models.Server{NICResetMode: NICResetModeMonthly, NICResetAnchor: "2027-05-15 14:37"}
+	c3 := ResolveNICCycle(sMon, at(2026, 12, 15, 14, 36), loc)
+	if !c3.Start.Equal(at(2026, 11, 15, 14, 37)) || !c3.End.Equal(at(2026, 12, 15, 14, 37)) {
+		t.Fatalf("每月 15 日 14:37 边界前算错: [%s, %s)", c3.Start, c3.End)
+	}
+	c4 := ResolveNICCycle(sMon, at(2026, 12, 15, 14, 37), loc)
+	if !c4.Start.Equal(at(2026, 12, 15, 14, 37)) || !c4.End.Equal(at(2027, 1, 15, 14, 37)) {
+		t.Fatalf("每月 15 日 14:37 边界点算错: [%s, %s)", c4.Start, c4.End)
+	}
+
+	// 3. 月末夹取：锚点 1/31 18:15 → 2 月 28 日 18:15
+	sClamp := &models.Server{NICResetMode: NICResetModeMonthly, NICResetAnchor: "2026-01-31 18:15"}
+	cClamp := ResolveNICCycle(sClamp, at(2026, 3, 10, 12, 0), loc)
+	if !cClamp.Start.Equal(at(2026, 2, 28, 18, 15)) || !cClamp.End.Equal(at(2026, 3, 31, 18, 15)) {
+		t.Fatalf("月末夹取算错: [%s, %s)", cClamp.Start, cClamp.End)
+	}
+
+	// 4. 每 30 天滚动（精确到分）
+	sDays := &models.Server{NICResetMode: NICResetModeFixedDays, NICResetAnchor: "2026-10-01 09:20", NICResetDays: 30}
+	cDays := ResolveNICCycle(sDays, at(2026, 11, 15, 10, 0), loc)
+	if !cDays.Start.Equal(at(2026, 10, 31, 9, 20)) || !cDays.End.Equal(at(2026, 11, 30, 9, 20)) {
+		t.Fatalf("每 30 天滚动算错: [%s, %s)", cDays.Start, cDays.End)
+	}
+
+	// 5. 不重置
+	sNone := &models.Server{NICResetMode: NICResetModeNone, NICResetAnchor: "2026-11-01 10:00"}
+	cNone := ResolveNICCycle(sNone, at(2026, 12, 23, 16, 0), loc)
+	if cNone.HasEnd || !cNone.Start.Equal(at(2026, 11, 1, 10, 0)) {
+		t.Fatalf("不重置模式算错: %+v", cNone)
 	}
 }
 
-func TestResolveNICCycle(t *testing.T) {
-	loc, err := time.LoadLocation("Asia/Shanghai")
+func TestNICBucketStart_SplitsAtResetMinute(t *testing.T) {
+	loc := time.FixedZone("Asia/Shanghai", 8*3600)
+	s := &models.Server{NICResetMode: NICResetModeMonthly, NICResetAnchor: "2026-12-15 14:37"}
+
+	// 14:36 属于重置前，落 14:00 桶（< 14:37，归旧周期）
+	tBefore := time.Date(2026, 12, 15, 14, 36, 55, 0, loc)
+	bBefore := NICBucketStart(tBefore, s, loc)
+	wantBefore := time.Date(2026, 12, 15, 14, 0, 0, 0, loc).UTC().Unix()
+	if bBefore != wantBefore {
+		t.Fatalf("重置前桶起点错误: got %d want %d", bBefore, wantBefore)
+	}
+
+	// 14:37 属于重置后，切新桶 14:37（>= 14:37，归新周期）
+	tAfter := time.Date(2026, 12, 15, 14, 37, 2, 0, loc)
+	bAfter := NICBucketStart(tAfter, s, loc)
+	wantAfter := time.Date(2026, 12, 15, 14, 37, 0, 0, loc).UTC().Unix()
+	if bAfter != wantAfter {
+		t.Fatalf("重置后桶起点错误: got %d want %d", bAfter, wantAfter)
+	}
+
+	// 15:05 回到普通整点小时桶 15:00
+	tNextHour := time.Date(2026, 12, 15, 15, 5, 0, 0, loc)
+	bNextHour := NICBucketStart(tNextHour, s, loc)
+	wantNextHour := time.Date(2026, 12, 15, 15, 0, 0, 0, loc).UTC().Unix()
+	if bNextHour != wantNextHour {
+		t.Fatalf("下一小时桶起点错误: got %d want %d", bNextHour, wantNextHour)
+	}
+}
+
+func TestComputeNICDelta_PerNICAndBootIDAntiSpike(t *testing.T) {
+	var base NICBaseline
+
+	// 首帧建立基线，delta=0
+	drx, dtx := ComputeNICDelta(&base, "boot-1", []protocol.NICCounter{
+		{Name: "eth0", RxBytes: 100_000, TxBytes: 200_000},
+	}, 0, 0)
+	if drx != 0 || dtx != 0 {
+		t.Fatalf("首帧应为 0，得到 %d/%d", drx, dtx)
+	}
+
+	// 正常累加
+	drx, dtx = ComputeNICDelta(&base, "boot-1", []protocol.NICCounter{
+		{Name: "eth0", RxBytes: 150_000, TxBytes: 280_000},
+	}, 0, 0)
+	if drx != 50_000 || dtx != 80_000 {
+		t.Fatalf("正常增量应为 50000/80000，得到 %d/%d", drx, dtx)
+	}
+
+	// 同次开机新增第二张网卡 ens4（历史已有 900GB），只对 eth0 计增量，绝不把 ens4 历史算进来
+	drx, dtx = ComputeNICDelta(&base, "boot-1", []protocol.NICCounter{
+		{Name: "eth0", RxBytes: 160_000, TxBytes: 290_000},
+		{Name: "ens4", RxBytes: 900_000_000, TxBytes: 800_000_000},
+	}, 0, 0)
+	if drx != 10_000 || dtx != 10_000 {
+		t.Fatalf("新增网卡不得把历史累计计入，得到 %d/%d", drx, dtx)
+	}
+
+	// 同次开机（boot_id 相同）某口数值回退（滞后帧/驱动重置）：必须归 0 防暴涨
+	drx, dtx = ComputeNICDelta(&base, "boot-1", []protocol.NICCounter{
+		{Name: "eth0", RxBytes: 140_000, TxBytes: 295_000},
+		{Name: "ens4", RxBytes: 900_005_000, TxBytes: 800_000_000},
+	}, 0, 0)
+	if drx != 5_000 || dtx != 5_000 {
+		t.Fatalf("同次开机单口回退不得触发暴涨，应仅计正常增长口 5000/5000，得到 %d/%d", drx, dtx)
+	}
+
+	// 真实重启（boot_id 变为 boot-2）：counter 从 0 起算，计入重启后新增值
+	drx, dtx = ComputeNICDelta(&base, "boot-2", []protocol.NICCounter{
+		{Name: "eth0", RxBytes: 3_000, TxBytes: 4_000},
+		{Name: "ens4", RxBytes: 1_000, TxBytes: 2_000},
+	}, 0, 0)
+	if drx != 4_000 || dtx != 6_000 {
+		t.Fatalf("真实重启应按新值起算 4000/6000，得到 %d/%d", drx, dtx)
+	}
+}
+
+func TestComputeNICDelta_LegacyAntiSpike(t *testing.T) {
+	var base NICBaseline
+	ComputeNICDelta(&base, "", nil, 100_000_000, 100_000_000)
+
+	// 旧 agent 某个虚拟网卡下线导致总和从 100M 降到 90M（> prev/2）：必须判定为非重启，delta=0
+	drx, dtx := ComputeNICDelta(&base, "", nil, 90_000_000, 95_000_000)
+	if drx != 0 || dtx != 0 {
+		t.Fatalf("旧 agent 轻微回退不应暴涨，得到 %d/%d", drx, dtx)
+	}
+
+	// 真重启（从 90M 跌到 500K <= prev/2）：按新值起算
+	drx, dtx = ComputeNICDelta(&base, "", nil, 500_000, 600_000)
+	if drx != 500_000 || dtx != 600_000 {
+		t.Fatalf("旧 agent 真重启应记 500000/600000，得到 %d/%d", drx, dtx)
+	}
+}
+
+func TestCalibrationAndDecimalGB(t *testing.T) {
+	if got := NICGBToBytes(100); got != 100_000_000_000 {
+		t.Fatalf("100 GB 应为 100,000,000,000 字节（1000 进制），得到 %d", got)
+	}
+
+	// 实测 rx=10GB, tx=30GB（共 40GB），校准为总计 100GB
+	rxOff, txOff, err := ComputeNICCalibrationOffsets("total", "total", 100, 0, 0, 10*NICBytesPerGB, 30*NICBytesPerGB)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("compute calibration: %v", err)
 	}
-	now := time.Date(2026, 11, 15, 12, 0, 0, 0, loc)
-	date := func(y int, m time.Month, d int) time.Time {
-		return time.Date(y, m, d, 0, 0, 0, 0, loc)
-	}
-	check := func(name string, srv models.Server, wantStart, wantEnd time.Time, wantMode string) {
-		t.Helper()
-		c := ResolveNICCycle(&srv, now, loc)
-		if !c.Start.Equal(wantStart) || !c.End.Equal(wantEnd) {
-			t.Errorf("%s: cycle = [%s, %s), want [%s, %s)", name,
-				c.Start.Format(time.RFC3339), c.End.Format(time.RFC3339),
-				wantStart.Format(time.RFC3339), wantEnd.Format(time.RFC3339))
-		}
-		if c.Mode != wantMode {
-			t.Errorf("%s: mode = %q, want %q", name, c.Mode, wantMode)
-		}
+	s := &models.Server{NICCalCycleStart: "2026-12-01 00:00", NICCalRxOffset: rxOff, NICCalTxOffset: txOff}
+	cur := NICCycle{StartKey: "2026-12-01 00:00"}
+	effRx, effTx, cal, _, _ := ApplyNICCalibration(s, cur, 10*NICBytesPerGB, 30*NICBytesPerGB)
+	if !cal || effRx+effTx != 100*NICBytesPerGB {
+		t.Fatalf("本周期校准合计应为 100GB，得到 cal=%v total=%d", cal, effRx+effTx)
 	}
 
-	// 自动：月付 + 到期日，当前在到期前一个周期内
-	check("auto monthly", models.Server{BillingCycle: "月付", ExpireAt: "2026-11-25"},
-		date(2026, 10, 25), date(2026, 11, 25), "billing")
-	// 自动：季付但到期日已过 → 按同一节奏向前推到包含今天的窗口
-	check("auto expired quarter", models.Server{BillingCycle: "季付", ExpireAt: "2026-10-18"},
-		date(2026, 10, 18), date(2027, 1, 18), "billing")
-	// 自动：预付了多期（到期日在半年后）→ 找到包含今天的那个月窗口
-	check("auto prepaid", models.Server{BillingCycle: "月付", ExpireAt: "2027-05-20"},
-		date(2026, 10, 20), date(2026, 11, 20), "billing")
-	// 自动：年付（大于月付）→ 以到期日为锚点，按 12 个月一格
-	check("auto yearly", models.Server{BillingCycle: "年付", ExpireAt: "2027-05-20"},
-		date(2026, 5, 20), date(2027, 5, 20), "billing")
-	// 续费语义 = 旧到期日 + 整周期：网格平移一格，当前窗口不应变化
-	renewBefore := ResolveNICCycle(&models.Server{BillingCycle: "季付", ExpireAt: "2027-02-15"}, now, loc)
-	renewAfter := ResolveNICCycle(&models.Server{BillingCycle: "季付", ExpireAt: "2027-05-15"}, now, loc)
-	if !renewBefore.Start.Equal(renewAfter.Start) || !renewBefore.End.Equal(renewAfter.End) {
-		t.Errorf("续费整周期后当前窗口应不变: before [%s, %s), after [%s, %s)",
-			renewBefore.Start.Format("2006-01-02"), renewBefore.End.Format("2006-01-02"),
-			renewAfter.Start.Format("2006-01-02"), renewAfter.End.Format("2006-01-02"))
-	}
-	// 自定义起点 + 计费周期长度（月付）
-	check("custom anchored monthly", models.Server{BillingCycle: "月付", NICCycleStart: "2026-05-05"},
-		date(2026, 11, 5), date(2026, 12, 5), "custom_months")
-	// 自定义起点 + 季付
-	check("custom anchored quarter", models.Server{BillingCycle: "季付", NICCycleStart: "2026-01-15"},
-		date(2026, 10, 15), date(2027, 1, 15), "custom_months")
-	// 自定义起点 + 固定天数
-	check("custom days", models.Server{NICCycleStart: "2026-10-01", NICCycleDays: 30},
-		date(2026, 10, 31), date(2026, 11, 30), "custom_days")
-	// 流量重置周期：年付但每月重置流量（与计费周期独立），按到期日的日号滚动
-	check("reset monthly on yearly billing", models.Server{
-		BillingCycle: "年付", ExpireAt: "2027-05-20", NICResetPeriod: "1m",
-	}, date(2026, 10, 20), date(2026, 11, 20), "reset_months")
-	// 流量重置周期：每季
-	check("reset quarterly", models.Server{
-		BillingCycle: "年付", ExpireAt: "2026-01-10", NICResetPeriod: "3m",
-	}, date(2026, 10, 10), date(2027, 1, 10), "reset_months")
-	// 流量重置周期：自然月（不看到期日）
-	check("reset natural month", models.Server{
-		BillingCycle: "年付", ExpireAt: "2027-05-20", NICResetPeriod: "natural_month",
-	}, date(2026, 11, 1), date(2026, 12, 1), "reset_natural_month")
-	// 选了预设但没填到期日：没有锚点 → 退回自然月
-	check("reset without expire", models.Server{BillingCycle: "月付", NICResetPeriod: "1m"},
-		date(2026, 11, 1), date(2026, 12, 1), "reset_natural_month")
-	// 重置周期与自定义起点同时存在（手工改库/旧客户端）：重置周期优先
-	check("reset beats custom start", models.Server{
-		NICResetPeriod: "1m", NICCycleStart: "2026-05-05", ExpireAt: "2027-05-20",
-	}, date(2026, 10, 20), date(2026, 11, 20), "reset_months")
-	// 续费平移整计费周期后，月度重置的窗口不变（12 个月是 1 个月的整数倍）
-	resetBefore := ResolveNICCycle(&models.Server{BillingCycle: "年付", ExpireAt: "2027-05-20", NICResetPeriod: "1m"}, now, loc)
-	resetAfter := ResolveNICCycle(&models.Server{BillingCycle: "年付", ExpireAt: "2028-05-20", NICResetPeriod: "1m"}, now, loc)
-	if !resetBefore.Start.Equal(resetAfter.Start) || !resetBefore.End.Equal(resetAfter.End) {
-		t.Errorf("续费整周期后月度重置窗口应不变: before [%s, %s), after [%s, %s)",
-			resetBefore.Start.Format("2006-01-02"), resetBefore.End.Format("2006-01-02"),
-			resetAfter.Start.Format("2006-01-02"), resetAfter.End.Format("2006-01-02"))
-	}
-	// 月末夹取：1/31 + 1 月 = 2/28，3/1 落在 [2/28, 3/31)
-	marNow := time.Date(2026, 3, 1, 12, 0, 0, 0, loc)
-	clamped := ResolveNICCycle(&models.Server{BillingCycle: "月付", NICCycleStart: "2026-01-31"}, marNow, loc)
-	if !clamped.Start.Equal(date(2026, 2, 28)) || !clamped.End.Equal(date(2026, 3, 31)) {
-		t.Errorf("month end clamp: cycle = [%s, %s), want [2026-02-28, 2026-03-31)",
-			clamped.Start.Format("2006-01-02"), clamped.End.Format("2006-01-02"))
-	}
-	// 自动兜底：无计费周期
-	check("natural month", models.Server{},
-		date(2026, 11, 1), date(2026, 12, 1), "natural_month")
-	// 自动兜底：一次性
-	check("one time", models.Server{BillingCycle: "一次性", ExpireAt: "2026-11-20"},
-		date(2026, 11, 1), date(2026, 12, 1), "natural_month")
-	// 自动兜底：计费周期为空但填了到期日
-	check("no billing cycle", models.Server{ExpireAt: "2026-11-20"},
-		date(2026, 11, 1), date(2026, 12, 1), "natural_month")
-	// 非法的固定天数组合（起点为空）回退自动，不 panic
-	check("days without anchor", models.Server{BillingCycle: "月付", ExpireAt: "2026-11-25", NICCycleDays: 30},
-		date(2026, 10, 25), date(2026, 11, 25), "billing")
-}
-
-func TestBackfillNICDaily(t *testing.T) {
-	db := newSettingsTestDB(t, &models.Server{}, &models.NodeReport{}, &models.ServerNICTrafficDaily{})
-	if err := SetSetting(db, SettingBusinessTimezone, "UTC"); err != nil {
-		t.Fatal(err)
-	}
-	s1 := models.Server{Name: "s1", Host: "h1", NodeID: "n1", Secret: "x"}
-	s2 := models.Server{Name: "s2", Host: "h2", NodeID: "n2", Secret: "x"}
-	if err := db.Create(&s1).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&s2).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	rows := []models.NodeReport{
-		{ServerID: s1.ID, RxBytes: 1000, TxBytes: 500, ReportedAt: time.Date(2026, 11, 1, 23, 59, 0, 0, time.UTC)},
-		{ServerID: s1.ID, RxBytes: 1500, TxBytes: 700, ReportedAt: time.Date(2026, 11, 2, 0, 1, 0, 0, time.UTC)},
-		// 计数器归零（节点重启）：新值按从 0 起算
-		{ServerID: s1.ID, RxBytes: 200, TxBytes: 100, ReportedAt: time.Date(2026, 11, 2, 0, 2, 0, 0, time.UTC)},
-		// 0/0 = 该帧没上报网卡数据：跳过，不污染基线
-		{ServerID: s1.ID, RxBytes: 0, TxBytes: 0, ReportedAt: time.Date(2026, 11, 2, 0, 3, 0, 0, time.UTC)},
-		{ServerID: s1.ID, RxBytes: 400, TxBytes: 200, ReportedAt: time.Date(2026, 11, 2, 0, 4, 0, 0, time.UTC)},
-	}
-	for i := range rows {
-		if err := db.Create(&rows[i]).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if err := BackfillNICDaily(db); err != nil {
-		t.Fatalf("backfill: %v", err)
-	}
-
-	var got []models.ServerNICTrafficDaily
-	if err := db.Order("server_id ASC, date ASC").Find(&got).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("rows = %d, want 2: %+v", len(got), got)
-	}
-	if got[0].ServerID != s1.ID || got[0].Date != "2026-11-01" || got[0].RxBytes != 0 || got[0].TxBytes != 0 ||
-		got[0].LastRawRx != 1000 || got[0].LastRawTx != 500 {
-		t.Errorf("day1 = %+v", got[0])
-	}
-	if got[1].Date != "2026-11-02" || got[1].RxBytes != 900 || got[1].TxBytes != 400 ||
-		got[1].LastRawRx != 400 || got[1].LastRawTx != 200 {
-		t.Errorf("day2 = %+v", got[1])
-	}
-
-	if v := GetSetting(db, SettingNICDailyBackfilled); v == "" {
-		t.Fatal("回填完成标记未写入")
-	}
-
-	// 幂等：再次调用不新增、不重复累加
-	if err := BackfillNICDaily(db); err != nil {
-		t.Fatalf("backfill second: %v", err)
-	}
-	var count int64
-	if err := db.Model(&models.ServerNICTrafficDaily{}).Count(&count).Error; err != nil {
-		t.Fatal(err)
-	}
-	if count != 2 {
-		t.Fatalf("second backfill changed rows: %d", count)
+	// 跨周期后校准自动失效
+	next := NICCycle{StartKey: "2027-01-01 00:00"}
+	effRx2, effTx2, cal2, _, _ := ApplyNICCalibration(s, next, 5*NICBytesPerGB, 5*NICBytesPerGB)
+	if cal2 || effRx2 != 5*NICBytesPerGB || effTx2 != 5*NICBytesPerGB {
+		t.Fatalf("跨周期后校准应自动失效，得到 cal=%v rx=%d tx=%d", cal2, effRx2, effTx2)
 	}
 }
 
-// 日表已有数据但标记缺失（备份恢复/手工删标记）时不能覆盖已有数据。
-func TestBackfillNICDailyDoesNotClobberExisting(t *testing.T) {
-	db := newSettingsTestDB(t, &models.Server{}, &models.NodeReport{}, &models.ServerNICTrafficDaily{})
-	if err := SetSetting(db, SettingBusinessTimezone, "UTC"); err != nil {
-		t.Fatal(err)
+func TestNICNoneModeAnchorStartKeyFitsColumn(t *testing.T) {
+	loc := time.FixedZone("Asia/Shanghai", 8*3600)
+	s := &models.Server{
+		NICResetMode:   NICResetModeNone,
+		NICResetAnchor: "2026-12-01 08:30",
 	}
-	srv := models.Server{Name: "s", Host: "h", NodeID: "n", Secret: "x"}
-	if err := db.Create(&srv).Error; err != nil {
-		t.Fatal(err)
+	c := ResolveNICCycle(s, time.Date(2026, 12, 23, 12, 0, 0, 0, loc), loc)
+	if c.StartKey != "none:2026-12-01 08:30" {
+		t.Fatalf("unexpected StartKey: %q", c.StartKey)
 	}
-	if err := db.Create(&models.ServerNICTrafficDaily{
-		ServerID: srv.ID, Date: "2026-11-10", RxBytes: 123, TxBytes: 456, LastRawRx: 1, LastRawTx: 2,
-	}).Error; err != nil {
-		t.Fatal(err)
+	if len(c.StartKey) > 32 {
+		t.Fatalf("StartKey 长度 %d 超过 servers.nic_cal_cycle_start 列宽 32", len(c.StartKey))
 	}
-	if err := BackfillNICDaily(db); err != nil {
-		t.Fatalf("backfill: %v", err)
-	}
-	var row models.ServerNICTrafficDaily
-	if err := db.Where("server_id = ? AND date = ?", srv.ID, "2026-11-10").First(&row).Error; err != nil {
-		t.Fatal(err)
-	}
-	if row.RxBytes != 123 || row.TxBytes != 456 {
-		t.Fatalf("已有数据被覆盖: %+v", row)
-	}
-	if GetSetting(db, SettingNICDailyBackfilled) == "" {
-		t.Fatal("标记未补写")
+	s.NICCalCycleStart = c.StartKey
+	s.NICCalRxOffset = 100
+	_, _, cal, _, _ := ApplyNICCalibration(s, c, 0, 0)
+	if !cal {
+		t.Fatal("none 模式带锚点校准应匹配生效")
 	}
 }

@@ -34,18 +34,18 @@ type serverView struct {
 	NodeID       string `json:"node_id"`
 	Location     string `json:"location"`
 	Remark       string `json:"remark"`
-	ExpireAt     string `json:"expire_at"` // 纯日历日 YYYY-MM-DD，空串=未设置
-	BillingCycle string `json:"billing_cycle"`
-	Price        string `json:"price"`
-	IDCAddress   string `json:"idc_address"`
-	// 网卡周期流量的配置（2026-11-15）：重置周期/起点/天数/额度/额度口径。
-	// 实际周期区间与用量由 nic_traffic 给出（后端解析，前端不重算）。
-	NICResetPeriod        string          `json:"nic_reset_period"`
-	NICCycleStart         string          `json:"nic_cycle_start"`
-	NICCycleDays          int             `json:"nic_cycle_days"`
-	NICQuotaGB            int64           `json:"nic_quota_gb"`
-	NICQuotaDirection     string          `json:"nic_quota_direction"`
-	NICTraffic            *nicTrafficView `json:"nic_traffic,omitempty"`
+	ExpireAt   string `json:"expire_at"` // 纯日历日 YYYY-MM-DD，空串=未设置
+	Price      string `json:"price"`
+	IDCAddress string `json:"idc_address"`
+	// 网卡周期流量独立配置（2026-12-23 schema v11 解耦，精确到分钟，1000 进制 GB）。
+	NICResetMode      string             `json:"nic_reset_mode"`
+	NICResetAnchor    string             `json:"nic_reset_anchor"`
+	NICResetDays      int                `json:"nic_reset_days"`
+	NICInterfaces     []string           `json:"nic_interfaces"`
+	DetectedNICs      []protocol.NICInfo `json:"detected_nics,omitempty"`
+	NICQuotaGB        int64              `json:"nic_quota_gb"`
+	NICQuotaDirection string             `json:"nic_quota_direction"`
+	NICTraffic        *nicTrafficView    `json:"nic_traffic,omitempty"`
 	Status                int             `json:"status"`                  // 0 离线 1 在线
 	SortOrder             int             `json:"sort_order"`              // 排序序号
 	ShowInAvailability    bool            `json:"show_in_availability"`    // 是否在用户端「节点可用性」栏目展示
@@ -89,10 +89,13 @@ func toServerView(s *models.Server) serverView {
 	return serverView{
 		ID: s.ID, ServerType: st, Name: s.Name, Host: s.Host, NodeID: s.NodeID,
 		Location: s.Location, Remark: s.Remark,
-		ExpireAt: s.ExpireAt, BillingCycle: s.BillingCycle, Price: s.Price, IDCAddress: s.IDCAddress,
-		NICResetPeriod: s.NICResetPeriod,
-		NICCycleStart:  s.NICCycleStart, NICCycleDays: s.NICCycleDays,
-		NICQuotaGB: s.NICQuotaGB, NICQuotaDirection: services.NICQuotaDirection(s.NICQuotaDirection),
+		ExpireAt: s.ExpireAt, Price: s.Price, IDCAddress: s.IDCAddress,
+		NICResetMode:      services.NormalizeNICResetMode(s.NICResetMode),
+		NICResetAnchor:    s.NICResetAnchor,
+		NICResetDays:      s.NICResetDays,
+		NICInterfaces:     nonNilStrings(services.ParseNICInterfaces(s.NICInterfaces)),
+		NICQuotaGB:        s.NICQuotaGB,
+		NICQuotaDirection: services.NICQuotaDirection(s.NICQuotaDirection),
 		Status:                s.Status,
 		SortOrder:             s.SortOrder,
 		ShowInAvailability:    s.ShowInAvailability,
@@ -149,6 +152,9 @@ func (d *Deps) AdminServers(c *gin.Context) {
 			v.Status = 0
 			if d.Hub.IsOnline(v.ID) {
 				v.Status = 1
+			}
+			if snap, ok := d.Hub.GetLatestMetrics(v.ID); ok && snap != nil && len(snap.NICs) > 0 {
+				v.DetectedNICs = snap.NICs
 			}
 		}
 		pend, hasPend := statusMap[list[i].ID]
@@ -237,12 +243,12 @@ func (d *Deps) AdminCreateServer(c *gin.Context) {
 		Location              string          `json:"location" binding:"max=64"`
 		Remark                string          `json:"remark" binding:"max=255"`
 		ExpireAt              json.RawMessage `json:"expire_at"`
-		BillingCycle          string          `json:"billing_cycle" binding:"max=32"`
 		Price                 string          `json:"price" binding:"max=64"`
 		IDCAddress            string          `json:"idc_address" binding:"max=255"`
-		NICResetPeriod        string          `json:"nic_reset_period" binding:"max=16"`
-		NICCycleStart         string          `json:"nic_cycle_start" binding:"max=10"`
-		NICCycleDays          int             `json:"nic_cycle_days" binding:"min=0,max=3650"`
+		NICResetMode          string          `json:"nic_reset_mode" binding:"max=20"`
+		NICResetAnchor        string          `json:"nic_reset_anchor" binding:"max=20"`
+		NICResetDays          int             `json:"nic_reset_days" binding:"min=0,max=3650"`
+		NICInterfaces         []string        `json:"nic_interfaces"`
 		NICQuotaGB            int64           `json:"nic_quota_gb" binding:"min=0,max=10000000"`
 		NICQuotaDirection     string          `json:"nic_quota_direction" binding:"max=8"`
 		DefaultOutboundTag    string          `json:"default_outbound_tag"`
@@ -259,23 +265,17 @@ func (d *Deps) AdminCreateServer(c *gin.Context) {
 		util.BadRequest(c, "到期日期格式错误（需 YYYY-MM-DD）")
 		return
 	}
-	nicStart, err := parseCalendarDay(req.NICCycleStart)
+	loc := services.BusinessLocation(d.DB)
+	resetMode, resetAnchor, resetDays, err := services.ValidateAndNormalizeNICReset(
+		req.NICResetMode, req.NICResetAnchor, req.NICResetDays, loc,
+	)
 	if err != nil {
-		util.BadRequest(c, "流量统计周期起点格式错误（需 YYYY-MM-DD）")
+		util.BadRequest(c, err.Error())
 		return
 	}
-	// 流量重置周期与「自定义起点 + 天数」互斥：自定义优先（它是显式逃生口），
-	// 选了预设周期时前端会清空起点/天数，这里兜底，避免库里留下两套打架的配置。
-	nicPeriod := services.NormalizeNICResetPeriod(req.NICResetPeriod)
-	if !services.NICValidResetPeriod(nicPeriod) {
-		util.BadRequest(c, "流量重置周期取值非法")
-		return
-	}
-	if nicStart != "" || req.NICCycleDays > 0 {
-		nicPeriod = ""
-	}
-	if req.NICCycleDays > 0 && nicStart == "" {
-		util.BadRequest(c, "固定天数周期需要填写流量统计周期起点")
+	nicIfaces := services.FormatNICInterfaces(req.NICInterfaces)
+	if len(nicIfaces) > 255 {
+		util.BadRequest(c, "统计网卡列表过长")
 		return
 	}
 	idcAddr := strings.TrimSpace(req.IDCAddress)
@@ -308,12 +308,12 @@ func (d *Deps) AdminCreateServer(c *gin.Context) {
 		Location:              req.Location,
 		Remark:                req.Remark,
 		ExpireAt:              expireDate,
-		BillingCycle:          strings.TrimSpace(req.BillingCycle),
 		Price:                 strings.TrimSpace(req.Price),
 		IDCAddress:            idcAddr,
-		NICResetPeriod:        nicPeriod,
-		NICCycleStart:         nicStart,
-		NICCycleDays:          req.NICCycleDays,
+		NICResetMode:          resetMode,
+		NICResetAnchor:        resetAnchor,
+		NICResetDays:          resetDays,
+		NICInterfaces:         nicIfaces,
 		NICQuotaGB:            req.NICQuotaGB,
 		NICQuotaDirection:     services.NICQuotaDirection(req.NICQuotaDirection),
 		Status:                0,
@@ -328,6 +328,9 @@ func (d *Deps) AdminCreateServer(c *gin.Context) {
 	}); err != nil {
 		util.ServerError(c, "创建失败")
 		return
+	}
+	if d.Hub != nil {
+		d.Hub.ReloadNICConfig(server.ID)
 	}
 	EnsureDefaultServerOutbounds(d.DB, server.ID)
 	util.OK(c, gin.H{
@@ -386,12 +389,12 @@ func (d *Deps) AdminUpdateServer(c *gin.Context) {
 		Location              *string         `json:"location"`
 		Remark                *string         `json:"remark"`
 		ExpireAt              json.RawMessage `json:"expire_at"` // 三元：缺省不更新 / null 或空串清空 / 字符串更新
-		BillingCycle          *string         `json:"billing_cycle"`
 		Price                 *string         `json:"price"`
 		IDCAddress            *string         `json:"idc_address"`
-		NICResetPeriod        *string         `json:"nic_reset_period"`
-		NICCycleStart         *string         `json:"nic_cycle_start"`
-		NICCycleDays          *int            `json:"nic_cycle_days"`
+		NICResetMode          *string         `json:"nic_reset_mode"`
+		NICResetAnchor        *string         `json:"nic_reset_anchor"`
+		NICResetDays          *int            `json:"nic_reset_days"`
+		NICInterfaces         *[]string       `json:"nic_interfaces"`
 		NICQuotaGB            *int64          `json:"nic_quota_gb"`
 		NICQuotaDirection     *string         `json:"nic_quota_direction"`
 		DefaultOutboundTag    *string         `json:"default_outbound_tag"`
@@ -405,6 +408,8 @@ func (d *Deps) AdminUpdateServer(c *gin.Context) {
 	}
 	updates := map[string]any{}
 	hostChanged := false
+	nicResetChanged := false
+	nicInterfacesChanged := false
 	if req.ServerType != nil && *req.ServerType != "" {
 		updates["server_type"] = *req.ServerType
 	}
@@ -454,64 +459,47 @@ func (d *Deps) AdminUpdateServer(c *gin.Context) {
 		}
 		updates["expire_at"] = exp
 	}
-	if req.BillingCycle != nil {
-		updates["billing_cycle"] = strings.TrimSpace(*req.BillingCycle)
-	}
 	if req.Price != nil {
 		updates["price"] = strings.TrimSpace(*req.Price)
 	}
 	if req.IDCAddress != nil {
 		updates["idc_address"] = strings.TrimSpace(*req.IDCAddress)
 	}
-	// 网卡周期流量配置（2026-11-15）：重置周期/起点/天数/额度/额度口径。
-	// 部分更新时用「库内现值 + 本次传入」做交叉校验，避免只传天数导致非法组合。
-	effNICPeriod := services.NormalizeNICResetPeriod(srv.NICResetPeriod)
-	if req.NICResetPeriod != nil {
-		v := services.NormalizeNICResetPeriod(*req.NICResetPeriod)
-		if !services.NICValidResetPeriod(v) {
-			util.BadRequest(c, "流量重置周期取值非法")
-			return
+	// 网卡周期流量独立配置（schema v11）：重置模式 / 锚点时刻(HH:MM) / 滚动天数 / 统计网卡 / 额度 / 口径。
+	if req.NICResetMode != nil || req.NICResetAnchor != nil || req.NICResetDays != nil {
+		effMode := srv.NICResetMode
+		if req.NICResetMode != nil {
+			effMode = *req.NICResetMode
 		}
-		updates["nic_reset_period"] = v
-		effNICPeriod = v
-	}
-	effNICStart := srv.NICCycleStart
-	if req.NICCycleStart != nil {
-		v, err := parseCalendarDay(*req.NICCycleStart)
+		effAnchor := srv.NICResetAnchor
+		if req.NICResetAnchor != nil {
+			effAnchor = *req.NICResetAnchor
+		}
+		effDays := srv.NICResetDays
+		if req.NICResetDays != nil {
+			effDays = *req.NICResetDays
+		}
+		loc := services.BusinessLocation(d.DB)
+		normMode, normAnchor, normDays, err := services.ValidateAndNormalizeNICReset(effMode, effAnchor, effDays, loc)
 		if err != nil {
-			util.BadRequest(c, "流量统计周期起点格式错误（需 YYYY-MM-DD）")
+			util.BadRequest(c, err.Error())
 			return
 		}
-		updates["nic_cycle_start"] = v
-		effNICStart = v
+		updates["nic_reset_mode"] = normMode
+		updates["nic_reset_anchor"] = normAnchor
+		updates["nic_reset_days"] = normDays
+		nicResetChanged = true
 	}
-	effNICDays := srv.NICCycleDays
-	if req.NICCycleDays != nil {
-		if *req.NICCycleDays < 0 || *req.NICCycleDays > 3650 {
-			util.BadRequest(c, "流量统计周期天数需在 0-3650 之间")
+	if req.NICInterfaces != nil {
+		formatted := services.FormatNICInterfaces(*req.NICInterfaces)
+		if len(formatted) > 255 {
+			util.BadRequest(c, "统计网卡列表过长")
 			return
 		}
-		updates["nic_cycle_days"] = *req.NICCycleDays
-		effNICDays = *req.NICCycleDays
-	}
-	// 两者互斥：本次显式动了哪一侧，就清掉另一侧（前端也会清空，这里是后端兜底）。
-	// 自定义起点优先——它是显式逃生口；把它清空（起点空 + 天数 0）则什么都不清，
-	// 流量周期回到「重置周期」，没有就是跟随计费周期。
-	if (req.NICCycleStart != nil || req.NICCycleDays != nil) && (effNICStart != "" || effNICDays > 0) {
-		if effNICPeriod != "" {
-			updates["nic_reset_period"] = ""
-			effNICPeriod = ""
+		if formatted != srv.NICInterfaces {
+			nicInterfacesChanged = true
 		}
-	} else if req.NICResetPeriod != nil && effNICPeriod != "" {
-		if effNICStart != "" || effNICDays > 0 {
-			updates["nic_cycle_start"] = ""
-			updates["nic_cycle_days"] = 0
-			effNICStart, effNICDays = "", 0
-		}
-	}
-	if effNICDays > 0 && effNICStart == "" {
-		util.BadRequest(c, "固定天数周期需要填写流量统计周期起点")
-		return
+		updates["nic_interfaces"] = formatted
 	}
 	if req.NICQuotaGB != nil {
 		if *req.NICQuotaGB < 0 || *req.NICQuotaGB > 10000000 {
@@ -521,7 +509,14 @@ func (d *Deps) AdminUpdateServer(c *gin.Context) {
 		updates["nic_quota_gb"] = *req.NICQuotaGB
 	}
 	if req.NICQuotaDirection != nil {
-		updates["nic_quota_direction"] = services.NICQuotaDirection(*req.NICQuotaDirection)
+		newDir := services.NICQuotaDirection(*req.NICQuotaDirection)
+		updates["nic_quota_direction"] = newDir
+		// 额度口径变更时（如 total → rx），旧按原口径分摊的校准偏移不再匹配，自动清除避免展示失真。
+		if newDir != services.NICQuotaDirection(srv.NICQuotaDirection) && srv.NICCalCycleStart != "" {
+			updates["nic_cal_cycle_start"] = ""
+			updates["nic_cal_rx_offset"] = int64(0)
+			updates["nic_cal_tx_offset"] = int64(0)
+		}
 	}
 	// 这两项只在本机配置生成期读取（outbounds[0] 兜底出口 / routing.domainStrategy），
 	// 写库不会自动下发，必须显式重推本机。
@@ -542,6 +537,18 @@ func (d *Deps) AdminUpdateServer(c *gin.Context) {
 		if err := d.DB.Model(&srv).Updates(updates).Error; err != nil {
 			util.ServerError(c, "更新失败")
 			return
+		}
+	}
+	if d.Hub != nil {
+		if nicResetChanged {
+			d.Hub.ReloadNICConfig(id)
+		}
+		if nicInterfacesChanged {
+			go func(sid uint64) {
+				if d.Hub.PushAgentSettings(sid) {
+					d.Hub.RefreshNICs(sid)
+				}
+			}(id)
 		}
 	}
 	if ownConfigChanged {
@@ -665,7 +672,7 @@ func (d *Deps) AdminDeleteServer(c *gin.Context) {
 		if err := tx.Where("server_id = ?", id).Delete(&models.NodeReport{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("server_id = ?", id).Delete(&models.ServerNICTrafficDaily{}).Error; err != nil {
+		if err := tx.Where("server_id = ?", id).Delete(&models.ServerNICTraffic{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&models.Server{}, id).Error
@@ -968,6 +975,9 @@ func (d *Deps) runCommandSync(c *gin.Context, id uint64, msgType, configJSON str
 	if err != nil {
 		util.Fail(c, 502, "指令失败: "+err.Error())
 		return
+	}
+	if msgType == protocol.MsgGetStatus && res != nil && res.OK {
+		d.Hub.CacheStatusData(id, res.Data)
 	}
 	util.OK(c, gin.H{"ok": res.OK, "error": res.Error, "data": res.Data})
 }
@@ -1466,9 +1476,13 @@ func (d *Deps) AdminServerUserRates(c *gin.Context) {
 	if d.Hub != nil {
 		if m, ok := d.Hub.GetLatestMetrics(id); ok && m != nil {
 			rates = m.UserRates
-			if !m.MetricsAt.IsZero() {
+			ts := m.OnlineAt
+			if ts.IsZero() {
+				ts = m.MetricsAt
+			}
+			if !ts.IsZero() {
 				supported = true
-				sampledAt = m.MetricsAt.Unix()
+				sampledAt = ts.Unix()
 			}
 		}
 	}

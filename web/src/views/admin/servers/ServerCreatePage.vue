@@ -14,7 +14,6 @@ import {
   CsInput,
   CsKeyValuePairs,
   CsPage,
-  CsSelect,
   CsSpaceBetween,
   toast,
 } from '@acdc-awa/cloudscape-vue'
@@ -30,16 +29,6 @@ const { goBack } = usePageBack('/admin/servers')
 
 useAdminBreadcrumbs([{ text: '新建服务器' }])
 
-const billingCycleOptions = [
-  { label: '月付', value: '月付' },
-  { label: '季付', value: '季付' },
-  { label: '半年付', value: '半年付' },
-  { label: '年付', value: '年付' },
-  { label: '两年付', value: '两年付' },
-  { label: '三年付', value: '三年付' },
-  { label: '一次性 / 永久', value: '一次性' },
-]
-
 const form = reactive({
   server_type: 'xray' as const,
   name: '',
@@ -47,7 +36,6 @@ const form = reactive({
   location: '',
   remark: '',
   expire_at: '' as string | null,
-  billing_cycle: '',
   price: '',
   idc_address: '',
 })
@@ -68,7 +56,6 @@ function resetForm() {
   form.location = ''
   form.remark = ''
   form.expire_at = null
-  form.billing_cycle = ''
   form.price = ''
   form.idc_address = ''
   errors.name = ''
@@ -95,7 +82,6 @@ async function submitCreate() {
       location: form.location.trim(),
       remark: form.remark.trim(),
       expire_at: form.expire_at || null,
-      billing_cycle: form.billing_cycle,
       price: form.price.trim(),
       idc_address: form.idc_address.trim(),
     })
@@ -217,7 +203,7 @@ async function copyText(text: string, label: string) {
           </CsSpaceBetween>
         </CsContainer>
 
-        <CsContainer header="VPS 采购与续费资产（选填）">
+        <CsContainer header="VPS 到期与资产信息（选填）">
           <CsSpaceBetween size="l">
             <CsColumnLayout :columns="2">
               <CsFormField label="到期日期" stretch>
@@ -229,26 +215,14 @@ async function copyText(text: string, label: string) {
                   clearable
                 />
               </CsFormField>
-              <CsFormField label="计费周期" stretch>
-                <CsSelect
-                  :model-value="form.billing_cycle"
-                  :options="billingCycleOptions"
-                  filterable
-                  clearable
-                  placeholder="选择计费周期"
-                  @update:model-value="(v: string | number | (string | number)[] | '') => (form.billing_cycle = String(v ?? ''))"
-                />
+              <CsFormField label="续费价格 / 备注" stretch>
+                <CsInput v-model="form.price" placeholder="如 年付 ¥120 / $5.99/月" clearable />
               </CsFormField>
             </CsColumnLayout>
 
-            <CsColumnLayout :columns="2">
-              <CsFormField label="续费价格" stretch>
-                <CsInput v-model="form.price" placeholder="采购价格（选填）" clearable />
-              </CsFormField>
-              <CsFormField label="IDC 控制台地址" stretch>
-                <CsInput v-model="form.idc_address" placeholder="https://..." clearable />
-              </CsFormField>
-            </CsColumnLayout>
+            <CsFormField label="IDC 控制台地址" stretch>
+              <CsInput v-model="form.idc_address" placeholder="https://..." clearable />
+            </CsFormField>
           </CsSpaceBetween>
         </CsContainer>
       </CsSpaceBetween>

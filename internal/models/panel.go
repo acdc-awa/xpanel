@@ -22,24 +22,27 @@ type Server struct {
 	Secret     string `gorm:"size:64;not null" json:"-"`
 	Location   string `gorm:"size:64" json:"location"`
 	Remark     string `gorm:"size:255" json:"remark"`
-	// VPS 到期日（纯日历日 YYYY-MM-DD，空=未设置）。续费日是"哪一天"而不是某一瞬，
-	// 故全程不存时刻、不做时区换算——一旦存成时刻，同一日期在不同展示时区会漂成前后一天。
-	ExpireAt     string `gorm:"size:10" json:"expire_at"`
-	BillingCycle string `gorm:"size:32" json:"billing_cycle"`                   // 计费周期（月付/季付/年付/一次性 等或自定义）
-	Price        string `gorm:"size:64" json:"price"`                           // 价格 / 续费金额（如 $5.99 / ¥35 / 120/年）
-	IDCAddress   string `gorm:"column:idc_address;size:255" json:"idc_address"` // IDC 地址 / 服务商控制台链接
-	// 网卡周期流量统计（2026-11-15）：服务器卡/概览展示「本周期用了多少」。
-	// 数据源是节点上报的累计物理网卡 Rx/Tx 字节（agent collector），与 xray 用户流量无关。
-	//   - NICResetPeriod 非空 = 流量周期与计费周期独立，按到期日（expire_at）为锚点滚动；
-	//     空 = 跟随计费周期（billing_cycle + expire_at 推导），推导不出按自然月。
-	//   - 有起点且 NICCycleDays>0 = 固定天数周期；有起点、天数为 0 = 按计费周期长度（识别不出按 1 个月）。
-	//     NICCycleStart 是与 NICResetPeriod 互斥的存量逃生口（自定义起点），两者同时为空时完全走自动，
-	//     存量服务器升级后行为一致。
-	NICResetPeriod        string `gorm:"column:nic_reset_period;size:16;default:''" json:"nic_reset_period"`         // 流量重置周期：''/natural_month/1m/3m/6m
-	NICCycleStart         string `gorm:"column:nic_cycle_start;size:10" json:"nic_cycle_start"`                      // 存量：统计周期起点 YYYY-MM-DD（空=自动）
-	NICCycleDays          int    `gorm:"column:nic_cycle_days;default:0" json:"nic_cycle_days"`                      // 存量：固定天数周期（0=按计费周期长度）
-	NICQuotaGB            int64  `gorm:"column:nic_quota_gb;default:0" json:"nic_quota_gb"`                          // 每周期流量额度（GB，0=不限）
-	NICQuotaDirection     string `gorm:"column:nic_quota_direction;size:8;default:total" json:"nic_quota_direction"` // 额度口径：total/rx/tx/max
+	// VPS 到期日（纯日历日 YYYY-MM-DD，空=未设置）。只管资产到期提醒，不再驱动流量重置周期。
+	ExpireAt   string `gorm:"size:10" json:"expire_at"`
+	Price      string `gorm:"size:64" json:"price"`                           // 价格 / 续费备注（如 年付 ¥120 / $5.99/月）
+	IDCAddress string `gorm:"column:idc_address;size:255" json:"idc_address"` // IDC 地址 / 服务商控制台链接
+	// 网卡周期流量统计（2026-12-23 schema v11 解耦重构）：
+	//   - NICResetMode：natural_month（自然月）/ monthly / quarterly / semi_annual / yearly / fixed_days / none
+	//   - NICResetAnchor：业务时区重置锚点——natural_month 存 HH:MM（空=00:00）；其余模式存 YYYY-MM-DD HH:MM
+	//   - NICResetDays：仅 fixed_days 模式使用（1..3650，如 30）
+	//   - NICInterfaces：手动指定统计网卡（逗号分隔，空=自动识别 IPv4+IPv6 默认路由并集）
+	//   - NICQuotaGB：每周期流量额度（1000 进制 GB，0=不限）
+	//   - NICQuotaDirection：额度口径 total/rx/tx/max
+	//   - NICCal*：本周期手动校准偏移（仅当 NICCalCycleStart 与当前周期起点匹配时生效，跨周期自动失效）
+	NICResetMode      string `gorm:"column:nic_reset_mode;size:20;default:natural_month" json:"nic_reset_mode"`
+	NICResetAnchor    string `gorm:"column:nic_reset_anchor;size:16;default:''" json:"nic_reset_anchor"`
+	NICResetDays      int    `gorm:"column:nic_reset_days;default:0" json:"nic_reset_days"`
+	NICInterfaces     string `gorm:"column:nic_interfaces;size:255;default:''" json:"nic_interfaces"`
+	NICQuotaGB        int64  `gorm:"column:nic_quota_gb;default:0" json:"nic_quota_gb"`
+	NICQuotaDirection string `gorm:"column:nic_quota_direction;size:8;default:total" json:"nic_quota_direction"`
+	NICCalCycleStart  string `gorm:"column:nic_cal_cycle_start;size:32;default:''" json:"-"`
+	NICCalRxOffset    int64  `gorm:"column:nic_cal_rx_offset;default:0" json:"-"`
+	NICCalTxOffset    int64  `gorm:"column:nic_cal_tx_offset;default:0" json:"-"`
 	Status                int    `gorm:"default:0;index" json:"status"`                                              // 0 离线 1 在线
 	SortOrder             int    `gorm:"default:0;index" json:"sort_order"`                                          // 排序序号（数字越小越靠前，默认 0）
 	ShowInAvailability    bool   `gorm:"column:show_in_availability;default:false" json:"show_in_availability"`      // 是否在用户端「节点可用性」栏目展示（默认关闭）
@@ -358,31 +361,26 @@ type NodeReport struct {
 	ReportedAt         time.Time `gorm:"index:idx_server_reported,priority:2;index" json:"reported_at"`
 }
 
-// ServerNICTrafficDaily 服务器网卡流量日聚合（2026-11-15）。
+// ServerNICTraffic 服务器网卡流量分桶账本（2026-12-23 schema v11，替代 server_nic_traffic_daily）。
 //
-// 节点上报的是「自开机累计」的物理网卡 Rx/Tx 字节（见 agent collector），
-// 主控在每条指标帧上做差分并按业务时区归日累加。日表是「周期流量」的唯一账本：
-// node_reports 只保 30 天且会被降采样，不能直接当长期周期账本。
-//
-// LastRawRx/LastRawTx 是写这一行时对应到的原始累计值（不是当日累计），
-// 用于主控重启后从「上次落库的位置」继续差分：崩溃时最多回放一个 flush 窗口，
-// 不会因为重启把停机期间的网卡流量漏掉（除非节点在停机期间重启、计数器归零）。
-type ServerNICTrafficDaily struct {
-	ID       uint64 `gorm:"primaryKey" json:"id"`
-	ServerID uint64 `gorm:"uniqueIndex:idx_nic_server_date,priority:1;not null" json:"server_id"`
-	// Date 业务时区日期（YYYY-MM-DD）：与仪表盘「今日/本月」、流量日汇总同口径。
-	Date      string    `gorm:"size:10;uniqueIndex:idx_nic_server_date,priority:2;not null" json:"date"`
-	RxBytes   int64     `gorm:"not null" json:"rx_bytes"` // 当日网卡接收增量（下行）
-	TxBytes   int64     `gorm:"not null" json:"tx_bytes"` // 当日网卡发送增量（上行）
-	LastRawRx uint64    `gorm:"not null" json:"last_raw_rx"`
-	LastRawTx uint64    `gorm:"not null" json:"last_raw_tx"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+// 节点上报选定网卡的累计 Rx/Tx 字节与内核 boot_id，主控按单张网卡做差分并写入本表：
+//   - BucketStart 为 UTC unix 秒：常规按业务时区整点小时（24 行/天/机）落桶；
+//     跨过服务器配置的重置 HH:MM 时自动按精确分钟切出边界桶，实现 1 分钟精度重置且表体积极小；
+//   - BaselineJSON 记录写入该桶时的原始计数器基线快照（boot_id + 单口 last_raw 或旧版 legacy_rx/tx），
+//     主控重启后可无缝续算且不误判重启。
+type ServerNICTraffic struct {
+	ID           uint64    `gorm:"primaryKey" json:"id"`
+	ServerID     uint64    `gorm:"uniqueIndex:idx_nic_traffic_server_bucket,priority:1;not null" json:"server_id"`
+	BucketStart  int64     `gorm:"uniqueIndex:idx_nic_traffic_server_bucket,priority:2;not null" json:"bucket_start"`
+	RxBytes      int64     `gorm:"not null" json:"rx_bytes"`
+	TxBytes      int64     `gorm:"not null" json:"tx_bytes"`
+	BaselineJSON string    `gorm:"type:text;default:''" json:"-"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
-// TableName 固定表名：GORM 默认会把 Daily 复数化成 server_nic_traffic_dailies，
-// 而回填/基线查询的裸 SQL 使用单数表名，显式钉死避免两套名字并存。
-func (ServerNICTrafficDaily) TableName() string { return "server_nic_traffic_daily" }
+// TableName 固定单数表名。
+func (ServerNICTraffic) TableName() string { return "server_nic_traffic" }
 
 // AuditLog 审计日志（管理员操作、登录、订单确认等）。
 //

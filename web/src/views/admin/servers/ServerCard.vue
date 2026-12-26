@@ -120,9 +120,7 @@ const nicUsage = computed(() =>
   nic.value && nicHasData.value ? nicUsageParts(nic.value) : { used: '—', quota: '' },
 )
 const nicUnlimited = computed(() => Boolean(nic.value && nic.value.quota_bytes <= 0))
-const nicReset = computed(() =>
-  nic.value && nicHasData.value && nic.value.quota_bytes > 0 ? nicResetText(nic.value) : '',
-)
+const nicReset = computed(() => (nic.value && nicHasData.value ? nicResetText(nic.value) : ''))
 const nicBarColor = computed(() => nicQuotaColor(nic.value))
 const nicTip = computed(() => nicTrafficTooltip(nic.value))
 

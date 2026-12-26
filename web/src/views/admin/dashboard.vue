@@ -207,9 +207,9 @@ let rankingReloadQueued = false
 
 const POLL_INTERVAL_MS = 30000
 
-// 实时刷新间隔是「这台浏览器」的偏好，不入库、不联动节点心跳：
-// 数据新鲜度上限由 agent 心跳周期决定（设置页 agent_heartbeat_interval，默认 5s），
-// 刷新快于心跳只会重复读到同一份内存快照，故允许调大或关闭。
+// 实时刷新间隔是「这台浏览器」的偏好，不入库、不联动服务器上报频率：
+// 数据新鲜度上限由整机实时指标（agent_metrics_interval，默认 3s）与在线用户周期（agent_online_interval，默认 5s）决定，
+// 刷新快于上报周期只会重复读到同一份内存快照，故允许调大或关闭。
 const REALTIME_INTERVAL_STORAGE_KEY = 'dashboard_realtime_interval'
 const DEFAULT_REALTIME_INTERVAL_MS = 3000
 const REALTIME_INTERVAL_OPTIONS = [
