@@ -555,6 +555,33 @@ func (s *OrderService) CancelOrder(userID uint64, orderNo string) (*models.Order
 	return o, nil
 }
 
+// AdminCancelOrder 管理员手动取消待支付订单（不可被迟到回调自动复活）。
+func (s *OrderService) AdminCancelOrder(orderNo string) (*models.Order, error) {
+	ctx := context.Background()
+	o, err := s.store.GetOrderByNo(ctx, orderNo)
+	if err != nil {
+		return nil, err
+	}
+	if o == nil {
+		return nil, ErrOrderNotFound
+	}
+	if o.Status != models.OrderPending {
+		return nil, ErrOrderNotPending
+	}
+	now := time.Now()
+	ok, err := s.store.CancelOrder(ctx, o.ID, "admin_cancel", now)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, ErrOrderNotPending
+	}
+	o.Status = models.OrderCancelled
+	o.CancelReason = "admin_cancel"
+	o.CancelledAt = &now
+	return o, nil
+}
+
 // ExpirePendingOrders 批量关闭已超时的待支付订单。
 func (s *OrderService) ExpirePendingOrders() (int64, error) {
 	return s.store.ExpirePendingOrders(context.Background(), time.Now())

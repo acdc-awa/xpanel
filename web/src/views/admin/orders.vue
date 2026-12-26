@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { MQ, useMediaQuery } from '@/utils/media'
 import { formatMoney, formatOrderContent } from '@/utils/format'
 import { formatDateTimeMinute } from '@/utils/timezone'
-import { toast } from '@acdc-awa/cloudscape-vue'
+import { messageBox, toast } from '@acdc-awa/cloudscape-vue'
 import {
   CsBadge,
   CsButton,
@@ -24,7 +24,7 @@ import type {
   PropertyFilterQuery,
   TableColumn,
 } from '@acdc-awa/cloudscape-vue'
-import { getOrders, type Order } from '@/api/admin'
+import { adminCancelOrder, getOrders, type Order } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import HighlightText from '@/components/base/HighlightText.vue'
 
@@ -242,7 +242,53 @@ const orderColumns: TableColumn[] = [
   { id: 'created_at', header: '创建时间' },
   { id: 'paid_at', header: '支付时间' },
   { id: 'order_no', header: '订单号' },
+  { id: 'actions', header: '操作' },
 ]
+
+const cancellingOrderNo = ref('')
+
+const cancelReasonLabelMap: Record<string, string> = {
+  timeout: '超时未支付自动关闭',
+  user_cancel: '用户手动取消',
+  admin_cancel: '管理员手动取消',
+  replaced: '被新订单替换',
+}
+
+function orderStatusTitle(row: Order): string | undefined {
+  if (row.status !== 'cancelled' || !row.cancel_reason) return undefined
+  return cancelReasonLabelMap[row.cancel_reason] ?? row.cancel_reason
+}
+
+async function handleCancelOrder(row: Order) {
+  if (row.status !== 'pending' || cancellingOrderNo.value) return
+  try {
+    await messageBox.confirm(
+      `确认取消待支付订单 ${row.order_no}？取消后无法恢复，迟到的支付回调也不会自动入账。`,
+      '取消订单',
+      {
+        type: 'warning',
+        confirmButtonText: '确认取消',
+        cancelButtonText: '返回',
+      },
+    )
+  } catch {
+    return
+  }
+  cancellingOrderNo.value = row.order_no
+  try {
+    const { data } = await adminCancelOrder(row.order_no)
+    if (data.code === 0) {
+      toast.success('订单已取消')
+      await load()
+    } else {
+      toast.error(data.message)
+    }
+  } catch (e) {
+    toast.error(errMsg(e, '取消订单失败'))
+  } finally {
+    cancellingOrderNo.value = ''
+  }
+}
 
 const orderStatusMap: Record<string, { color: BadgeColor; text: string }> = {
   pending: { color: 'severity-medium', text: '待支付' },
@@ -343,9 +389,11 @@ function orderMethodLabel(row: Order) {
           <span v-else class="cell-muted">—</span>
         </template>
         <template #cell-status="{ row }">
-          <CsBadge :color="orderStatusMap[row.status]?.color ?? 'grey'">
-            {{ orderStatusMap[row.status]?.text ?? row.status }}
-          </CsBadge>
+          <span :title="orderStatusTitle(row)">
+            <CsBadge :color="orderStatusMap[row.status]?.color ?? 'grey'">
+              {{ orderStatusMap[row.status]?.text ?? row.status }}
+            </CsBadge>
+          </span>
         </template>
         <template #cell-amount="{ row }">
           <span
@@ -368,6 +416,18 @@ function orderMethodLabel(row: Order) {
         </template>
         <template #cell-order_no="{ row }">
           <code class="cell-mono"><HighlightText :text="row.order_no" :keyword="freeKeywords" /></code>
+        </template>
+        <template #cell-actions="{ row }">
+          <CsButton
+            v-if="row.status === 'pending'"
+            variant="danger-outline"
+            :wrap-text="false"
+            :loading="cancellingOrderNo === row.order_no"
+            @click="handleCancelOrder(row)"
+          >
+            取消
+          </CsButton>
+          <span v-else class="cell-muted">—</span>
         </template>
       </CsTable>
 

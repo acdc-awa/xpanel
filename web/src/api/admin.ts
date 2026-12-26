@@ -1211,6 +1211,12 @@ export function getOrders(
   )
 }
 
+export function adminCancelOrder(orderNo: string) {
+  return http.post<ApiResp<{ order: Order }>>(
+    `/admin/orders/${encodeURIComponent(orderNo)}/cancel`,
+  )
+}
+
 export interface AuditLogQueryParams {
   action?: string
   category?: string

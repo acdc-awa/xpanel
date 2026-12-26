@@ -221,6 +221,7 @@ func registerAPI(r *gin.Engine, d *Deps) {
 			admin.DELETE("/plans/:id", d.AdminDeletePlan)
 			admin.POST("/plans/:id/restore", d.AdminRestorePlan)
 			admin.GET("/orders", d.AdminOrders)
+			admin.POST("/orders/:orderNo/cancel", d.AdminCancelOrder)
 			admin.GET("/audit-logs", d.AdminAuditLogs)
 			admin.GET("/audit-logs/export", d.AdminExportAuditLogs)
 			admin.GET("/audit-logs/:id", d.AdminAuditLogDetail)

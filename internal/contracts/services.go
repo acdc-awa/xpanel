@@ -99,6 +99,7 @@ type OrderService interface {
 	GetOrder(userID uint64, orderNo string) (*models.Order, error)
 	PayOrderWithBalance(userID uint64, orderNo string) (*models.Order, error)
 	CancelOrder(userID uint64, orderNo string) (*models.Order, error)
+	AdminCancelOrder(orderNo string) (*models.Order, error)
 }
 
 // AuditEvent 一条手动打点的审计事件（用户侧登录/注册/改密等）。

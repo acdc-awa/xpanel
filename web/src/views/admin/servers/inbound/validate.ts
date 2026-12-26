@@ -52,23 +52,23 @@ export function parsePortList(raw: string): number[] | null {
   return out.length > 0 ? out : null
 }
 
-// xray Bandwidth.Bps()：单位按 1024，最终统一 /8；低于 65536 B/s 会被 xray 拒绝。
+// xray Bandwidth.Bps()（v26.12.22 起）：单位按 1000，最终统一 /8；低于 65536 B/s 会被 xray 拒绝。
 const BW_UNITS: Record<string, number> = {
   '': 1,
   b: 1,
   bps: 1,
-  k: 1024,
-  kb: 1024,
-  kbps: 1024,
-  m: 1024 ** 2,
-  mb: 1024 ** 2,
-  mbps: 1024 ** 2,
-  g: 1024 ** 3,
-  gb: 1024 ** 3,
-  gbps: 1024 ** 3,
-  t: 1024 ** 4,
-  tb: 1024 ** 4,
-  tbps: 1024 ** 4,
+  k: 1000,
+  kb: 1000,
+  kbps: 1000,
+  m: 1000 ** 2,
+  mb: 1000 ** 2,
+  mbps: 1000 ** 2,
+  g: 1000 ** 3,
+  gb: 1000 ** 3,
+  gbps: 1000 ** 3,
+  t: 1000 ** 4,
+  tb: 1000 ** 4,
+  tbps: 1000 ** 4,
 }
 
 /** 返回 xray 口径的字节/秒；空串返回 0，非法返回 null。 */

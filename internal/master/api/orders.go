@@ -136,7 +136,7 @@ func (d *Deps) UserOrders(c *gin.Context) {
 	})
 }
 
-// AdminOrders GET /api/v1/admin/orders —— 订单列表（分页，只读支付记录）。
+// AdminOrders GET /api/v1/admin/orders —— 订单列表（分页）。
 func (d *Deps) AdminOrders(c *gin.Context) {
 	page := atoiDefault(c.Query("page"), 1)
 	size := atoiDefault(c.Query("size"), 20)
@@ -647,6 +647,26 @@ func (d *Deps) CancelUserOrder(c *gin.Context) {
 	uid := middleware.CurrentUser(c)
 	orderNo := strings.TrimSpace(c.Param("orderNo"))
 	order, err := d.Order.CancelOrder(uid, orderNo)
+	if err != nil {
+		if errors.Is(err, billing.ErrOrderNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"code": http.StatusNotFound, "message": err.Error()})
+			return
+		}
+		if errors.Is(err, billing.ErrOrderNotPending) {
+			util.BadRequest(c, err.Error())
+			return
+		}
+		util.ServerError(c, "取消订单失败")
+		return
+	}
+	views := d.toOrderViews([]models.Order{*order})
+	util.OK(c, gin.H{"order": views[0]})
+}
+
+// AdminCancelOrder POST /api/v1/admin/orders/:orderNo/cancel —— 管理员手动取消待支付订单。
+func (d *Deps) AdminCancelOrder(c *gin.Context) {
+	orderNo := strings.TrimSpace(c.Param("orderNo"))
+	order, err := d.Order.AdminCancelOrder(orderNo)
 	if err != nil {
 		if errors.Is(err, billing.ErrOrderNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"code": http.StatusNotFound, "message": err.Error()})

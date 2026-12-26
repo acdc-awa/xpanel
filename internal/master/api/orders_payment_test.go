@@ -300,3 +300,70 @@ func TestPayUserOrder_WritesAuditLog(t *testing.T) {
 	assert.Contains(t, logs[0].Detail, "月付")
 	assert.Contains(t, logs[0].Detail, planOrder.OrderNo)
 }
+
+func TestAdminCancelOrder(t *testing.T) {
+	online := &stubOnlineProvider{id: "stubpay", supportsPlanPay: true}
+	db, deps, user := setupOrderAPITest(t, online)
+
+	callAdminCancel := func(orderNo string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/admin/orders/"+orderNo+"/cancel", nil)
+		c, _ := gin.CreateTestContext(w)
+		c.Request = req
+		c.Params = gin.Params{{Key: "orderNo", Value: orderNo}}
+		deps.AdminCancelOrder(c)
+		return w
+	}
+
+	// 1. 取消待支付订单 → 200，状态与原因落盘
+	pending, err := deps.Order.CreateRechargeOrder(user.ID, "stubpay", 3000, false)
+	require.NoError(t, err)
+	w := callAdminCancel(pending.OrderNo)
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp struct {
+		Code int `json:"code"`
+		Data struct {
+			Order struct {
+				Status       string `json:"status"`
+				CancelReason string `json:"cancel_reason"`
+			} `json:"order"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, models.OrderCancelled, resp.Data.Order.Status)
+	assert.Equal(t, "admin_cancel", resp.Data.Order.CancelReason)
+
+	var got models.Order
+	require.NoError(t, db.First(&got, pending.ID).Error)
+	assert.Equal(t, models.OrderCancelled, got.Status)
+	assert.Equal(t, "admin_cancel", got.CancelReason)
+	assert.NotNil(t, got.CancelledAt)
+
+	// 2. 再次取消已取消订单 → 400
+	assert.Equal(t, http.StatusBadRequest, callAdminCancel(pending.OrderNo).Code)
+
+	// 3. 被管理员取消的订单收到迟到回调 → 拒绝且余额不入账
+	online.callbackResult = &contracts.PaymentCallbackResult{
+		OrderNo: pending.OrderNo, TradeNo: "T-ADMIN-LATE", AmountCents: 3000, Paid: true,
+	}
+	cbW := httptest.NewRecorder()
+	cbReq, _ := http.NewRequest(http.MethodPost, "/api/v1/payment/callback/stubpay", nil)
+	cbCtx, _ := gin.CreateTestContext(cbW)
+	cbCtx.Request = cbReq
+	cbCtx.Params = gin.Params{{Key: "channel", Value: "stubpay"}}
+	deps.PaymentCallback(cbCtx)
+	assert.Equal(t, http.StatusBadRequest, cbW.Code)
+	var u models.User
+	require.NoError(t, db.First(&u, user.ID).Error)
+	assert.Equal(t, int64(0), u.BalanceCents)
+
+	// 4. 取消已支付订单 → 400
+	paidOrder, err := deps.Order.CreateRechargeOrder(user.ID, "stubpay", 2000, false)
+	require.NoError(t, err)
+	_, _, err = deps.Order.CompleteRechargeOrder(paidOrder.OrderNo, "stubpay", "T-PAID", 2000)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, callAdminCancel(paidOrder.OrderNo).Code)
+
+	// 5. 取消不存在订单 → 404
+	assert.Equal(t, http.StatusNotFound, callAdminCancel("ORD-NOT-EXISTS").Code)
+}
