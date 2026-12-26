@@ -116,13 +116,6 @@
         ],
         "outboundTag": "api",
         "type": "field"
-      },
-      {
-        "outboundTag": "blocked",
-        "protocol": [
-          "bittorrent"
-        ],
-        "type": "field"
       }
     ]
   },

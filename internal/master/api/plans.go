@@ -20,6 +20,12 @@ type planView struct {
 	PriceCents        int64      `json:"price_cents"`
 	TrafficGB         int64      `json:"traffic_gb"`
 	DurationDays      int        `json:"duration_days"`
+	CapacityLimit     int        `json:"capacity_limit"`      // 0=不限
+	ActiveCount       int64      `json:"active_count"`        // 当前未过期活跃订阅人数
+	PendingCount      int64      `json:"pending_count"`       // 纯待支付预占人数（不含已订阅者）
+	UsedCount         int64      `json:"used_count"`          // 实际占用 = active + pending
+	Remaining         *int64     `json:"remaining"`           // 剩余库存（无限量为 null）
+	SoldOut           bool       `json:"sold_out"`            // 是否已售罄
 	PermissionGroupID uint64     `json:"permission_group_id"` // 0=未绑定；购买后按权限组动态授权入站
 	SortOrder         int        `json:"sort_order"`          // 商城展示排序（越小越靠前）
 	IsFeatured        bool       `json:"is_featured"`         // 商城「热门推荐」标记
@@ -30,7 +36,11 @@ type planView struct {
 	CreatedAt         time.Time  `json:"created_at"`
 }
 
-func toPlanView(p *models.Plan) planView {
+func toPlanView(p *models.Plan, occ ...models.PlanOccupancy) planView {
+	var o models.PlanOccupancy
+	if len(occ) > 0 {
+		o = occ[0]
+	}
 	var archivedAt *time.Time
 	if p.DeletedAt.Valid {
 		t := p.DeletedAt.Time
@@ -39,6 +49,12 @@ func toPlanView(p *models.Plan) planView {
 	return planView{
 		ID: p.ID, Name: p.Name, Description: p.Description, PriceCents: p.PriceCents, TrafficGB: p.TrafficGB,
 		DurationDays:      p.DurationDays,
+		CapacityLimit:     p.CapacityLimit,
+		ActiveCount:       o.ActiveCount,
+		PendingCount:      o.PendingCount,
+		UsedCount:         o.UsedCount,
+		Remaining:         o.Remaining(p.CapacityLimit),
+		SoldOut:           o.SoldOut(p.CapacityLimit),
 		PermissionGroupID: p.PermissionGroupID,
 		SortOrder:         p.SortOrder, IsFeatured: p.IsFeatured,
 		Purchasable: p.Purchasable, Renewable: p.Renewable,
@@ -48,24 +64,30 @@ func toPlanView(p *models.Plan) planView {
 
 // publicPlanView 公开套餐视图：隐藏 permission_group_id（内部权限组 ID 不下发，防枚举/探测）。
 type publicPlanView struct {
-	ID           uint64    `json:"id"`
-	Name         string    `json:"name"`
-	Description  string    `json:"description"`
-	PriceCents   int64     `json:"price_cents"`
-	TrafficGB    int64     `json:"traffic_gb"`
-	DurationDays int       `json:"duration_days"`
-	IsFeatured   bool      `json:"is_featured"` // 商城「热门推荐」标记（前端据此挂徽标）
-	Purchasable  bool      `json:"purchasable"`
-	Renewable    bool      `json:"renewable"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID            uint64    `json:"id"`
+	Name          string    `json:"name"`
+	Description   string    `json:"description"`
+	PriceCents    int64     `json:"price_cents"`
+	TrafficGB     int64     `json:"traffic_gb"`
+	DurationDays  int       `json:"duration_days"`
+	CapacityLimit int       `json:"capacity_limit"` // 0=不限
+	Remaining     *int64    `json:"remaining"`      // 剩余库存（无限量为 null）
+	SoldOut       bool      `json:"sold_out"`       // 是否已售罄
+	IsFeatured    bool      `json:"is_featured"`    // 商城「热门推荐」标记（前端据此挂徽标）
+	Purchasable   bool      `json:"purchasable"`
+	Renewable     bool      `json:"renewable"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
-func toPublicPlanView(p *models.Plan) publicPlanView {
+func toPublicPlanView(p *models.Plan, occ models.PlanOccupancy) publicPlanView {
 	return publicPlanView{
 		ID: p.ID, Name: p.Name, Description: p.Description, PriceCents: p.PriceCents, TrafficGB: p.TrafficGB,
-		DurationDays: p.DurationDays,
-		IsFeatured:   p.IsFeatured,
-		Purchasable:  p.Purchasable, Renewable: p.Renewable, CreatedAt: p.CreatedAt,
+		DurationDays:  p.DurationDays,
+		CapacityLimit: p.CapacityLimit,
+		Remaining:     occ.Remaining(p.CapacityLimit),
+		SoldOut:       occ.SoldOut(p.CapacityLimit),
+		IsFeatured:    p.IsFeatured,
+		Purchasable:   p.Purchasable, Renewable: p.Renewable, CreatedAt: p.CreatedAt,
 	}
 }
 
@@ -82,9 +104,14 @@ func (d *Deps) AdminPlans(c *gin.Context) {
 		util.ServerError(c, "查询失败")
 		return
 	}
+	ids := make([]uint64, 0, len(list))
+	for i := range list {
+		ids = append(ids, list[i].ID)
+	}
+	occMap, _ := models.QueryPlanOccupancy(d.DB, ids, time.Now(), 0)
 	items := make([]planView, 0, len(list))
 	for i := range list {
-		items = append(items, toPlanView(&list[i]))
+		items = append(items, toPlanView(&list[i], occMap[list[i].ID]))
 	}
 	util.OK(c, gin.H{"items": items})
 }
@@ -97,6 +124,7 @@ func (d *Deps) AdminCreatePlan(c *gin.Context) {
 		PriceCents        *int64 `json:"price_cents" binding:"required,min=0"`
 		TrafficGB         int64  `json:"traffic_gb" binding:"required,min=1"`
 		DurationDays      int    `json:"duration_days" binding:"required,min=1"`
+		CapacityLimit     *int   `json:"capacity_limit"`      // 0/缺省=不限
 		PermissionGroupID uint64 `json:"permission_group_id"` // 0=不绑定
 		SortOrder         *int   `json:"sort_order"`          // 展示排序；缺省追加到末尾（由列表拖拽维护）
 		IsFeatured        bool   `json:"is_featured"`         // 「热门推荐」标记
@@ -123,6 +151,14 @@ func (d *Deps) AdminCreatePlan(c *gin.Context) {
 	if req.Renewable != nil {
 		renewable = *req.Renewable
 	}
+	if req.CapacityLimit != nil && *req.CapacityLimit < 0 {
+		util.BadRequest(c, "库存上限不能为负数")
+		return
+	}
+	capacityLimit := 0
+	if req.CapacityLimit != nil {
+		capacityLimit = *req.CapacityLimit
+	}
 	// 排序由列表拖拽维护；未显式指定时追加到末尾。
 	sortOrder := nextSortOrder(d.DB, &models.Plan{}, nil)
 	if req.SortOrder != nil {
@@ -131,6 +167,7 @@ func (d *Deps) AdminCreatePlan(c *gin.Context) {
 	plan := models.Plan{
 		Name: req.Name, Description: req.Description, PriceCents: *req.PriceCents, TrafficGB: req.TrafficGB,
 		DurationDays:      req.DurationDays,
+		CapacityLimit:     capacityLimit,
 		PermissionGroupID: req.PermissionGroupID, SortOrder: sortOrder, IsFeatured: req.IsFeatured,
 		Purchasable: purchasable, Renewable: renewable,
 	}
@@ -160,6 +197,7 @@ func (d *Deps) AdminUpdatePlan(c *gin.Context) {
 		PriceCents        *int64  `json:"price_cents"`
 		TrafficGB         *int64  `json:"traffic_gb"`
 		DurationDays      *int    `json:"duration_days"`
+		CapacityLimit     *int    `json:"capacity_limit"`      // 0=不限
 		PermissionGroupID *uint64 `json:"permission_group_id"` // 显式 0 解绑
 		SortOrder         *int    `json:"sort_order"`
 		IsFeatured        *bool   `json:"is_featured"`
@@ -201,6 +239,10 @@ func (d *Deps) AdminUpdatePlan(c *gin.Context) {
 		util.BadRequest(c, "套餐时长至少为 1 天")
 		return
 	}
+	if req.CapacityLimit != nil && *req.CapacityLimit < 0 {
+		util.BadRequest(c, "库存上限不能为负数")
+		return
+	}
 	if req.SortOrder != nil && *req.SortOrder < 0 {
 		util.BadRequest(c, "排序值不能为负数")
 		return
@@ -220,6 +262,9 @@ func (d *Deps) AdminUpdatePlan(c *gin.Context) {
 	}
 	if req.DurationDays != nil {
 		updates["duration_days"] = *req.DurationDays
+	}
+	if req.CapacityLimit != nil {
+		updates["capacity_limit"] = *req.CapacityLimit
 	}
 	if req.PermissionGroupID != nil {
 		updates["permission_group_id"] = *req.PermissionGroupID
@@ -259,7 +304,8 @@ func (d *Deps) AdminUpdatePlan(c *gin.Context) {
 		}
 	}
 	d.DB.First(&plan, id)
-	util.OK(c, gin.H{"plan": toPlanView(&plan)})
+	occMap, _ := models.QueryPlanOccupancy(d.DB, []uint64{id}, time.Now(), 0)
+	util.OK(c, gin.H{"plan": toPlanView(&plan, occMap[id])})
 }
 
 // AdminDeletePlan DELETE /api/v1/admin/plans/:id —— 归档套餐（2026-10-25 删除语义改造）。
@@ -366,6 +412,11 @@ func (d *Deps) PublicPlans(c *gin.Context) {
 		util.ServerError(c, "查询失败")
 		return
 	}
+	ids := make([]uint64, 0, len(list))
+	for i := range list {
+		ids = append(ids, list[i].ID)
+	}
+	occMap, _ := models.QueryPlanOccupancy(d.DB, ids, time.Now(), 0)
 	items := make([]publicPlanView, 0, len(list))
 	for i := range list {
 		p := &list[i]
@@ -376,7 +427,7 @@ func (d *Deps) PublicPlans(c *gin.Context) {
 		} else if !p.Purchasable {
 			continue // 非持有者只可见可新购套餐
 		}
-		items = append(items, toPublicPlanView(p))
+		items = append(items, toPublicPlanView(p, occMap[p.ID]))
 	}
 	util.OK(c, gin.H{"items": items})
 }

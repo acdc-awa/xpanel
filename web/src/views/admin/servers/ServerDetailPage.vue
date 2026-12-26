@@ -36,6 +36,7 @@ import {
 } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import { useAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
+import { usePageBack } from '@/composables/usePageBack'
 import PageBackButton from '@/components/base/PageBackButton.vue'
 import { formatDateTime } from '@/utils/timezone'
 import { formatExpireDate, getExpiryStatus } from '@/utils/vps'
@@ -91,6 +92,8 @@ watch(
 useAdminBreadcrumbs(
   computed(() => [{ text: server.value?.name || `服务器 #${serverId.value}` }]),
 )
+
+const { goAfterSave } = usePageBack('/admin/servers')
 
 const offline = computed(() => (server.value?.status ?? 0) !== 1)
 
@@ -408,6 +411,7 @@ async function handleAction(detail: ButtonDropdownItemClickDetail) {
             :status-data="statusData"
             :status-loading="statusLoading"
             @saved="refreshAll"
+            @config-saved="goAfterSave"
           />
         </div>
         <div v-show="activeTab === 'metrics'">

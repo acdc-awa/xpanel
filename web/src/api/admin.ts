@@ -1072,6 +1072,10 @@ export function deleteServerRoutingRule(serverId: number, ruleId: number) {
   return http.delete<ApiResp<{ deleted: number }>>(`/admin/servers/${serverId}/routing/${ruleId}`)
 }
 
+export function reorderServerRoutingRules(serverId: number, ids: number[]) {
+  return http.put<ApiResp<{ ordered: number }>>(`/admin/servers/${serverId}/routing/order`, { ids })
+}
+
 // ===== T8 拓扑画布：一次拉全量 =====
 
 export interface TopologyOutbound {

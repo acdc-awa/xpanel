@@ -978,12 +978,9 @@ func normalizeFreedomFirewallDelay(item map[string]any) {
 }
 
 // mergeRoutingRules 合并模板路由规则与节点路由规则。
-// 顺序：api 保护规则（最前）→ BT 屏蔽规则（等价于「Priority = 0 的第一条」）→ 节点规则（按 Priority ASC, id ASC 排序）。
-// 私网阻断不在路由层（改由 freedom 出站 finalRules 承担，见函数内注释）。
-//
-// 四层直通规则自 C2（2026-09-28）起也是库内真行（Priority = -100），随 rules 一并排序，
-// 因此默认位置与历史行为一致（全部节点规则之前），而管理员把某条规则的优先级设成 < -100
-// 时就能排到它之前——这正是「给直通做来源限制」的唯一途径。
+// 顺序：api 保护规则（最前）→ 库内启用的节点规则（按 Priority ASC 稳定排序，即页面拖拽顺序）。
+// 私网阻断由 freedom 出站 firewall 承担；BT 屏蔽不再隐式注入，统一由库内显式规则管理
+// （存量服务器由启动迁移补齐显式规则，管理员可自由拖拽/停用/删除）。
 func mergeRoutingRules(rules []models.ServerRoutingRule) []any {
 	list := []any{
 		map[string]any{
@@ -993,48 +990,14 @@ func mergeRoutingRules(rules []models.ServerRoutingRule) []any {
 		},
 	}
 
-	// 先按 Priority 稳定排序（同优先级保持调用方给的顺序，生产端是 id ASC）。
-	// 排序放在生成器里而不是只依赖调用方的取数顺序：BT 规则的插入位置是按优先级判定的，
-	// 若规则未经排序，插入点与命中顺序会互相矛盾（顺序 = 谁先命中，必须与优先级一致）。
+	// 按 Priority 稳定排序（同优先级保持调用方给的顺序，生产端是 id ASC）。
 	sorted := append([]models.ServerRoutingRule(nil), rules...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Priority < sorted[j].Priority })
 	rules = sorted
 
-	// 默认内置规则：BT 流量屏蔽。BT 属服务器级滥用防护（P2P 分发不因出站不同而改变性质，
-	// freedom 的 finalRules 也无对应能力），故仍在路由层注入。
-	// 仅当 DB 中不存在同类型规则时才注入（允许用户自定义覆盖）。
-	//
-	// 位置语义（C2 起显式化）：BT 规则等价于「Priority = 0 的第一条」——优先级为负的规则
-	// （含 Priority = -100 的直通规则）越过它，优先级 >= 0 的规则排在它之后。这与历史行为
-	// 逐字节一致（历史上直通规则固定注入在此处、节点规则全在其后），同时让"想把某条规则
-	// 排到直通之前"变得可表达。
-	hasBT := false
-	for _, rule := range rules {
-		if rule.Enabled && rule.Protocol == "bittorrent" {
-			hasBT = true
-		}
-	}
-	btRule := map[string]any{
-		"type":        "field",
-		"protocol":    []string{"bittorrent"},
-		"outboundTag": "blocked",
-	}
-	btEmitted := false
-
-	// 私网阻断不再在路由层注入（2026-09-17）：路由规则自上而下首个命中生效，且该规则不带
-	// inboundTag/outbound 维度限定，会抢在管理员「入站 → 其他出站」的规则之前把目标为私网的
-	// 连接全部丢给 blocked——即使那条链路本来需要访问私网（且注入规则在 UI 中不可见，管理员
-	// 无从排查）。私网拦截改由各 freedom 出站的 finalRules 承担：作用域限于真正走该出站的流量，
-	// 且在最终 IP 解析后、拨号前匹配（目标根本不会被拨号），UDP 还逐包匹配，比路由层更严。
-	// 详见 translateFreedomPanelKeys / models.DefaultFreedomDirectSettingsJSON。
-
 	for _, rule := range rules {
 		if !rule.Enabled {
 			continue
-		}
-		if !btEmitted && !hasBT && rule.Priority >= 0 {
-			list = append(list, btRule)
-			btEmitted = true
 		}
 		if rule.RuleJSON != "" {
 			var rmap map[string]any
@@ -1072,10 +1035,6 @@ func mergeRoutingRules(rules []models.ServerRoutingRule) []any {
 			rmap["inboundTag"] = ParseStringList(rule.InboundTag)
 		}
 		list = append(list, rmap)
-	}
-	// 全部规则的优先级都为负（或有规则被禁用而没触发上面的插入点）：BT 规则落到末尾
-	if !btEmitted && !hasBT {
-		list = append(list, btRule)
 	}
 	return list
 }

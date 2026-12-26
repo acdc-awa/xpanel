@@ -227,7 +227,8 @@ func (d *Deps) CreateUserOrder(c *gin.Context) {
 			})
 		case errors.Is(err, billing.ErrPlanNotFound),
 			errors.Is(err, billing.ErrPlanNotPurchasable),
-			errors.Is(err, billing.ErrPlanRenewalStopped):
+			errors.Is(err, billing.ErrPlanRenewalStopped),
+			errors.Is(err, billing.ErrPlanSoldOut):
 			util.BadRequest(c, err.Error())
 		default:
 			util.ServerError(c, "创建订单失败")
@@ -630,6 +631,7 @@ func handleOrderPayError(c *gin.Context, err error) {
 		errors.Is(err, billing.ErrOrderNotPending),
 		errors.Is(err, billing.ErrOrderExpired),
 		errors.Is(err, billing.ErrPlanNotFound),
+		errors.Is(err, billing.ErrPlanSoldOut),
 		errors.Is(err, billing.ErrAmountMismatch),
 		errors.Is(err, billing.ErrChannelMismatch),
 		errors.Is(err, billing.ErrUnsupportedOrderPay),

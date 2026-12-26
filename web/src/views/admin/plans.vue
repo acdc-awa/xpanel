@@ -1,15 +1,9 @@
 <script setup lang="ts">
 import { formatMoney } from '@/utils/format'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { BP, MQ } from '@/utils/media'
-import SortHandle from '@/components/base/SortHandle.vue'
 import {
   CsButton,
-  CsCard,
-  CsCardFact,
-  CsCardFacts,
-  CsCardGrid,
   CsCheckbox,
   CsContainer,
   CsEmpty,
@@ -24,7 +18,6 @@ import {
 } from '@acdc-awa/cloudscape-vue'
 import { deletePlan, getPermissionGroups, getPlans, reorderPlans, restorePlan, updatePlan, type PermissionGroup, type Plan } from '@/api/admin'
 import { errMsg } from '@/api/http'
-import { useCardDragSort } from '@/composables/useCardDragSort'
 
 const router = useRouter()
 
@@ -33,19 +26,12 @@ const loading = ref(false)
 // 默认只看在售/下架中的套餐；已归档套餐只在显式打开时出现（2026-10-25 删除语义改造）
 const showArchived = ref(false)
 
-const isMobile = ref(false)
-let mobileMq: MediaQueryList | null = null
-const onMobileMq = () => {
-  isMobile.value = window.matchMedia(MQ.tablet).matches || window.innerWidth <= BP.tabletMin
-}
-
 async function load() {
   loading.value = true
   try {
     const { data } = await getPlans(showArchived.value)
     if (data.code === 0) {
       list.value = data.data.items
-      syncSnapshot()
     } else toast.error(data.message)
   } catch (e) {
     toast.error(errMsg(e, '加载套餐失败'))
@@ -57,13 +43,14 @@ async function load() {
 // ---- 排序（拖拽）----
 // 顺序即商城展示顺序（sort_order 升序）。已归档套餐不参与重排：后端 order 接口
 // 只收未归档 ID，故「显示已归档」时必须禁用拖拽（混排语义不清）。
-const desktopReorderEnabled = computed(() => !isMobile.value && !showArchived.value && !loading.value)
+const reorderEnabled = computed(() => !showArchived.value && !loading.value)
 
 const planColumns: TableColumn[] = [
-  { id: 'name', header: '套餐', minWidth: 180 },
-  { id: 'price', header: '价格', width: 96 },
-  { id: 'quota', header: '流量 / 周期', width: 150 },
-  { id: 'group', header: '权限组', minWidth: 110 },
+  { id: 'name', header: '套餐', minWidth: 140 },
+  { id: 'price', header: '价格', width: 80 },
+  { id: 'quota', header: '流量 / 周期', width: 132 },
+  { id: 'stock', header: '库存', width: 112 },
+  { id: 'group', header: '权限组', minWidth: 90 },
   { id: 'status', header: '上架状态', width: 130 },
   { id: 'actions', header: '操作', width: 128 },
 ]
@@ -79,8 +66,6 @@ async function onTableReorder(detail: TableReorderDetail<Plan>) {
     if (data.code !== 0) {
       list.value = snapshot
       toast.error(data.message || '保存排序失败，已恢复原顺序')
-    } else {
-      syncSnapshot()
     }
   } catch (err) {
     list.value = snapshot
@@ -89,22 +74,6 @@ async function onTableReorder(detail: TableReorderDetail<Plan>) {
     planReorderSaving = false
   }
 }
-
-const mobileReorderEnabled = computed(() => isMobile.value && !showArchived.value && !loading.value)
-const {
-  canReorder: canCardReorder,
-  draggingId: cardDraggingId,
-  onDragStart,
-  onDragOver,
-  onDrop,
-  onDragEnd,
-  syncSnapshot,
-} = useCardDragSort({
-  list,
-  idOf: (p) => p.id,
-  enabled: mobileReorderEnabled,
-  persist: reorderPlans,
-})
 
 // Phase T：权限组下拉（套餐自动授权）
 const groups = ref<PermissionGroup[]>([])
@@ -116,17 +85,8 @@ async function loadGroups() {
 }
 
 onMounted(() => {
-  mobileMq = window.matchMedia(MQ.tablet)
-  onMobileMq()
-  mobileMq.addEventListener('change', onMobileMq)
-  // matchMedia 为主；再挂 resize 兜住不派发 change 的嵌入环境（IAB/WebView）
-  window.addEventListener('resize', onMobileMq)
   load()
   loadGroups()
-})
-onUnmounted(() => {
-  mobileMq?.removeEventListener('change', onMobileMq)
-  window.removeEventListener('resize', onMobileMq)
 })
 
 function openCreate() {
@@ -215,14 +175,13 @@ async function restore(row: any) {
 
       <CsEmpty v-else-if="list.length === 0" icon-name="ticket" description="暂无套餐，点击右上角「新增套餐」" />
 
-      <!-- 桌面端表格 -->
       <CsTable
-        v-else-if="!isMobile"
+        v-else
         class="plan-cs-table"
         :items="list"
         :columns="planColumns"
         track-by="id"
-        :draggable-rows="desktopReorderEnabled"
+        :draggable-rows="reorderEnabled"
         drag-handle-label="拖拽调整套餐顺序（同步商城）"
         aria-label="套餐列表"
         :row-class="(row: Plan) => ({ 'plan-row--archived': Boolean(row.archived) })"
@@ -255,6 +214,16 @@ async function restore(row: any) {
 
         <template #cell-quota="{ row }">
           <span class="plan-quota">{{ trafficLabel(row.traffic_gb) }} / {{ row.duration_days }} 天</span>
+        </template>
+
+        <template #cell-stock="{ row }">
+          <div class="plan-stock-cell">
+            <span class="plan-stock-main cell-mono" :class="{ 'is-sold-out': row.sold_out }">
+              {{ row.used_count ?? 0 }} / {{ row.capacity_limit > 0 ? row.capacity_limit : '不限' }}
+            </span>
+            <span v-if="row.sold_out" class="soft-tag soft-tag--error">已售罄</span>
+            <span v-else-if="row.pending_count" class="plan-stock-sub">含 {{ row.pending_count }} 待付</span>
+          </div>
         </template>
 
         <template #cell-group="{ row }">
@@ -297,88 +266,6 @@ async function restore(row: any) {
           </div>
         </template>
       </CsTable>
-
-      <!-- 移动端精简卡片 -->
-      <CsCardGrid
-        v-else
-        :min-width="320"
-        @dragstart="onDragStart"
-        @dragover="onDragOver"
-        @drop="onDrop"
-        @dragend="onDragEnd"
-      >
-        <CsCard
-          v-for="row in list"
-          :key="row.id"
-          :class="{ 'plan-card--archived': row.archived, 'plan-card--dragging': cardDraggingId === row.id }"
-          :data-sort-id="row.id"
-        >
-          <template #header>
-            <div class="plan-head">
-              <SortHandle v-if="canCardReorder" title="拖拽调整套餐顺序（同步商城）" />
-              <button
-                type="button"
-                class="plan-name"
-                :title="row.archived ? '已归档，恢复后可编辑' : '点击编辑套餐'"
-                :disabled="row.archived"
-                @click="openEdit(row)"
-              >
-                {{ row.name }}
-              </button>
-            </div>
-            <div class="plan-meta">
-              <span class="plan-id">#{{ row.id }}</span>
-              <span v-if="row.archived" class="soft-tag soft-tag--neutral">已归档</span>
-              <template v-else>
-                <button
-                  type="button"
-                  class="plan-flag"
-                  title="可新购：商店展示并允许非持有者购买，点击切换"
-                  @click="toggleFlag(row, 'purchasable')"
-                >
-                  <span class="soft-tag soft-tag--clickable" :class="row.purchasable ? 'soft-tag--success' : 'soft-tag--neutral'">
-                    {{ row.purchasable ? '可新购' : '停售' }}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  class="plan-flag"
-                  title="可续费：持有者余额直付顺延，点击切换"
-                  @click="toggleFlag(row, 'renewable')"
-                >
-                  <span class="soft-tag soft-tag--clickable" :class="row.renewable ? 'soft-tag--info' : 'soft-tag--neutral'">
-                    {{ row.renewable ? '可续费' : '停续' }}
-                  </span>
-                </button>
-                <span v-if="row.is_featured" class="soft-tag soft-tag--warn">热门推荐</span>
-              </template>
-            </div>
-          </template>
-          <template #actions>
-            <span
-              class="plan-price"
-              :class="{ 'plan-price--muted': row.archived || (!row.purchasable && !row.renewable) }"
-            >
-              {{ priceLabel(row.price_cents) }}
-            </span>
-          </template>
-
-          <CsCardFacts>
-            <CsCardFact label="流量 / 周期" :value="`${trafficLabel(row.traffic_gb)} / ${row.duration_days} 天`" mono />
-            <CsCardFact label="权限组" :value="groupNameOf(row.permission_group_id)" />
-          </CsCardFacts>
-
-          <template #footer>
-            <template v-if="row.archived">
-              <CsButton :wrap-text="false" @click="restore(row)">恢复</CsButton>
-            </template>
-            <template v-else>
-              <CsButton :wrap-text="false" @click="openEdit(row)">编辑</CsButton>
-              <CsButton :wrap-text="false" @click="remove(row)">归档</CsButton>
-            </template>
-          </template>
-        </CsCard>
-      </CsCardGrid>
     </CsContainer>
   </CsPage>
 </template>
@@ -490,6 +377,38 @@ async function restore(row: any) {
   border-color: var(--color-border-status-warning-zj1tu9, #8d6605);
 }
 
+.plan-stock-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.plan-stock-main {
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-body-default-b2us04, #0f141a);
+
+  &.is-sold-out {
+    color: var(--color-text-status-error-ri38gt, #db0000);
+    font-weight: 600;
+  }
+}
+
+.plan-stock-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-text-body-secondary-66ygbb, #656871);
+}
+
+.soft-tag--error {
+  color: var(--color-text-status-error-ri38gt, #db0000);
+  background: var(--color-background-status-error-edh6bo);
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
 .soft-tag--neutral {
   color: var(--color-text-body-secondary-66ygbb, #656871);
   background: var(--color-background-cell-shaded-twxsbz);
@@ -503,50 +422,6 @@ async function restore(row: any) {
   &:hover {
     filter: brightness(0.96);
   }
-}
-
-.plan-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-inline-size: 0;
-}
-
-.plan-card--dragging {
-  opacity: 0.45;
-}
-
-.plan-name {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  margin: 0;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  text-align: start;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-
-  &:hover {
-    color: var(--color-text-link-default-qabnuk, #006ce0);
-  }
-
-  &:disabled {
-    cursor: default;
-
-    &:hover {
-      color: inherit;
-    }
-  }
-}
-
-.plan-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-block-start: 4px;
 }
 
 .plan-id {
@@ -568,21 +443,7 @@ async function restore(row: any) {
   line-height: 0;
 }
 
-.plan-price {
-  font-size: 16px;
-  line-height: 22px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  color: var(--color-text-body-default-b2us04, #0f141a);
-}
-
 .plan-price--muted {
   color: var(--color-text-body-secondary-66ygbb, #656871);
-}
-
-.plan-card--archived {
-  opacity: 0.72;
-  background: var(--color-background-cell-shaded-twxsbz);
 }
 </style>

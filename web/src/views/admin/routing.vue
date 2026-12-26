@@ -26,6 +26,7 @@ import {
   type SegmentedOption,
   type TabItem,
   type TableColumn,
+  type TableReorderDetail,
 } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
 import RoutingRuleEditor from './servers/RoutingRuleEditor.vue'
@@ -34,6 +35,7 @@ import {
   getServerOutbounds,
   getServerRoutingRules,
   getTopology,
+  reorderServerRoutingRules,
   updateServer,
   updateServerRoutingRule,
   type ServerOutbound,
@@ -235,7 +237,6 @@ function resetRuleFilters() {
 }
 
 const routingColumns: TableColumn[] = [
-  { id: 'priority', header: '优先级' },
   { id: 'inbound', header: '来源入站' },
   { id: 'rules', header: '匹配规则' },
   { id: 'outbound', header: '目标出站' },
@@ -243,6 +244,35 @@ const routingColumns: TableColumn[] = [
   { id: 'enabled', header: '启用' },
   { id: 'actions', header: '操作', width: '1%' },
 ]
+
+// 筛选/搜索或加载中禁用拖拽——部分视图下「插到哪」没有确定语义。
+const reorderEnabled = computed(
+  () => Boolean(serverFilter.value) && !routingLoading.value && !hasRuleFilters.value,
+)
+
+let routingReorderSaving = false
+async function onRoutingReorder(detail: TableReorderDetail<EffectiveRoutingRule>) {
+  if (!serverFilter.value || routingReorderSaving) return
+  const snapshot = [...routingRules.value]
+  const byId = new Map(snapshot.map((r) => [r.id, r]))
+  const orderedIds = detail.orderedKeys.map(Number)
+  const next = orderedIds.map((id) => byId.get(id)).filter((r): r is ServerRoutingRule => Boolean(r))
+  if (next.length !== snapshot.length) return
+  routingRules.value = next
+  routingReorderSaving = true
+  try {
+    const { data } = await reorderServerRoutingRules(serverFilter.value, orderedIds)
+    if (data.code !== 0) {
+      routingRules.value = snapshot
+      toast.error(data.message || '保存排序失败，已恢复原顺序')
+    }
+  } catch (err) {
+    routingRules.value = snapshot
+    toast.error(errMsg(err, '保存排序失败，已恢复原顺序'))
+  } finally {
+    routingReorderSaving = false
+  }
+}
 
 const displayRoutingRules = computed<EffectiveRoutingRule[]>(() =>
   routingRules.value.map((r) => {
@@ -487,7 +517,12 @@ onMounted(async () => {
               </template>
             </CsToolbar>
 
-            <CsContainer header="路由规则列表">
+            <CsContainer>
+              <template #header>
+                <CsHeader variant="h2" description="按列表自上而下依次匹配（首条命中生效），拖拽首列可调整顺序。">
+                  路由规则列表
+                </CsHeader>
+              </template>
               <CsTable
                 :wrap-lines="false"
                 track-by="id"
@@ -496,13 +531,11 @@ onMounted(async () => {
                 :loading="routingLoading"
                 loading-text="加载中…"
                 :empty-text="ruleEmptyText"
+                :draggable-rows="reorderEnabled"
+                drag-handle-label="拖拽调整路由规则匹配顺序"
                 aria-label="路由规则列表"
+                @reorder="onRoutingReorder"
               >
-                <template #cell-priority="{ row }">
-                  <span class="cell-mono" :class="{ 'cell-muted': !row.enabled }">
-                    {{ row.priority ?? 0 }}
-                  </span>
-                </template>
 
                 <template #cell-inbound="{ row }">
                   <div v-if="row.inboundTagList.length" class="chip-container" :class="{ 'is-muted': !row.enabled }">

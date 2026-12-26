@@ -14,14 +14,12 @@ import {
   CsFormItem,
   CsIcon,
   CsInput,
-  CsInputNumber,
   CsMultiselect,
   CsSelect,
   CsSpaceBetween,
   CsToggle,
   type CheckboxGroupOption,
 } from '@acdc-awa/cloudscape-vue'
-import TipIcon from '@/components/base/TipIcon.vue'
 import {
   createServerRoutingRule,
   deleteServerRoutingRule,
@@ -70,7 +68,6 @@ const form = reactive<RoutingRuleForm>({
   protocol: '',
   inbound_tag: '',
   enabled: true,
-  priority: 0,
   remark: '',
 })
 
@@ -186,7 +183,6 @@ function resetFromProps() {
     form.protocol = props.rule.protocol || ''
     form.inbound_tag = props.rule.inbound_tag || ''
     form.enabled = props.rule.enabled
-    form.priority = props.rule.priority
     form.remark = props.rule.remark
     selectedProtocols.value = form.protocol ? form.protocol.split(',').map((s) => s.trim()).filter(Boolean) : []
   } else {
@@ -199,7 +195,6 @@ function resetFromProps() {
     form.protocol = ''
     form.inbound_tag = ''
     form.enabled = true
-    form.priority = 0
     form.remark = ''
     selectedProtocols.value = []
   }
@@ -241,7 +236,6 @@ async function save() {
       protocol: form.protocol?.trim() || '',
       inbound_tag: isDerived.value ? (props.rule?.inbound_tag || '') : (form.inbound_tag?.trim() || ''),
       enabled: isDerived.value ? (props.rule?.enabled ?? true) : (form.enabled ?? true),
-      priority: form.priority ?? 0,
       remark: form.remark || '',
     }
     const { data } = props.rule
@@ -318,7 +312,7 @@ function closeEditor() {
     <CsSpaceBetween size="m">
       <!-- 顶部 Tunnel 派生规则提示 -->
       <CsAlert v-if="isDerived" type="info" header="Tunnel 派生转发规则">
-        本规则由 Tunnel 入站自动派生维护。来源入站与启用状态自动跟随 Tunnel 入站本身（已锁定）；您可调整优先级（以便在转发前插入过滤规则）或调整目标出口。
+        本规则由 Tunnel 入站自动派生维护。来源入站与启用状态自动跟随 Tunnel 入站本身（已锁定）；您可在列表中拖拽调整顺序（以便在转发前插入过滤规则）或调整目标出口。
       </CsAlert>
 
       <!-- 顶部常用预设（仅非直通派生规则展示） -->
@@ -354,18 +348,10 @@ function closeEditor() {
                   />
                 </CsFormItem>
 
-                <CsFormItem>
-                  <template #label>
-                    规则优先级
-                    <TipIcon content="数值越小越先匹配。Xray 按优先级从上至下检索，首条完全满足「协议嗅探 / 域名 / IP / 端口」的规则即决定出站走向。" />
-                  </template>
-                  <CsInputNumber v-model="form.priority" :min="0" />
+                <CsFormItem label="备注">
+                  <CsInput v-model="form.remark" placeholder="规则备注（选填）" />
                 </CsFormItem>
               </CsColumnLayout>
-
-              <CsFormItem label="备注">
-                <CsInput v-model="form.remark" placeholder="规则备注（选填）" />
-              </CsFormItem>
             </CsSpaceBetween>
           </CsContainer>
 

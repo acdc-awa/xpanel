@@ -160,6 +160,11 @@ async function handleRecharged() {
 
             <div class="plan-markdown markdown-content" v-html="renderPlanBody(currentPlan)" />
 
+            <div v-if="(currentPlan.capacity_limit ?? 0) > 0" class="plan-stock-line">
+              <CsBadge v-if="currentPlan.sold_out" color="red">已售罄（您可正常续费）</CsBadge>
+              <span v-else class="plan-stock-text">剩余 {{ currentPlan.remaining ?? 0 }} 份</span>
+            </div>
+
             <template #footer>
               <CsButton
                 :variant="currentPlan.id === featuredPlanId ? 'primary' : 'normal'"
@@ -200,15 +205,20 @@ async function handleRecharged() {
 
             <div class="plan-markdown markdown-content" v-html="renderPlanBody(p)" />
 
+            <div v-if="(p.capacity_limit ?? 0) > 0" class="plan-stock-line">
+              <CsBadge v-if="p.sold_out" color="red">已售罄</CsBadge>
+              <span v-else class="plan-stock-text">剩余 {{ p.remaining ?? 0 }} 份</span>
+            </div>
+
             <template #footer>
               <CsButton
-                :variant="p.id === featuredPlanId ? 'primary' : 'normal'"
+                :variant="!p.sold_out && p.id === featuredPlanId ? 'primary' : 'normal'"
                 class="plan-buy-btn"
                 :loading="creatingPlanId === p.id"
-                :disabled="creatingPlanId !== null && creatingPlanId !== p.id"
+                :disabled="Boolean(p.sold_out) || (creatingPlanId !== null && creatingPlanId !== p.id)"
                 @click="handleSelectPlan(p)"
               >
-                {{ currentPlanId > 0 ? '更换套餐' : '立即订购' }}
+                {{ p.sold_out ? '已售罄' : currentPlanId > 0 ? '更换套餐' : '立即订购' }}
               </CsButton>
             </template>
           </CsContainer>
@@ -308,6 +318,19 @@ async function handleRecharged() {
   :deep(> :last-child) {
     margin-bottom: 0;
   }
+}
+
+.plan-stock-line {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plan-stock-text {
+  font-size: 13px;
+  color: var(--color-text-body-secondary-66ygbb);
+  font-variant-numeric: tabular-nums;
 }
 
 .plan-buy-btn {

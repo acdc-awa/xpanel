@@ -26,6 +26,8 @@ type BillingStore interface {
 
 	// 套餐
 	GetPlan(ctx context.Context, id uint64) (*models.Plan, error)
+	// GetPlanOccupancy 统计指定套餐的实时库存占用（excludeUserID > 0 时排除该用户自身）。
+	GetPlanOccupancy(ctx context.Context, planID uint64, now time.Time, excludeUserID uint64) (models.PlanOccupancy, error)
 
 	// 用户（资金视角）
 	LockUser(ctx context.Context, id uint64) (*models.User, error) // 行锁读取（方言接缝内消化）

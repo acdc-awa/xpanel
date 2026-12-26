@@ -376,7 +376,7 @@ function viewNotice(n: NoticeItem) {
                 <CsBadge v-if="n.is_pinned" color="red">置顶</CsBadge>
                 <span>{{ n.title }}</span>
               </div>
-              <div class="notice-date cell-mono">{{ formatDate(n.created_at || n.updated_at) }}</div>
+              <div class="notice-date cell-mono">{{ formatDate(n.updated_at || n.created_at) }}</div>
             </button>
           </div>
         </CsContainer>
@@ -419,7 +419,7 @@ function viewNotice(n: NoticeItem) {
       <div v-if="selectedNotice" class="notice-detail">
         <div class="notice-meta">
           <CsBadge v-if="selectedNotice.is_pinned" color="red">置顶</CsBadge>
-          <span class="notice-time">发布于 {{ formatDate(selectedNotice.created_at) }}</span>
+          <span class="notice-time">{{ selectedNotice.updated_at && selectedNotice.updated_at !== selectedNotice.created_at ? `更新于 ${formatDate(selectedNotice.updated_at)}` : `发布于 ${formatDate(selectedNotice.created_at || selectedNotice.updated_at)}` }}</span>
         </div>
         <MarkdownContent
           class="notice-body"

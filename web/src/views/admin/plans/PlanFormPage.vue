@@ -55,6 +55,7 @@ const form = reactive({
   price_yuan: 25,
   traffic_gb: 200,
   duration_days: 30,
+  capacity_limit: null as number | null,
   permission_group_id: 0,
   is_featured: false,
   purchasable: true,
@@ -93,6 +94,7 @@ function resetCreateForm() {
     price_yuan: 25,
     traffic_gb: 200,
     duration_days: 30,
+    capacity_limit: null,
     permission_group_id: 0,
     is_featured: false,
     purchasable: true,
@@ -101,10 +103,13 @@ function resetCreateForm() {
   })
 }
 
+const editingPlan = ref<Plan | null>(null)
+
 async function loadData() {
   loading.value = true
   notFound.value = false
   archivedPlan.value = null
+  editingPlan.value = null
   try {
     const groupPromise = getPermissionGroups()
       .then(({ data }) => {
@@ -130,6 +135,7 @@ async function loadData() {
         archivedPlan.value = found
         return
       }
+      editingPlan.value = found
       Object.assign(form, {
         id: found.id,
         name: found.name,
@@ -137,6 +143,7 @@ async function loadData() {
         price_yuan: Number((found.price_cents / 100).toFixed(2)),
         traffic_gb: found.traffic_gb,
         duration_days: found.duration_days,
+        capacity_limit: found.capacity_limit && found.capacity_limit > 0 ? found.capacity_limit : null,
         permission_group_id: found.permission_group_id || 0,
         is_featured: !!found.is_featured,
         purchasable: !!found.purchasable,
@@ -170,12 +177,16 @@ async function handleSubmit() {
   }
   saving.value = true
   try {
+    const cap = form.capacity_limit === null || form.capacity_limit === undefined || form.capacity_limit === ('' as any)
+      ? 0
+      : Math.max(0, Math.floor(Number(form.capacity_limit) || 0))
     const payload: Record<string, any> = {
       name: form.name.trim(),
       description: form.description,
       price_cents: Math.round(form.price_yuan * 100),
       traffic_gb: form.traffic_gb,
       duration_days: form.duration_days,
+      capacity_limit: cap,
       // 0 是有效终态（解绑），不可传 undefined
       permission_group_id: form.permission_group_id ? Number(form.permission_group_id) : 0,
       is_featured: form.is_featured,
@@ -243,7 +254,7 @@ async function handleSubmit() {
               <CsInput v-model="form.name" placeholder="套餐名称" />
             </CsFormField>
 
-            <CsColumnLayout :columns="3">
+            <CsColumnLayout :columns="4">
               <CsFormField label="价格（元）">
                 <CsInputNumber
                   v-model="form.price_yuan"
@@ -258,6 +269,21 @@ async function handleSubmit() {
               </CsFormField>
               <CsFormField label="流量配额（GiB）">
                 <CsInputNumber v-model="form.traffic_gb" :min="1" style="width: 100%" />
+              </CsFormField>
+              <CsFormField
+                label="库存上限（选填）"
+                :constraint-text="
+                  isEdit && editingPlan
+                    ? `留空或 0 不限量；当前占用 ${editingPlan.used_count ?? 0}${editingPlan.pending_count ? `（含 ${editingPlan.pending_count} 待付）` : ''}`
+                    : '留空或 0 表示不限量'
+                "
+              >
+                <CsInputNumber
+                  v-model="form.capacity_limit"
+                  :min="0"
+                  placeholder="不限量"
+                  style="width: 100%"
+                />
               </CsFormField>
             </CsColumnLayout>
           </CsSpaceBetween>

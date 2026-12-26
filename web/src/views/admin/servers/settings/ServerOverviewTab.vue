@@ -57,6 +57,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'saved'): void
+  (e: 'config-saved'): void
 }>()
 
 const status = computed(() => (props.statusData?.data ?? null) as any)
@@ -435,7 +436,7 @@ async function save() {
     })
     if (data.code === 0) {
       toast.success('服务器配置已保存')
-      emit('saved')
+      emit('config-saved')
       return
     }
     errors.form = data.message || '保存失败'

@@ -46,6 +46,7 @@ var (
 	ErrInsufficientBalance = errors.New("账户余额不足，请先充值")
 	ErrPlanRenewalStopped  = errors.New("该套餐已停止续费")
 	ErrPlanNotPurchasable  = errors.New("该套餐已停售")
+	ErrPlanSoldOut         = errors.New("该套餐已售罄")
 	// ErrPlanChanged 自动续费期间用户套餐已被改动：调用方跳过，下一轮按新套餐重新判定。
 	ErrPlanChanged        = errors.New("套餐已变更")
 	ErrOrderNotFound      = errors.New("订单不存在")
@@ -71,7 +72,8 @@ func IsRenewalRejection(err error) bool {
 		errors.Is(err, ErrUserNotFound) ||
 		errors.Is(err, ErrInsufficientBalance) ||
 		errors.Is(err, ErrPlanRenewalStopped) ||
-		errors.Is(err, ErrPlanNotPurchasable)
+		errors.Is(err, ErrPlanNotPurchasable) ||
+		errors.Is(err, ErrPlanSoldOut)
 }
 
 // PayWithBalance 用户使用账户余额直接支付套餐（原子扣款、生成已支付订单、重算套餐周期、记流水）。
@@ -123,6 +125,7 @@ func (s *OrderService) pay(userID, planID uint64, renewalOnly bool) (*models.Ord
 		// 持有该套餐（user.PlanID 相同）= 续费 → 查 renewable；未持有 = 新购 → 查 purchasable。
 		// 与 PublicPlans 身份感知过滤同一矩阵。
 		isRenewal := user.PlanID > 0 && user.PlanID == planID
+		isActiveHolder := isRenewal && (user.ExpireAt == nil || time.Now().Before(*user.ExpireAt))
 		if isRenewal {
 			if !plan.Renewable {
 				return ErrPlanRenewalStopped
@@ -141,6 +144,17 @@ func (s *OrderService) pay(userID, planID uint64, renewalOnly bool) (*models.Ord
 		if recent != nil {
 			order = recent
 			return nil
+		}
+
+		// 库存门控：有效持有者续费不占新名额；非持有者（或已过期）校验时排除自身待支付单防自撞。
+		if !isActiveHolder && plan.CapacityLimit > 0 {
+			occ, err := tx.GetPlanOccupancy(ctx, planID, time.Now(), userID)
+			if err != nil {
+				return err
+			}
+			if occ.SoldOut(plan.CapacityLimit) {
+				return ErrPlanSoldOut
+			}
 		}
 
 		if user.BalanceCents < plan.PriceCents {
@@ -285,17 +299,13 @@ func (s *OrderService) CreateOrder(userID, planID uint64, replacePending bool) (
 		}
 
 		isRenewal := user.PlanID > 0 && user.PlanID == planID
+		isActiveHolder := isRenewal && (user.ExpireAt == nil || time.Now().Before(*user.ExpireAt))
 		if isRenewal {
 			if !plan.Renewable {
 				return ErrPlanRenewalStopped
 			}
 		} else if !plan.Purchasable {
 			return ErrPlanNotPurchasable
-		}
-
-		if plan.PriceCents == 0 {
-			zeroAutoPaid = true
-			return nil
 		}
 
 		now := time.Now()
@@ -312,6 +322,22 @@ func (s *OrderService) CreateOrder(userID, planID uint64, replacePending bool) (
 			} else {
 				_, _ = tx.CancelOrder(ctx, pending.ID, "replaced", now)
 			}
+		}
+
+		// 库存门控：有效持有者续费不占新名额；新购或更换时校验（排除本人既有预占，防替换同套餐自撞）。
+		if !isActiveHolder && plan.CapacityLimit > 0 {
+			occ, err := tx.GetPlanOccupancy(ctx, planID, now, userID)
+			if err != nil {
+				return err
+			}
+			if occ.SoldOut(plan.CapacityLimit) {
+				return ErrPlanSoldOut
+			}
+		}
+
+		if plan.PriceCents == 0 {
+			zeroAutoPaid = true
+			return nil
 		}
 
 		exp := now.Add(OrderPendingTTL)
@@ -404,6 +430,21 @@ func (s *OrderService) PayOrderWithBalance(userID uint64, orderNo string) (*mode
 		plan, err := resolveOrderPlan(ctx, tx, o)
 		if err != nil {
 			return err
+		}
+
+		// 实时库存复核（读当前套餐行的 CapacityLimit，而非历史订单快照）：
+		// 有效持有者续费不拦；非持有者排除本人预占后校验是否已满。
+		isActiveHolder := user.PlanID > 0 && user.PlanID == o.PlanID && (user.ExpireAt == nil || now.Before(*user.ExpireAt))
+		if !isActiveHolder && o.PlanID > 0 {
+			if livePlan, lpErr := tx.GetPlan(ctx, o.PlanID); lpErr == nil && livePlan.CapacityLimit > 0 {
+				occ, occErr := tx.GetPlanOccupancy(ctx, o.PlanID, now, userID)
+				if occErr != nil {
+					return occErr
+				}
+				if occ.SoldOut(livePlan.CapacityLimit) {
+					return ErrPlanSoldOut
+				}
+			}
 		}
 
 		newBalance := user.BalanceCents - o.AmountCents

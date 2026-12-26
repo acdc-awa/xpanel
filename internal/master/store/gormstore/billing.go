@@ -45,6 +45,14 @@ func (s *BillingStore) GetPlan(ctx context.Context, id uint64) (*models.Plan, er
 	return &p, nil
 }
 
+func (s *BillingStore) GetPlanOccupancy(ctx context.Context, planID uint64, now time.Time, excludeUserID uint64) (models.PlanOccupancy, error) {
+	m, err := models.QueryPlanOccupancy(s.with(ctx), []uint64{planID}, now, excludeUserID)
+	if err != nil {
+		return models.PlanOccupancy{}, err
+	}
+	return m[planID], nil
+}
+
 func (s *BillingStore) LockUser(ctx context.Context, id uint64) (*models.User, error) {
 	var u models.User
 	if err := db.LockForUpdate(s.with(ctx)).First(&u, id).Error; err != nil {

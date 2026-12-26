@@ -203,6 +203,7 @@ func registerAPI(r *gin.Engine, d *Deps) {
 			admin.DELETE("/servers/:id/outbounds/:outbound_id", d.AdminDeleteServerOutbound)
 			admin.GET("/servers/:id/routing", d.AdminGetServerRoutingRules)
 			admin.POST("/servers/:id/routing", d.AdminCreateServerRoutingRule)
+			admin.PUT("/servers/:id/routing/order", d.AdminReorderServerRoutingRules)
 			admin.PUT("/servers/:id/routing/:rule_id", d.AdminUpdateServerRoutingRule)
 			admin.DELETE("/servers/:id/routing/:rule_id", d.AdminDeleteServerRoutingRule)
 			admin.GET("/xray/keys", d.AdminXrayKeys)

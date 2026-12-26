@@ -645,8 +645,8 @@ func TestGenerateConfig_RichRoutingRules(t *testing.T) {
 
 	rt := asObject(t, parsed["routing"], "routing")
 	rules := asArray(t, rt["rules"], "routing.rules")
-	if len(rules) != 5 {
-		t.Fatalf("expected 5 rules (1 API + 1 default BT + 3 DB), got %d", len(rules))
+	if len(rules) != 4 {
+		t.Fatalf("expected 4 rules (1 API + 3 DB), got %d", len(rules))
 	}
 }
 
@@ -821,9 +821,9 @@ func TestGenerateConfig_RoutingInboundTag(t *testing.T) {
 	rt := asObject(t, parsed["routing"], "routing")
 	rules := asArray(t, rt["rules"], "routing.rules")
 
-	// 顺序：0=api 保护，1=内置 BT 屏蔽，2 起为节点规则
-	r1 := asObject(t, rules[2], "rules[2]")
-	inbTags1 := asArray(t, r1["inboundTag"], "rules[2].inboundTag")
+	// 顺序：0=api 保护，1 起为节点规则（不再隐式注入 BT 规则）
+	r1 := asObject(t, rules[1], "rules[1]")
+	inbTags1 := asArray(t, r1["inboundTag"], "rules[1].inboundTag")
 	if len(inbTags1) != 2 || inbTags1[0] != "vless-in" || inbTags1[1] != "api" {
 		t.Errorf("inboundTag = %v", inbTags1)
 	}
@@ -1293,22 +1293,15 @@ func TestGenerate_PrivateBlockScopedToOutbound(t *testing.T) {
 		t.Fatalf("Unmarshal config failed: %v", err)
 	}
 
-	// 1. 路由层不得再出现私网规则（否则会抢在管理员规则之前命中）
-	hasBT := false
+	// 1. 路由层不得再隐式注入私网规则或 BT 规则（均由出站 firewall / 显式库内规则管理）
 	for _, rule := range root.Routing.Rules {
 		ips, _ := rule["ip"].([]any)
 		if len(ips) > 0 && ips[0] == "geoip:private" {
 			t.Errorf("路由层不应注入私网规则（会抢在管理员「入站→出站」规则之前，且 UI 不可见）: %+v", rule)
 		}
 		if protos, _ := rule["protocol"].([]any); len(protos) > 0 && protos[0] == "bittorrent" {
-			hasBT = true
-			if rule["outboundTag"] != "blocked" {
-				t.Errorf("BT 屏蔽应路由至 blocked: %+v", rule)
-			}
+			t.Errorf("路由层不应再隐式注入 BT 规则（应由库内显式规则管理）: %+v", rule)
 		}
-	}
-	if !hasBT {
-		t.Errorf("BT 屏蔽仍应在路由层注入（服务器级滥用防护）: %+v", root.Routing.Rules)
 	}
 
 	// 2. 管理员 catch-all 规则应存在且未被私网规则抢占（顺序上私网规则已不存在）

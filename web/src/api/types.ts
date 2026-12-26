@@ -289,6 +289,18 @@ export interface Plan {
   price_cents: number
   traffic_gb: number
   duration_days: number
+  /** 库存上限（0/缺省=不限量） */
+  capacity_limit?: number
+  /** 当前未过期订阅人数（管理端返回） */
+  active_count?: number
+  /** 纯待支付订单预占人数（管理端返回） */
+  pending_count?: number
+  /** 实际占用份数 = active + pending（管理端返回） */
+  used_count?: number
+  /** 剩余库存（无限量为 null） */
+  remaining?: number | null
+  /** 是否已售罄 */
+  sold_out?: boolean
   purchasable: boolean // 可新购（商店展示并允许非持有者购买）
   renewable: boolean // 可续费（持有者余额直付顺延）
   permission_group_id?: number // Phase T：绑定权限组（套餐自动授权）

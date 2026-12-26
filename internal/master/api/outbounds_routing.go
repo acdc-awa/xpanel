@@ -435,6 +435,16 @@ func (d *Deps) AdminCreateServerOutbound(c *gin.Context) {
 	priority := 0
 	if req.Priority != nil {
 		priority = *req.Priority
+	} else {
+		// 默认追加到当前服务器规则末尾（顺序由页面拖拽维护）。
+		var maxP int
+		var cnt int64
+		d.DB.Model(&models.ServerRoutingRule{}).Where("server_id = ?", id).Count(&cnt)
+		if cnt > 0 {
+			d.DB.Model(&models.ServerRoutingRule{}).Where("server_id = ?", id).
+				Select("COALESCE(MAX(priority), -1)").Scan(&maxP)
+			priority = maxP + 1
+		}
 	}
 	sendPP := req.SendProxyProtocol != nil && *req.SendProxyProtocol
 	if msg := d.validateSendProxyProtocol(sendPP, req.InboundRef, req.OutboundJSON); msg != "" {
@@ -949,6 +959,16 @@ func (d *Deps) AdminCreateServerRoutingRule(c *gin.Context) {
 	priority := 0
 	if req.Priority != nil {
 		priority = *req.Priority
+	} else {
+		// 默认追加到当前服务器规则末尾（顺序由页面拖拽维护）。
+		var maxP int
+		var cnt int64
+		d.DB.Model(&models.ServerRoutingRule{}).Where("server_id = ?", id).Count(&cnt)
+		if cnt > 0 {
+			d.DB.Model(&models.ServerRoutingRule{}).Where("server_id = ?", id).
+				Select("COALESCE(MAX(priority), -1)").Scan(&maxP)
+			priority = maxP + 1
+		}
 	}
 
 	rule := models.ServerRoutingRule{
@@ -1089,6 +1109,60 @@ func (d *Deps) AdminUpdateServerRoutingRule(c *gin.Context) {
 		}
 	}
 	util.OK(c, gin.H{"rule": rule})
+}
+
+// AdminReorderServerRoutingRules PUT /api/v1/admin/servers/:id/routing/order
+// body: {"ids":[...]} —— 该服务器全部路由规则的完整顺序（数组下标即新 priority），
+// 重排后若顺序有变化即重新下发配置（路由规则自上而下依次命中）。
+func (d *Deps) AdminReorderServerRoutingRules(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		util.BadRequest(c, "无效的服务器 ID")
+		return
+	}
+	var req struct {
+		IDs []uint64 `json:"ids" binding:"required,min=1,max=500"`
+	}
+	if !util.BindJSON(c, &req) {
+		return
+	}
+	var existing []models.ServerRoutingRule
+	if err := d.DB.Where("server_id = ?", id).Order("priority ASC, id ASC").Find(&existing).Error; err != nil {
+		util.ServerError(c, "查询路由规则失败")
+		return
+	}
+	allIDs := make([]uint64, 0, len(existing))
+	orderChanged := false
+	for i, r := range existing {
+		allIDs = append(allIDs, r.ID)
+		if i < len(req.IDs) && req.IDs[i] != r.ID {
+			orderChanged = true
+		}
+	}
+	if !validOrder(req.IDs, allIDs) {
+		util.Fail(c, 400, "排序列表已过期（规则数量已变化），请刷新后重试")
+		return
+	}
+	if err := d.DB.Transaction(func(tx *gorm.DB) error {
+		for i, ruleID := range req.IDs {
+			if err := tx.Model(&models.ServerRoutingRule{}).
+				Where("id = ? AND server_id = ?", ruleID, id).
+				UpdateColumn("priority", i).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		util.ServerError(c, "保存排序失败")
+		return
+	}
+	if orderChanged {
+		if err := d.enqueueConfig(id); err != nil {
+			pushFail(c, id, err)
+			return
+		}
+	}
+	util.OK(c, gin.H{"ordered": len(req.IDs)})
 }
 
 // AdminDeleteServerRoutingRule DELETE /api/v1/admin/servers/:id/routing/:rule_id

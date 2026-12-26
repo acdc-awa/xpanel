@@ -196,6 +196,9 @@ type Plan struct {
 	// DeviceLimit 已下线（2026-10-27）：Xray 无设备数限制能力，字段不再对外暴露、
 	// 不参与订阅/配置生成。列与快照写入保留，仅为数据可回滚（业务只写不读）。
 	DeviceLimit       int    `gorm:"default:0" json:"-"`
+	// CapacityLimit 套餐总库存上限（0=不限）。已占用人数 = 当前未过期订阅该套餐的用户
+	// ∪ 未超时待支付该套餐订单的用户（同用户去重计 1）；续费不受库存限制。
+	CapacityLimit     int    `gorm:"column:capacity_limit;default:0" json:"capacity_limit"`
 	PermissionGroupID uint64 `gorm:"index;default:0" json:"permission_group_id"` // 绑定权限组（0=不绑定）
 	SortOrder         int    `gorm:"default:0" json:"sort_order"`                // 商城展示排序（越小越靠前；同值按价格升序）
 	IsFeatured        bool   `gorm:"default:false" json:"is_featured"`           // 商城「热门推荐」标记（多选时仅排最前的生效）

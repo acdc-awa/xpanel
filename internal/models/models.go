@@ -211,6 +211,11 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := normalizePermissionGroupSortOrder(db); err != nil {
 		return err
 	}
+	// 取消路由层 BT 隐式注入（2026-12-26）：一次性为尚未配置 bittorrent 规则的存量服务器
+	// 补一条显式 BT 阻断规则，升级瞬间行为不变，管理员此后可自由拖拽/停用/删除。
+	if err := migrateExplicitBTRoutingRules(db); err != nil {
+		return err
+	}
 	// VLESS flow 默认语义变更（2026-11-04）：空值由「自动注入 vision」改为「无流控」。
 	// 存量里本来在跑 vision 的入站必须固化为显式值，否则订阅链接立刻掉 flow、
 	// 而服务端账号仍是 vision —— xray 对 flow 不匹配是双向硬拒绝，全部客户端握手失败。
@@ -557,6 +562,118 @@ func migrateTunnelInboundType(db *gorm.DB) error {
 	return db.Model(&Inbound{}).
 		Where("protocol = ? AND (type IS NULL OR type = '' OR type != ?)", ProtocolTunnel, InboundTypeTunnel).
 		Update("type", InboundTypeTunnel).Error
+}
+
+// migrateExplicitBTRoutingRules 取消生成器隐式注入 BT 规则前的一次性迁移：
+// 为「当前没有任何 bittorrent 规则」的存量服务器自动补一条显式 BT 阻断规则，
+// 位置插在第一条 priority >= 0 的规则之前（与旧隐式注入位置逐字节一致），随后重编 0..N-1。
+// settings 标记保证只跑一次（否则管理员删除后重启会被重新补回来）。
+func migrateExplicitBTRoutingRules(db *gorm.DB) error {
+	if !db.Migrator().HasTable(&Server{}) || !db.Migrator().HasTable(&ServerRoutingRule{}) || !db.Migrator().HasTable(&ServerOutbound{}) {
+		return nil
+	}
+	const doneKey = "explicit_bt_routing_rule_v1"
+	if readSettingValue(db, doneKey) == "1" {
+		return nil
+	}
+	var servers []Server
+	if err := db.Find(&servers).Error; err != nil {
+		return fmt.Errorf("查询服务器列表失败: %w", err)
+	}
+	for _, srv := range servers {
+		var rules []ServerRoutingRule
+		if err := db.Where("server_id = ?", srv.ID).Order("priority ASC, id ASC").Find(&rules).Error; err != nil {
+			return fmt.Errorf("查询服务器 %d 路由规则失败: %w", srv.ID, err)
+		}
+		hasBT := false
+		for _, r := range rules {
+			if routingRuleHasBT(r) {
+				hasBT = true
+				break
+			}
+		}
+		if hasBT {
+			continue
+		}
+		targetTag := findBlockedOutboundTag(db, srv.ID)
+		if targetTag == "" {
+			continue
+		}
+		btRule := ServerRoutingRule{
+			ServerID:    srv.ID,
+			OutboundTag: targetTag,
+			Protocol:    "bittorrent",
+			Enabled:     true,
+			Priority:    0,
+			Remark:      "阻断 BitTorrent P2P 下载",
+		}
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			insertAt := len(rules)
+			for i, r := range rules {
+				if r.Priority >= 0 {
+					insertAt = i
+					break
+				}
+			}
+			if err := tx.Create(&btRule).Error; err != nil {
+				return err
+			}
+			ordered := make([]ServerRoutingRule, 0, len(rules)+1)
+			ordered = append(ordered, rules[:insertAt]...)
+			ordered = append(ordered, btRule)
+			ordered = append(ordered, rules[insertAt:]...)
+			for i, r := range ordered {
+				if r.Priority != i {
+					if err := tx.Model(&ServerRoutingRule{}).Where("id = ?", r.ID).
+						UpdateColumn("priority", i).Error; err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}); err != nil {
+			return fmt.Errorf("为服务器 %d 补齐显式 BT 规则失败: %w", srv.ID, err)
+		}
+	}
+	return upsertSetting(db, doneKey, "1")
+}
+
+func routingRuleHasBT(r ServerRoutingRule) bool {
+	for _, p := range strings.Split(r.Protocol, ",") {
+		if strings.EqualFold(strings.TrimSpace(p), "bittorrent") {
+			return true
+		}
+	}
+	if raw := strings.TrimSpace(r.RuleJSON); raw != "" {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(raw), &m); err == nil {
+			if arr, ok := m["protocol"].([]any); ok {
+				for _, item := range arr {
+					if s, ok := item.(string); ok && strings.EqualFold(strings.TrimSpace(s), "bittorrent") {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func findBlockedOutboundTag(db *gorm.DB, serverID uint64) string {
+	var obs []ServerOutbound
+	if err := db.Where("server_id = ? AND tag IN ?", serverID, []string{"blocked", "blackhole"}).
+		Order("id ASC").Find(&obs).Error; err != nil {
+		return ""
+	}
+	for _, ob := range obs {
+		if ob.Tag == "blocked" {
+			return "blocked"
+		}
+	}
+	if len(obs) > 0 {
+		return obs[0].Tag
+	}
+	return ""
 }
 
 // densifySortOrder 按 orderBy 的可见顺序把模型的 sort_order 压成稠密的 0..N-1。
