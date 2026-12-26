@@ -5,7 +5,6 @@ import {
   CsContainer,
   CsFormItem,
   CsInput,
-  CsInputNumber,
   CsSegmentedControl,
   CsSelect,
   CsSpaceBetween,
@@ -139,7 +138,6 @@ const form = reactive({
   tag: '',
   protocol: 'freedom',
   enabled: true,
-  priority: 0 as number | null,
   remark: '',
   send_through: '',
   domain_strategy: 'AsIs',
@@ -227,7 +225,6 @@ function resetForm() {
   form.tag = ''
   form.protocol = 'freedom'
   form.enabled = true
-  form.priority = 0
   form.remark = ''
   form.send_through = ''
   form.domain_strategy = 'AsIs'
@@ -251,7 +248,6 @@ function parseExisting() {
   form.tag = ob.tag
   form.protocol = ob.protocol
   form.enabled = ob.enabled
-  form.priority = ob.priority ?? 0
   form.remark = ob.remark || ''
   form.send_through = ob.send_through || ''
   form.send_proxy_protocol = !!ob.send_proxy_protocol
@@ -460,7 +456,6 @@ async function save(): Promise<boolean> {
     tag: form.tag.trim(),
     send_through: form.send_through?.trim() || '',
     enabled: form.enabled,
-    priority: form.priority ?? 0,
     remark: form.remark || '',
     send_proxy_protocol: mode.value === 'inbound_ref' && !!form.send_proxy_protocol,
   }
@@ -591,12 +586,6 @@ defineExpose({
         </CsFormItem>
         <CsFormItem label="发送 IP (sendThrough)">
           <CsInput v-model="form.send_through" class="mono" placeholder="留空使用系统默认 IP" />
-        </CsFormItem>
-        <CsFormItem label="优先级 Priority">
-          <template #info>
-            <TipIcon content="数值越小，在 Xray outbounds 数组里越靠前。" />
-          </template>
-          <CsInputNumber v-model="form.priority" :min="0" :precision="0" style="width: 100%" />
         </CsFormItem>
         <CsFormItem label="备注说明">
           <template #info>

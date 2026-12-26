@@ -2,6 +2,7 @@
 import { formatMoney } from '@/utils/format'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { MQ, useMediaQuery } from '@/utils/media'
 import {
   CsBadge,
   CsButton,
@@ -21,6 +22,7 @@ import { deletePlan, getPermissionGroups, getPlans, reorderPlans, restorePlan, u
 import { errMsg } from '@/api/http'
 
 const router = useRouter()
+const isMobile = useMediaQuery(MQ.tablet)
 
 const list = ref<Plan[]>([])
 const loading = ref(false)
@@ -165,9 +167,27 @@ async function restore(row: any) {
   <CsPage>
     <CsToolbar>
       <CsCheckbox v-model="showArchived" @change="load">显示已归档</CsCheckbox>
-      <CsButton icon-name="refresh" @click="load">刷新</CsButton>
+      <CsButton
+        v-if="isMobile"
+        class="plan-refresh-inline"
+        variant="icon"
+        icon-name="refresh"
+        aria-label="刷新"
+        @click="load"
+      />
+      <CsButton
+        v-if="isMobile"
+        class="plan-add-inline"
+        variant="primary"
+        icon-name="add-plus"
+        aria-label="新增套餐"
+        @click="openCreate"
+      />
       <template #actions>
-        <CsButton variant="primary" icon-name="add-plus" @click="openCreate">新增套餐</CsButton>
+        <template v-if="!isMobile">
+          <CsButton icon-name="refresh" @click="load">刷新</CsButton>
+          <CsButton variant="primary" icon-name="add-plus" @click="openCreate">新增套餐</CsButton>
+        </template>
       </template>
     </CsToolbar>
 
@@ -405,5 +425,24 @@ async function restore(row: any) {
 
 .plan-price--muted {
   color: var(--color-text-body-secondary-66ygbb, #656871);
+}
+
+@media (max-width: $bp-tablet-max) {
+  :deep(.cs-toolbar-main) {
+    flex: 1 1 auto;
+  }
+
+  :deep(.cs-toolbar-actions:empty) {
+    display: none;
+  }
+
+  .plan-refresh-inline {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+  }
+
+  .plan-add-inline {
+    flex: 0 0 auto;
+  }
 }
 </style>

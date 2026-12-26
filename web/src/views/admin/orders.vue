@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { MQ, useMediaQuery } from '@/utils/media'
 import { formatMoney, formatOrderContent } from '@/utils/format'
 import { formatDateTimeMinute } from '@/utils/timezone'
 import { toast } from '@acdc-awa/cloudscape-vue'
@@ -8,6 +9,7 @@ import {
   CsButton,
   CsContainer,
   CsDateRangePicker,
+  CsHeader,
   CsPage,
   CsPaginationBar,
   CsPropertyFilter,
@@ -26,6 +28,7 @@ import { getOrders, type Order } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import HighlightText from '@/components/base/HighlightText.vue'
 
+const isMobile = useMediaQuery(MQ.tablet)
 const list = ref<Order[]>([])
 const total = ref(0)
 const loading = ref(false)
@@ -271,31 +274,46 @@ function orderMethodLabel(row: Order) {
 <template>
   <CsPage>
     <CsToolbar>
-      <CsButton icon-name="refresh" @click="load">刷新</CsButton>
+      <CsPropertyFilter
+        class="orders-filter"
+        :query="filterQuery"
+        :filtering-properties="FILTERING_PROPERTIES"
+        :filtering-options="filteringOptions"
+        filtering-placeholder="按订单类型、状态、订购用户、支付方式筛选，或搜索订单号"
+        inline-tokens
+        @change="onQueryChange"
+      >
+        <template #custom-control="{ property, apply }">
+          <div v-if="property.key === 'time_range'" class="orders-time-control">
+            <CsDateRangePicker
+              :model-value="timeRangeDraft"
+              show-time
+              placeholder="点击选择起止时间（支持快捷预设）"
+              @update:model-value="(val) => onTimeRangePicked(val, apply)"
+            />
+          </div>
+        </template>
+      </CsPropertyFilter>
+      <CsButton
+        v-if="isMobile"
+        class="orders-refresh-inline"
+        variant="icon"
+        icon-name="refresh"
+        aria-label="刷新"
+        @click="load"
+      />
+      <template #actions>
+        <CsButton v-if="!isMobile" icon-name="refresh" @click="load">刷新</CsButton>
+      </template>
     </CsToolbar>
 
-    <CsContainer header="服务订购记录">
-      <div class="orders-filter-bar">
-        <CsPropertyFilter
-          :query="filterQuery"
-          :filtering-properties="FILTERING_PROPERTIES"
-          :filtering-options="filteringOptions"
-          :count-text="`共 ${total} 条订单`"
-          filtering-placeholder="按订单类型、状态、订购用户、支付方式、创建时间筛选，或直接搜索订单号"
-          @change="onQueryChange"
-        >
-          <template #custom-control="{ property, apply }">
-            <div v-if="property.key === 'time_range'" class="orders-time-control">
-              <CsDateRangePicker
-                :model-value="timeRangeDraft"
-                show-time
-                placeholder="点击选择起止时间（支持快捷预设）"
-                @update:model-value="(val) => onTimeRangePicked(val, apply)"
-              />
-            </div>
-          </template>
-        </CsPropertyFilter>
-      </div>
+    <CsContainer>
+      <template #header>
+        <div class="orders-list-head">
+          <span class="orders-list-title"><CsHeader variant="h2">服务订购记录</CsHeader></span>
+          <span class="orders-list-count">共 {{ total }} 条订单</span>
+        </div>
+      </template>
 
       <CsTable
         :wrap-lines="false"
@@ -371,8 +389,58 @@ function orderMethodLabel(row: Order) {
 </template>
 
 <style scoped lang="scss">
-.orders-filter-bar {
-  margin-block-end: var(--space-s-kll7oj, 12px);
+.orders-filter {
+  flex: 1 1 260px;
+  max-inline-size: 560px;
+  min-inline-size: 0;
+}
+
+:deep(.cs-toolbar) {
+  align-items: flex-start;
+}
+
+@media (max-width: $bp-tablet-max) {
+  :deep(.cs-toolbar-main) {
+    flex: 1 1 auto;
+    align-items: flex-start;
+  }
+
+  :deep(.cs-toolbar-actions:empty) {
+    display: none;
+  }
+
+  .orders-filter {
+    flex: 1 1 120px;
+    max-inline-size: none;
+  }
+
+  .orders-refresh-inline {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+    margin-block-start: 2px;
+  }
+}
+
+.orders-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-inline-size: 0;
+
+  .orders-list-title {
+    display: inline-flex;
+    flex: 0 0 auto;
+    min-inline-size: 0;
+  }
+}
+
+.orders-list-count {
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--color-text-body-secondary-66ygbb, #656871);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .orders-time-control {

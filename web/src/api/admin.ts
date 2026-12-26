@@ -1037,6 +1037,13 @@ export function deleteServerOutbound(serverId: number, outboundId: number) {
   return http.delete<ApiResp<{ deleted: number }>>(`/admin/servers/${serverId}/outbounds/${outboundId}`)
 }
 
+export function reorderServerOutbounds(serverId: number, ids: number[]) {
+  return http.put<ApiResp<{ ordered: number; default_outbound_tag: string }>>(
+    `/admin/servers/${serverId}/outbounds/order`,
+    { ids },
+  )
+}
+
 // ===== M2 节点路由规则（3x-ui routing） =====
 
 export interface RoutingRulePayload {

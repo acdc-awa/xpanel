@@ -463,6 +463,11 @@ async function waitRestart(id: number): Promise<{ ok: boolean; message?: string 
 
 <template>
   <CsPage :class="{ 'servers-page--action-bar': selectMode && isMobile }">
+    <!-- 续费提醒横幅（仅在未专门过滤待续费时提示） -->
+    <CsAlert v-if="expiringServers.length > 0 && statusFilter !== 'expiring'" type="warning">
+      续费提醒：共 <strong>{{ expiringServers.length }}</strong> 台服务器已到期或将在 7 天内到期，请注意及时前往 IDC 控制台续费。
+    </CsAlert>
+
     <CsToolbar>
       <CsInput
         v-model="keyword"
@@ -495,11 +500,6 @@ async function waitRestart(id: number): Promise<{ ok: boolean; message?: string 
         >新增服务器</CsButton>
       </template>
     </CsToolbar>
-
-    <!-- 续费提醒横幅（仅在未专门过滤待续费时提示） -->
-    <CsAlert v-if="expiringServers.length > 0 && statusFilter !== 'expiring'" type="warning">
-      续费提醒：共 <strong>{{ expiringServers.length }}</strong> 台服务器已到期或将在 7 天内到期，请注意及时前往 IDC 控制台续费。
-    </CsAlert>
 
     <CsContainer>
       <!-- 标题行：

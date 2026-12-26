@@ -436,12 +436,12 @@ func (d *Deps) AdminCreateServerOutbound(c *gin.Context) {
 	if req.Priority != nil {
 		priority = *req.Priority
 	} else {
-		// 默认追加到当前服务器规则末尾（顺序由页面拖拽维护）。
+		// 默认追加到当前服务器出站末尾（顺序由页面拖拽维护）。
 		var maxP int
 		var cnt int64
-		d.DB.Model(&models.ServerRoutingRule{}).Where("server_id = ?", id).Count(&cnt)
+		d.DB.Model(&models.ServerOutbound{}).Where("server_id = ?", id).Count(&cnt)
 		if cnt > 0 {
-			d.DB.Model(&models.ServerRoutingRule{}).Where("server_id = ?", id).
+			d.DB.Model(&models.ServerOutbound{}).Where("server_id = ?", id).
 				Select("COALESCE(MAX(priority), -1)").Scan(&maxP)
 			priority = maxP + 1
 		}
@@ -960,12 +960,12 @@ func (d *Deps) AdminCreateServerRoutingRule(c *gin.Context) {
 	if req.Priority != nil {
 		priority = *req.Priority
 	} else {
-		// 默认追加到当前服务器规则末尾（顺序由页面拖拽维护）。
+		// 默认追加到当前服务器出站末尾（顺序由页面拖拽维护）。
 		var maxP int
 		var cnt int64
-		d.DB.Model(&models.ServerRoutingRule{}).Where("server_id = ?", id).Count(&cnt)
+		d.DB.Model(&models.ServerOutbound{}).Where("server_id = ?", id).Count(&cnt)
 		if cnt > 0 {
-			d.DB.Model(&models.ServerRoutingRule{}).Where("server_id = ?", id).
+			d.DB.Model(&models.ServerOutbound{}).Where("server_id = ?", id).
 				Select("COALESCE(MAX(priority), -1)").Scan(&maxP)
 			priority = maxP + 1
 		}
@@ -1109,6 +1109,90 @@ func (d *Deps) AdminUpdateServerRoutingRule(c *gin.Context) {
 		}
 	}
 	util.OK(c, gin.H{"rule": rule})
+}
+
+// AdminReorderServerOutbounds PUT /api/v1/admin/servers/:id/outbounds/order
+// body: {"ids":[...]} —— 该服务器全部出站的完整顺序（数组下标即新 priority）。
+// 同步将新顺序中首个已启用出站的 tag 写入 servers.default_outbound_tag，确保 Xray
+// outbounds[0] 与页面列表顺序一致。
+func (d *Deps) AdminReorderServerOutbounds(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		util.BadRequest(c, "无效的服务器 ID")
+		return
+	}
+	var req struct {
+		IDs []uint64 `json:"ids" binding:"required,min=1,max=500"`
+	}
+	if !util.BindJSON(c, &req) {
+		return
+	}
+	EnsureDefaultServerOutbounds(d.DB, id)
+	d.ensureTunnelDerived(id)
+
+	var existing []models.ServerOutbound
+	if err := d.DB.Where("server_id = ?", id).Order("priority ASC, id ASC").Find(&existing).Error; err != nil {
+		util.ServerError(c, "查询出站规则失败")
+		return
+	}
+	allIDs := make([]uint64, 0, len(existing))
+	byID := make(map[uint64]models.ServerOutbound, len(existing))
+	orderChanged := false
+	for i, ob := range existing {
+		allIDs = append(allIDs, ob.ID)
+		byID[ob.ID] = ob
+		if i < len(req.IDs) && req.IDs[i] != ob.ID {
+			orderChanged = true
+		}
+	}
+	if !validOrder(req.IDs, allIDs) {
+		util.Fail(c, 400, "排序列表已过期（出站数量已变化），请刷新后重试")
+		return
+	}
+
+	newDefaultTag := ""
+	for _, obID := range req.IDs {
+		if ob := byID[obID]; ob.Enabled && ob.Tag != "" {
+			newDefaultTag = ob.Tag
+			break
+		}
+	}
+
+	defaultChanged := false
+	if err := d.DB.Transaction(func(tx *gorm.DB) error {
+		for i, obID := range req.IDs {
+			if err := tx.Model(&models.ServerOutbound{}).
+				Where("id = ? AND server_id = ?", obID, id).
+				UpdateColumn("priority", i).Error; err != nil {
+				return err
+			}
+		}
+		if newDefaultTag != "" {
+			var srv models.Server
+			if err := tx.Select("id", "default_outbound_tag").First(&srv, id).Error; err != nil {
+				return err
+			}
+			if srv.DefaultOutboundTag != newDefaultTag {
+				defaultChanged = true
+				if err := tx.Model(&models.Server{}).
+					Where("id = ?", id).
+					UpdateColumn("default_outbound_tag", newDefaultTag).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		util.ServerError(c, "保存排序失败")
+		return
+	}
+	if orderChanged || defaultChanged {
+		if err := d.enqueueConfig(id); err != nil {
+			pushFail(c, id, err)
+			return
+		}
+	}
+	util.OK(c, gin.H{"ordered": len(req.IDs), "default_outbound_tag": newDefaultTag})
 }
 
 // AdminReorderServerRoutingRules PUT /api/v1/admin/servers/:id/routing/order

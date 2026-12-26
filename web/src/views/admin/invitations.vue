@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { MQ, useMediaQuery } from '@/utils/media'
 import {
   CsButton,
   CsContainer,
   CsDatePicker,
   CsForm,
   CsFormItem,
+  CsHeader,
   CsInputNumber,
   CsModal,
   CsOption,
@@ -22,6 +24,7 @@ import { createInvitations, getInvitations, revokeInvitation, type Invitation } 
 import { errMsg } from '@/api/http'
 import { formatDateTimeMinute } from '@/utils/timezone'
 
+const isMobile = useMediaQuery(MQ.tablet)
 const list = ref<Invitation[]>([])
 const loading = ref(false)
 
@@ -216,7 +219,7 @@ function fmtTime(t: string | null) {
 <template>
   <CsPage>
     <CsToolbar>
-      <CsSelect v-model="statusFilter" placeholder="全部状态" clearable style="width: min(100%, 140px)">
+      <CsSelect v-model="statusFilter" placeholder="全部状态" clearable class="inv-status-select">
         <CsOption label="全部状态" value="" />
         <CsOption label="未使用" value="unused" />
         <CsOption label="已使用" value="used" />
@@ -224,13 +227,37 @@ function fmtTime(t: string | null) {
         <CsOption label="已禁用" value="disabled" />
       </CsSelect>
       <CsButton v-if="hasFilters" @click="resetFilters">重置</CsButton>
-      <CsButton icon-name="refresh" @click="load">刷新</CsButton>
+      <CsButton
+        v-if="isMobile"
+        class="inv-refresh-inline"
+        variant="icon"
+        icon-name="refresh"
+        aria-label="刷新"
+        @click="load"
+      />
+      <CsButton
+        v-if="isMobile"
+        class="inv-add-inline"
+        variant="primary"
+        icon-name="add-plus"
+        aria-label="生成邀请码"
+        @click="openGen"
+      />
       <template #actions>
-        <CsButton variant="primary" icon-name="add-plus" @click="openGen">生成邀请码</CsButton>
+        <template v-if="!isMobile">
+          <CsButton icon-name="refresh" @click="load">刷新</CsButton>
+          <CsButton variant="primary" icon-name="add-plus" @click="openGen">生成邀请码</CsButton>
+        </template>
       </template>
     </CsToolbar>
 
-    <CsContainer header="邀请码列表">
+    <CsContainer>
+      <template #header>
+        <div class="inv-list-head">
+          <span class="inv-list-title"><CsHeader variant="h2">邀请码列表</CsHeader></span>
+          <span class="inv-list-count">共 {{ list.length }} 个</span>
+        </div>
+      </template>
       <CsTable
         :wrap-lines="false"
         :items="paged"
@@ -393,6 +420,57 @@ function fmtTime(t: string | null) {
   flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
+  white-space: nowrap;
+}
+
+.inv-status-select {
+  inline-size: 160px;
+  min-inline-size: 0;
+}
+
+@media (max-width: $bp-tablet-max) {
+  :deep(.cs-toolbar-main) {
+    flex: 1 1 auto;
+  }
+
+  :deep(.cs-toolbar-actions:empty) {
+    display: none;
+  }
+
+  .inv-status-select {
+    flex: 1 1 120px;
+    inline-size: auto;
+  }
+
+  .inv-refresh-inline {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+  }
+
+  .inv-add-inline {
+    flex: 0 0 auto;
+  }
+}
+
+.inv-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-inline-size: 0;
+
+  .inv-list-title {
+    display: inline-flex;
+    flex: 0 0 auto;
+    min-inline-size: 0;
+  }
+}
+
+.inv-list-count {
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--color-text-body-secondary-66ygbb, #656871);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 

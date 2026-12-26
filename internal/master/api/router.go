@@ -199,6 +199,7 @@ func registerAPI(r *gin.Engine, d *Deps) {
 			admin.GET("/servers/:id/config-preview", d.AdminGetServerConfigPreview)
 			admin.GET("/servers/:id/outbounds", d.AdminGetServerOutbounds)
 			admin.POST("/servers/:id/outbounds", d.AdminCreateServerOutbound)
+			admin.PUT("/servers/:id/outbounds/order", d.AdminReorderServerOutbounds)
 			admin.PUT("/servers/:id/outbounds/:outbound_id", d.AdminUpdateServerOutbound)
 			admin.DELETE("/servers/:id/outbounds/:outbound_id", d.AdminDeleteServerOutbound)
 			admin.GET("/servers/:id/routing", d.AdminGetServerRoutingRules)

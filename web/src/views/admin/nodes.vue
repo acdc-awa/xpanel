@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
+import { MQ, useMediaQuery } from '@/utils/media'
 import {
   CsBadge,
   CsButton,
   CsContainer,
+  CsHeader,
   CsPage,
   CsPaginationBar,
   CsProgressRing,
@@ -42,6 +44,7 @@ import { isUdsListen } from '@/components/topology/model'
 
 const route = useRoute()
 const router = useRouter()
+const isMobile = useMediaQuery(MQ.tablet)
 
 // 入站页保留「全部服务器」语义：未选服务器时展示所有服务器的入站。
 const { servers, serverFilter, loadServers, syncServerQuery } = useServerScope({
@@ -591,28 +594,52 @@ function inboundTrafficTitle(row: InboundItem): string {
       <!-- ==================== Tab 1: 入站 (Inbounds) ==================== -->
       <div v-if="activeTab === 'inbounds'" class="nodes-tab-body">
         <CsToolbar>
-          <CsButton icon-name="refresh" @click="load">刷新</CsButton>
-          <TipIcon
-            content="在此为 Xray 服务器配置入站：VLESS / Hysteria 2 代理入站支持多源复用（同时承载用户与链式中继），Tunnel 入站用于端口转发与多级穿透。新增/编辑/停用后自动生成配置推送到服务器（离线保存，上线补推）。"
+          <CsPropertyFilter
+            v-model:query="inboundFilterQuery"
+            class="nodes-filter"
+            :filtering-properties="inboundFilterProperties"
+            :filtering-options="inboundFilterOptions"
+            filtering-placeholder="按服务器、协议、状态筛选，或搜索标签 / 备注 / 端口"
+            inline-tokens
+            @change="onInboundFilterChange"
+            @clear-all="resetInboundFilters"
+          />
+          <CsButton
+            v-if="isMobile"
+            class="nodes-refresh-inline"
+            variant="icon"
+            icon-name="refresh"
+            aria-label="刷新"
+            @click="load"
+          />
+          <CsButton
+            v-if="isMobile"
+            class="nodes-add-inline"
+            variant="primary"
+            icon-name="add-plus"
+            aria-label="新增入站"
+            @click="openCreate"
           />
           <template #actions>
-            <CsButton variant="primary" icon-name="add-plus" @click="openCreate">新增入站</CsButton>
+            <template v-if="!isMobile">
+              <CsButton icon-name="refresh" @click="load">刷新</CsButton>
+              <CsButton variant="primary" icon-name="add-plus" @click="openCreate">新增入站</CsButton>
+            </template>
           </template>
         </CsToolbar>
 
-        <CsContainer header="入站列表">
-          <div class="nodes-filter-bar">
-            <CsPropertyFilter
-              v-model:query="inboundFilterQuery"
-              :filtering-properties="inboundFilterProperties"
-              :filtering-options="inboundFilterOptions"
-              filtering-placeholder="按服务器、协议、状态筛选，或搜索标签 / 备注 / 端口"
-              :count-text="`共 ${filteredInbounds.length} 个入站`"
-              inline-tokens
-              @change="onInboundFilterChange"
-              @clear-all="resetInboundFilters"
-            />
-          </div>
+        <CsContainer>
+          <template #header>
+            <div class="nodes-list-head">
+              <span class="nodes-list-title">
+                <CsHeader variant="h2">入站列表</CsHeader>
+              </span>
+              <TipIcon
+                content="在此为 Xray 服务器配置入站：VLESS / Hysteria 2 代理入站支持多源复用（同时承载用户与链式中继），Tunnel 入站用于端口转发与多级穿透。新增/编辑/停用后自动生成配置推送到服务器（离线保存，上线补推）。"
+              />
+              <span class="nodes-list-count">共 {{ filteredInbounds.length }} 个入站</span>
+            </div>
+          </template>
           <CsTable
             :wrap-lines="false"
             track-by="id"
@@ -724,28 +751,52 @@ function inboundTrafficTitle(row: InboundItem): string {
       <!-- ==================== Tab 2: 用户接入点 (Access Points) ==================== -->
       <div v-else class="nodes-tab-body">
         <CsToolbar>
-          <CsButton icon-name="refresh" @click="loadAccessPoints">刷新</CsButton>
-          <TipIcon
-            content="接入点是用户订阅中实际看到的「节点」，通过白名单权限组控制哪些权限组可见。接入点可直接绑定入站，亦可在拓扑中参与链式转发中转。"
+          <CsPropertyFilter
+            v-model:query="apFilterQuery"
+            class="nodes-filter"
+            :filtering-properties="apFilterProperties"
+            :filtering-options="apFilterOptions"
+            filtering-placeholder="按权限组、状态筛选，或搜索名称 / 备注 / 目标"
+            inline-tokens
+            @change="onApFilterChange"
+            @clear-all="resetApFilters"
+          />
+          <CsButton
+            v-if="isMobile"
+            class="nodes-refresh-inline"
+            variant="icon"
+            icon-name="refresh"
+            aria-label="刷新"
+            @click="loadAccessPoints"
+          />
+          <CsButton
+            v-if="isMobile"
+            class="nodes-add-inline"
+            variant="primary"
+            icon-name="add-plus"
+            aria-label="新建接入点"
+            @click="openCreateAccessPoint"
           />
           <template #actions>
-            <CsButton variant="primary" icon-name="add-plus" @click="openCreateAccessPoint">新建接入点</CsButton>
+            <template v-if="!isMobile">
+              <CsButton icon-name="refresh" @click="loadAccessPoints">刷新</CsButton>
+              <CsButton variant="primary" icon-name="add-plus" @click="openCreateAccessPoint">新建接入点</CsButton>
+            </template>
           </template>
         </CsToolbar>
 
-        <CsContainer header="接入点分发列表">
-          <div class="nodes-filter-bar">
-            <CsPropertyFilter
-              v-model:query="apFilterQuery"
-              :filtering-properties="apFilterProperties"
-              :filtering-options="apFilterOptions"
-              filtering-placeholder="按权限组、状态筛选，或搜索名称 / 备注 / 目标"
-              :count-text="`共 ${filteredAccessPoints.length} 个接入点`"
-              inline-tokens
-              @change="onApFilterChange"
-              @clear-all="resetApFilters"
-            />
-          </div>
+        <CsContainer>
+          <template #header>
+            <div class="nodes-list-head">
+              <span class="nodes-list-title">
+                <CsHeader variant="h2">接入点分发列表</CsHeader>
+              </span>
+              <TipIcon
+                content="接入点是用户订阅中实际看到的「节点」，通过白名单权限组控制哪些权限组可见。接入点可直接绑定入站，亦可在拓扑中参与链式转发中转。"
+              />
+              <span class="nodes-list-count">共 {{ filteredAccessPoints.length }} 个接入点</span>
+            </div>
+          </template>
           <CsTable
             :wrap-lines="false"
             track-by="id"
@@ -1004,16 +1055,61 @@ function inboundTrafficTitle(row: InboundItem): string {
   gap: 4px;
 }
 
-.nodes-filter-bar {
-  margin-block-end: var(--space-s-kll7oj, 12px);
+.nodes-filter {
+  flex: 1 1 260px;
+  max-inline-size: 560px;
+  min-inline-size: 0;
+}
+
+:deep(.cs-toolbar) {
+  align-items: flex-start;
 }
 
 @media (max-width: $bp-tablet-max) {
-  :deep(.cs-toolbar-actions) {
-    display: flex;
-    flex-wrap: wrap;
-    inline-size: 100%;
-    gap: 6px;
+  :deep(.cs-toolbar-main) {
+    flex: 1 1 auto;
+    align-items: flex-start;
   }
+
+  :deep(.cs-toolbar-actions:empty) {
+    display: none;
+  }
+
+  .nodes-filter {
+    flex: 1 1 120px;
+    max-inline-size: none;
+  }
+
+  .nodes-refresh-inline {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+    margin-block-start: 2px;
+  }
+
+  .nodes-add-inline {
+    flex: 0 0 auto;
+  }
+}
+
+.nodes-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-inline-size: 0;
+
+  .nodes-list-title {
+    display: inline-flex;
+    flex: 0 0 auto;
+    min-inline-size: 0;
+  }
+}
+
+.nodes-list-count {
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--color-text-body-secondary-66ygbb, #656871);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 </style>

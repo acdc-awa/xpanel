@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { MQ, useMediaQuery } from '@/utils/media'
 import { toast } from '@acdc-awa/cloudscape-vue'
 import {
   CsBadge,
@@ -23,6 +24,7 @@ import {
 import { errMsg } from '@/api/http'
 
 const router = useRouter()
+const isMobile = useMediaQuery(MQ.tablet)
 
 const list = ref<PermissionGroup[]>([])
 const loading = ref(false)
@@ -110,9 +112,27 @@ function apCount(row: PermissionGroup): number {
 <template>
   <CsPage>
     <CsToolbar>
-      <CsButton icon-name="refresh" @click="load">刷新</CsButton>
+      <CsButton
+        v-if="isMobile"
+        class="pg-refresh-inline"
+        variant="icon"
+        icon-name="refresh"
+        aria-label="刷新"
+        @click="load"
+      />
+      <CsButton
+        v-if="isMobile"
+        class="pg-add-inline"
+        variant="primary"
+        icon-name="add-plus"
+        aria-label="新建权限组"
+        @click="openCreate"
+      />
       <template #actions>
-        <CsButton variant="primary" icon-name="add-plus" @click="openCreate">新建权限组</CsButton>
+        <template v-if="!isMobile">
+          <CsButton icon-name="refresh" @click="load">刷新</CsButton>
+          <CsButton variant="primary" icon-name="add-plus" @click="openCreate">新建权限组</CsButton>
+        </template>
       </template>
     </CsToolbar>
 
@@ -252,6 +272,25 @@ function apCount(row: PermissionGroup): number {
 
 .pg-empty {
   color: var(--color-text-body-secondary-66ygbb, #656871);
+}
+
+@media (max-width: $bp-tablet-max) {
+  :deep(.cs-toolbar-main) {
+    flex: 1 1 auto;
+  }
+
+  :deep(.cs-toolbar-actions:empty) {
+    display: none;
+  }
+
+  .pg-refresh-inline {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+  }
+
+  .pg-add-inline {
+    flex: 0 0 auto;
+  }
 }
 </style>
 

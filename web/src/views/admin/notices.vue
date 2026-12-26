@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { MQ, useMediaQuery } from '@/utils/media'
 import { toast } from '@acdc-awa/cloudscape-vue'
 import {
   CsBadge,
@@ -28,6 +29,7 @@ import { formatDateTimeMinute } from '@/utils/timezone'
 import HighlightText from '@/components/base/HighlightText.vue'
 
 const router = useRouter()
+const isMobile = useMediaQuery(MQ.tablet)
 
 const list = ref<NoticeItem[]>([])
 const alertList = ref<NoticeItem[]>([])
@@ -198,13 +200,32 @@ const sections = computed(() => [
         placeholder="搜索公告标题或内容..."
         clearable
         prefix-icon="search"
-        style="inline-size: min(100%, 240px)"
+        class="notice-search"
         @keyup.enter="load"
         @clear="load"
       />
-      <CsButton icon-name="refresh" :loading="loading" @click="load">刷新</CsButton>
+      <CsButton
+        v-if="isMobile"
+        class="notice-refresh-inline"
+        variant="icon"
+        icon-name="refresh"
+        :loading="loading"
+        aria-label="刷新"
+        @click="load"
+      />
+      <CsButton
+        v-if="isMobile"
+        class="notice-add-inline"
+        variant="primary"
+        icon-name="add-plus"
+        aria-label="新建公告"
+        @click="openCreate"
+      />
       <template #actions>
-        <CsButton variant="primary" icon-name="add-plus" @click="openCreate">新建公告</CsButton>
+        <template v-if="!isMobile">
+          <CsButton icon-name="refresh" :loading="loading" @click="load">刷新</CsButton>
+          <CsButton variant="primary" icon-name="add-plus" @click="openCreate">新建公告</CsButton>
+        </template>
       </template>
     </CsToolbar>
 
@@ -336,5 +357,39 @@ const sections = computed(() => [
 .notice-updated-cell {
   font-size: 13px;
   color: var(--color-text-body-secondary-66ygbb);
+}
+
+.notice-search {
+  flex: 1 1 200px;
+  max-inline-size: 280px;
+  min-inline-size: 0;
+}
+
+@media (max-width: $bp-tablet-max) {
+  :deep(.cs-toolbar-main) {
+    flex: 1 1 auto;
+  }
+
+  :deep(.cs-toolbar-actions:empty) {
+    display: none;
+  }
+
+  .notice-search {
+    flex: 1 1 120px;
+    max-inline-size: none;
+  }
+
+  .notice-search :deep(input) {
+    min-inline-size: 0;
+  }
+
+  .notice-refresh-inline {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+  }
+
+  .notice-add-inline {
+    flex: 0 0 auto;
+  }
 }
 </style>

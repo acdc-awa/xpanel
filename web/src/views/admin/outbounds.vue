@@ -5,10 +5,12 @@
 // 四层直通的派生出口由通道/入站生命周期自动维护，本页只读展示。
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { MQ, useMediaQuery } from '@/utils/media'
 import {
   CsBadge,
   CsButton,
   CsContainer,
+  CsHeader,
   CsInput,
   CsPage,
   CsPaginationBar,
@@ -20,10 +22,12 @@ import {
   toast,
   type BadgeColor,
   type TableColumn,
+  type TableReorderDetail,
 } from '@acdc-awa/cloudscape-vue'
 import { useServerInbounds, useServerScope } from '@/composables/useServerScope'
 import {
   getServerOutbounds,
+  reorderServerOutbounds,
   updateServerOutbound,
   type ServerOutbound,
 } from '@/api/admin'
@@ -34,6 +38,7 @@ import OutboundDrawer from './outbounds/OutboundDrawer.vue'
 
 const route = useRoute()
 const router = useRouter()
+const isMobile = useMediaQuery(MQ.tablet)
 
 const { servers, serverFilter, serverLoading, loadServers, syncServerQuery } = useServerScope()
 const { ownerTagOf, loadServerInbounds } = useServerInbounds(serverFilter)
@@ -47,7 +52,7 @@ const loading = ref(false)
 
 const keyword = ref('')
 const page = ref(1)
-const pageSize = ref(10)
+const pageSize = ref(50)
 
 type EffectiveOutbound = ServerOutbound & { ownerInboundTag?: string }
 
@@ -103,11 +108,54 @@ const emptyText = computed(() => {
 const outboundColumns: TableColumn[] = [
   { id: 'tag', header: '名称' },
   { id: 'protocol', header: '协议' },
-  { id: 'priority', header: '优先级' },
   { id: 'remark', header: '备注' },
   { id: 'status', header: '状态' },
   { id: 'actions', header: '操作', width: '1%' },
 ]
+
+// 首个已启用出站即 Xray outbounds[0]（默认兜底出口）。
+const defaultOutboundId = computed(() => displayOutbounds.value.find((o) => o.enabled)?.id ?? 0)
+
+// 筛选/搜索、加载中或存在多页截断时禁用拖拽，避免局部顺序写回全表。
+const reorderEnabled = computed(
+  () =>
+    Boolean(serverFilter.value) &&
+    !loading.value &&
+    !hasFilters.value &&
+    pagedOutbounds.value.length === outbounds.value.length &&
+    outbounds.value.length > 1,
+)
+
+const containerDescription = computed(() => {
+  const base = '按列表自上而下输出至 Xray，首个已启用出站作为默认兜底出口。'
+  if (hasFilters.value) return `${base} 清空搜索后可拖拽调整顺序。`
+  if (outbounds.value.length > pagedOutbounds.value.length) return `${base} 请将每页条数调至全部后拖拽调整顺序。`
+  return `${base} 拖拽首列可调整顺序。`
+})
+
+let outboundReorderSaving = false
+async function onOutboundReorder(detail: TableReorderDetail<EffectiveOutbound>) {
+  if (!serverFilter.value || outboundReorderSaving) return
+  const snapshot = [...outbounds.value]
+  const byId = new Map(snapshot.map((o) => [o.id, o]))
+  const orderedIds = detail.orderedKeys.map(Number)
+  const next = orderedIds.map((id) => byId.get(id)).filter((o): o is ServerOutbound => Boolean(o))
+  if (next.length !== snapshot.length) return
+  outbounds.value = next
+  outboundReorderSaving = true
+  try {
+    const { data } = await reorderServerOutbounds(serverFilter.value, orderedIds)
+    if (data.code !== 0) {
+      outbounds.value = snapshot
+      toast.error(data.message || '保存排序失败，已恢复原顺序')
+    }
+  } catch (err) {
+    outbounds.value = snapshot
+    toast.error(errMsg(err, '保存排序失败，已恢复原顺序'))
+  } finally {
+    outboundReorderSaving = false
+  }
+}
 
 async function loadOutbounds() {
   if (!serverFilter.value) {
@@ -257,15 +305,39 @@ onMounted(async () => {
         prefix-icon="search"
         class="filter-search"
       />
-      <CsButton icon-name="refresh" @click="refreshAll">刷新</CsButton>
+      <CsButton
+        v-if="isMobile"
+        class="outbound-refresh-inline"
+        variant="icon"
+        icon-name="refresh"
+        aria-label="刷新"
+        @click="refreshAll"
+      />
+      <CsButton
+        v-if="isMobile"
+        class="outbound-add-inline"
+        variant="primary"
+        icon-name="add-plus"
+        :disabled="!serverFilter"
+        aria-label="新增出站"
+        @click="openCreate"
+      />
       <template #actions>
-        <CsButton variant="primary" icon-name="add-plus" :disabled="!serverFilter" @click="openCreate">
-          新增出站
-        </CsButton>
+        <template v-if="!isMobile">
+          <CsButton icon-name="refresh" @click="refreshAll">刷新</CsButton>
+          <CsButton variant="primary" icon-name="add-plus" :disabled="!serverFilter" @click="openCreate">
+            新增出站
+          </CsButton>
+        </template>
       </template>
     </CsToolbar>
 
-    <CsContainer header="出站管理">
+    <CsContainer>
+      <template #header>
+        <CsHeader variant="h2" :description="containerDescription">
+          出站管理
+        </CsHeader>
+      </template>
       <CsTable
         :wrap-lines="false"
         track-by="id"
@@ -274,38 +346,39 @@ onMounted(async () => {
         :loading="loading"
         loading-text="加载中…"
         :empty-text="emptyText"
+        :draggable-rows="reorderEnabled"
+        drag-handle-label="拖拽调整出站顺序（首个已启用出站为默认兜底出口）"
+        aria-label="出站管理列表"
+        @reorder="onOutboundReorder"
       >
         <template #cell-tag="{ row }">
-          <button
-            v-if="!row.owner_inbound_id"
-            type="button"
-            class="name-link-btn cell-mono"
-            :class="{ 'is-muted': !row.enabled }"
-            title="点击编辑出站"
-            @click="openEdit(row)"
-          >
-            <HighlightText :text="row.tag" :keyword="keyword" />
-          </button>
-          <span
-            v-else
-            class="name-readonly cell-mono"
-            :class="{ 'is-muted': !row.enabled }"
-            :title="derivedTooltip(row)"
-          >
-            <HighlightText :text="row.tag" :keyword="keyword" />
-          </span>
+          <div class="tag-cell">
+            <button
+              v-if="!row.owner_inbound_id"
+              type="button"
+              class="name-link-btn cell-mono"
+              :class="{ 'is-muted': !row.enabled }"
+              title="点击编辑出站"
+              @click="openEdit(row)"
+            >
+              <HighlightText :text="row.tag" :keyword="keyword" />
+            </button>
+            <span
+              v-else
+              class="name-readonly cell-mono"
+              :class="{ 'is-muted': !row.enabled }"
+              :title="derivedTooltip(row)"
+            >
+              <HighlightText :text="row.tag" :keyword="keyword" />
+            </span>
+            <CsBadge v-if="row.id === defaultOutboundId" color="blue">默认出口</CsBadge>
+          </div>
         </template>
 
         <template #cell-protocol="{ row }">
           <CsBadge :color="protocolBadge(row).color">
             <HighlightText :text="protocolBadge(row).text" :keyword="keyword" />
           </CsBadge>
-        </template>
-
-        <template #cell-priority="{ row }">
-          <span class="cell-mono" :class="{ 'cell-muted': !row.enabled }">
-            {{ row.priority ?? 0 }}
-          </span>
         </template>
 
         <template #cell-remark="{ row }">
@@ -373,6 +446,13 @@ onMounted(async () => {
   width: 240px;
 }
 
+.tag-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
 .name-link-btn,
 .name-readonly {
   display: inline-block;
@@ -419,16 +499,36 @@ onMounted(async () => {
 }
 
 @media (max-width: $bp-tablet-max) {
-  .filter-select--server,
-  .filter-search {
+  :deep(.cs-toolbar-main) {
+    flex: 1 1 auto;
+  }
+
+  :deep(.cs-toolbar-actions:empty) {
+    display: none;
+  }
+
+  .filter-select--server {
+    flex: 1 1 100%;
     inline-size: 100%;
   }
 
-  :deep(.cs-toolbar-actions) {
-    display: flex;
-    flex-wrap: wrap;
-    inline-size: 100%;
-    gap: 6px;
+  .filter-search {
+    flex: 1 1 120px;
+    inline-size: auto;
+    min-inline-size: 0;
+  }
+
+  .filter-search :deep(input) {
+    min-inline-size: 0;
+  }
+
+  .outbound-refresh-inline {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+  }
+
+  .outbound-add-inline {
+    flex: 0 0 auto;
   }
 }
 </style>

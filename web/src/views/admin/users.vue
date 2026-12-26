@@ -7,6 +7,7 @@ import {
   CsButton,
   CsCheckbox,
   CsContainer,
+  CsHeader,
   CsPage,
   CsPaginationBar,
   CsProgressRing,
@@ -373,35 +374,59 @@ const tableColumns = computed<TableColumn[]>(() => {
 <template>
   <CsPage>
     <CsToolbar>
-      <CsButton icon-name="refresh" @click="load">刷新</CsButton>
+      <CsPropertyFilter
+        class="users-filter"
+        :query="filterQuery"
+        :filtering-properties="FILTERING_PROPERTIES"
+        :filtering-options="filteringOptions"
+        filtering-placeholder="按状态、套餐、权限组、角色筛选，或搜索邮箱 / UUID / 备注"
+        inline-tokens
+        @change="onQueryChange"
+      />
+      <CsButton
+        v-if="isMobile"
+        class="users-refresh-inline"
+        variant="icon"
+        icon-name="refresh"
+        aria-label="刷新"
+        @click="load"
+      />
+      <CsButton
+        v-if="isMobile"
+        class="users-add-inline"
+        variant="primary"
+        icon-name="add-plus"
+        aria-label="新增用户"
+        @click="openCreate"
+      />
       <template #actions>
-        <template v-if="!selectMode">
-          <CsButton icon-name="check" @click="enterSelectMode">批量操作</CsButton>
-          <CsButton icon-name="download" @click="exportCSV">导出 CSV</CsButton>
+        <template v-if="!isMobile">
+          <CsButton icon-name="refresh" @click="load">刷新</CsButton>
           <CsButton variant="primary" icon-name="add-plus" @click="openCreate">新增用户</CsButton>
-        </template>
-        <template v-else>
-          <span class="select-count">已选 {{ selected.length }} 项</span>
-          <CsButton :loading="batchBusy" :disabled="selected.length === 0" @click="batchToggle(0)">批量封禁</CsButton>
-          <CsButton :loading="batchBusy" :disabled="selected.length === 0" @click="batchToggle(1)">批量启用</CsButton>
-          <CsButton icon-name="download" :disabled="selected.length === 0" @click="exportCSV">导出所选</CsButton>
-          <CsButton @click="exitSelectMode">退出多选</CsButton>
         </template>
       </template>
     </CsToolbar>
 
-    <CsContainer header="用户列表">
-      <div class="users-filter-bar">
-        <CsPropertyFilter
-          :query="filterQuery"
-          :filtering-properties="FILTERING_PROPERTIES"
-          :filtering-options="filteringOptions"
-          :count-text="`共 ${total} 位用户`"
-          filtering-placeholder="按状态、套餐、权限组、角色筛选，或直接搜索邮箱 / UUID / 备注"
-          inline-tokens
-          @change="onQueryChange"
-        />
-      </div>
+    <CsContainer>
+      <template #header>
+        <div class="users-list-head">
+          <span class="users-list-title"><CsHeader variant="h2">用户列表</CsHeader></span>
+          <CsButton
+            :variant="selectMode ? 'primary' : 'normal'"
+            icon-name="check"
+            @click="selectMode ? exitSelectMode() : enterSelectMode()"
+          >{{ selectMode ? '取消多选' : '多选' }}</CsButton>
+          <span v-if="selectMode" class="select-count">已选 {{ selected.length }} 项</span>
+          <div class="users-list-tools">
+            <span v-if="!selectMode" class="users-list-count">共 {{ total }} 位用户</span>
+            <template v-else>
+              <CsButton :loading="batchBusy" :disabled="selected.length === 0" @click="batchToggle(0)">批量封禁</CsButton>
+              <CsButton :loading="batchBusy" :disabled="selected.length === 0" @click="batchToggle(1)">批量启用</CsButton>
+              <CsButton icon-name="download" :disabled="selected.length === 0" @click="exportCSV">导出所选</CsButton>
+            </template>
+          </div>
+        </div>
+      </template>
 
       <CsTable
         :wrap-lines="false"
@@ -536,15 +561,79 @@ const tableColumns = computed<TableColumn[]>(() => {
 
 <style scoped lang="scss">
 /* ================= 用户表格与工具栏 ================= */
-.users-filter-bar {
-  margin-block-end: var(--space-s-kll7oj, 12px);
+.users-filter {
+  flex: 1 1 260px;
+  max-inline-size: 560px;
+  min-inline-size: 0;
+}
+
+/* 含 inline-tokens 筛选栏换行时，右侧按钮顶对齐不乱跳 */
+:deep(.cs-toolbar) {
+  align-items: flex-start;
+}
+
+@media (max-width: $bp-tablet-max) {
+  :deep(.cs-toolbar-main) {
+    flex: 1 1 auto;
+    align-items: flex-start;
+  }
+
+  :deep(.cs-toolbar-actions:empty) {
+    display: none;
+  }
+
+  .users-filter {
+    flex: 1 1 120px;
+    max-inline-size: none;
+  }
+
+  .users-refresh-inline {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+    margin-block-start: 2px;
+  }
+
+  .users-add-inline {
+    flex: 0 0 auto;
+  }
+}
+
+.users-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-inline-size: 0;
+
+  .users-list-title {
+    display: inline-flex;
+    flex: 0 0 auto;
+    min-inline-size: 0;
+  }
+}
+
+.users-list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+  min-inline-size: 0;
+}
+
+.users-list-count {
+  font-size: 13px;
+  color: var(--color-text-body-secondary-66ygbb, #656871);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .select-count {
   font-size: 13px;
   font-weight: 600;
-  color: var(--color-text-body-secondary-66ygbb, #656871);
-  margin-inline-end: 4px;
+  color: var(--color-text-link-default-qabnuk, #0972d3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .user-cell {
@@ -627,20 +716,5 @@ const tableColumns = computed<TableColumn[]>(() => {
 .balance-cell {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-}
-
-@media (max-width: $bp-tablet-max) {
-  .cs-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-xs-m9b7jf, 8px);
-  }
-
-  :deep(.cs-toolbar-actions) {
-    display: flex;
-    flex-wrap: wrap;
-    inline-size: 100%;
-    gap: 6px;
-  }
 }
 </style>

@@ -2,6 +2,7 @@
 import { formatMoney } from '@/utils/format'
 import { formatDateTimeMinute } from '@/utils/timezone'
 import { computed, onMounted, reactive, ref } from 'vue'
+import { MQ, useMediaQuery } from '@/utils/media'
 import {
   CsAlert,
   CsButton,
@@ -9,6 +10,7 @@ import {
   CsDatePicker,
   CsForm,
   CsFormItem,
+  CsHeader,
   CsInput,
   CsInputNumber,
   CsModal,
@@ -34,6 +36,7 @@ import { errMsg } from '@/api/http'
 import HighlightText from '@/components/base/HighlightText.vue'
 import type { GiftCard } from '@/api/types'
 
+const isMobile = useMediaQuery(MQ.tablet)
 const list = ref<GiftCard[]>([])
 const total = ref(0)
 const loading = ref(false)
@@ -284,26 +287,48 @@ function isMutedRow(row: GiftCard) {
 <template>
   <CsPage>
     <CsToolbar>
-      <CsButton icon-name="refresh" @click="load">刷新</CsButton>
+      <CsPropertyFilter
+        v-model:query="filterQuery"
+        class="gift-cards-filter"
+        :filtering-properties="filterProperties"
+        :filtering-options="filterOptions"
+        filtering-placeholder="按状态、批次名称、兑换用户筛选，或搜索卡密 / 批次名称"
+        inline-tokens
+        @change="onFilterChange"
+        @clear-all="resetFilters"
+      />
+      <CsButton
+        v-if="isMobile"
+        class="gc-refresh-inline"
+        variant="icon"
+        icon-name="refresh"
+        aria-label="刷新"
+        @click="load"
+      />
+      <CsButton
+        v-if="isMobile"
+        class="gc-add-inline"
+        variant="primary"
+        icon-name="add-plus"
+        aria-label="批量生成礼品卡"
+        @click="openCreate"
+      />
       <template #actions>
-        <CsButton variant="primary" icon-name="add-plus" @click="openCreate">批量生成礼品卡</CsButton>
+        <template v-if="!isMobile">
+          <CsButton icon-name="refresh" @click="load">刷新</CsButton>
+          <CsButton variant="primary" icon-name="add-plus" @click="openCreate">批量生成礼品卡</CsButton>
+        </template>
       </template>
     </CsToolbar>
 
     <!-- 数据表格 -->
-    <CsContainer header="卡密列表">
-      <div class="gift-cards-filter-bar">
-        <CsPropertyFilter
-          v-model:query="filterQuery"
-          :filtering-properties="filterProperties"
-          :filtering-options="filterOptions"
-          filtering-placeholder="按状态、批次名称、兑换用户筛选，或搜索卡密 / 批次名称"
-          :count-text="`共 ${total} 张`"
-          inline-tokens
-          @change="onFilterChange"
-          @clear-all="resetFilters"
-        />
-      </div>
+    <CsContainer>
+      <template #header>
+        <div class="gc-list-head">
+          <span class="gc-list-title"><CsHeader variant="h2">卡密列表</CsHeader></span>
+          <span class="gc-list-count">共 {{ total }} 张</span>
+        </div>
+      </template>
       <CsTable
         :wrap-lines="false"
         :items="list"
@@ -440,8 +465,62 @@ function isMutedRow(row: GiftCard) {
 </template>
 
 <style scoped lang="scss">
-.gift-cards-filter-bar {
-  margin-block-end: var(--space-s-kll7oj, 12px);
+.gift-cards-filter {
+  flex: 1 1 260px;
+  max-inline-size: 560px;
+  min-inline-size: 0;
+}
+
+:deep(.cs-toolbar) {
+  align-items: flex-start;
+}
+
+@media (max-width: $bp-tablet-max) {
+  :deep(.cs-toolbar-main) {
+    flex: 1 1 auto;
+    align-items: flex-start;
+  }
+
+  :deep(.cs-toolbar-actions:empty) {
+    display: none;
+  }
+
+  .gift-cards-filter {
+    flex: 1 1 120px;
+    max-inline-size: none;
+  }
+
+  .gc-refresh-inline {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+    margin-block-start: 2px;
+  }
+
+  .gc-add-inline {
+    flex: 0 0 auto;
+  }
+}
+
+.gc-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-inline-size: 0;
+
+  .gc-list-title {
+    display: inline-flex;
+    flex: 0 0 auto;
+    min-inline-size: 0;
+  }
+}
+
+.gc-list-count {
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--color-text-body-secondary-66ygbb, #656871);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .cell-muted {

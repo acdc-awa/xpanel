@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { MQ, useMediaQuery } from '@/utils/media'
 import {
   CsAlert,
   CsBadge,
@@ -15,6 +16,7 @@ import {
   CsPropertyFilter,
   CsSpaceBetween,
   CsTable,
+  CsToolbar,
   toast,
   type PropertyFilterOption,
   type PropertyFilterProperty,
@@ -26,6 +28,7 @@ import { formatDate } from '@/utils/format'
 import HighlightText from '@/components/base/HighlightText.vue'
 import MediaProcessModal from './media/MediaProcessModal.vue'
 
+const isMobile = useMediaQuery(MQ.tablet)
 const loading = ref(false)
 const uploading = ref(false)
 const deleting = ref(false)
@@ -321,23 +324,34 @@ onBeforeUnmount(() => {
     </CsContainer>
 
     <!-- 已上传图片列表 -->
+    <CsToolbar>
+      <CsPropertyFilter
+        v-model:query="filterQuery"
+        class="media-filter"
+        :filtering-properties="filterProperties"
+        :filtering-options="filterOptions"
+        filtering-placeholder="按格式筛选，或搜索名称或路径"
+        inline-tokens
+      />
+      <CsButton
+        v-if="isMobile"
+        class="media-refresh-inline"
+        variant="icon"
+        icon-name="refresh"
+        aria-label="刷新"
+        @click="fetchMedia"
+      />
+      <template #actions>
+        <CsButton v-if="!isMobile" icon-name="refresh" @click="fetchMedia">刷新</CsButton>
+      </template>
+    </CsToolbar>
+
     <CsContainer>
       <template #header>
         <CsHeader variant="h2" :counter="`(${filteredItems.length})`">
           已上传图片
         </CsHeader>
       </template>
-
-      <div class="media-filter-bar">
-        <CsPropertyFilter
-          v-model:query="filterQuery"
-          :filtering-properties="filterProperties"
-          :filtering-options="filterOptions"
-          filtering-placeholder="按格式筛选，或搜索名称或路径"
-          :count-text="`共 ${filteredItems.length} 张`"
-          inline-tokens
-        />
-      </div>
 
       <CsEmpty
         v-if="!loading && filteredItems.length === 0"
@@ -573,8 +587,36 @@ onBeforeUnmount(() => {
   color: var(--color-text-body-secondary-66ygbb);
 }
 
-.media-filter-bar {
-  margin-block-end: var(--space-s-kll7oj, 12px);
+.media-filter {
+  flex: 1 1 260px;
+  max-inline-size: 560px;
+  min-inline-size: 0;
+}
+
+:deep(.cs-toolbar) {
+  align-items: flex-start;
+}
+
+@media (max-width: $bp-tablet-max) {
+  :deep(.cs-toolbar-main) {
+    flex: 1 1 auto;
+    align-items: flex-start;
+  }
+
+  :deep(.cs-toolbar-actions:empty) {
+    display: none;
+  }
+
+  .media-filter {
+    flex: 1 1 120px;
+    max-inline-size: none;
+  }
+
+  .media-refresh-inline {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+    margin-block-start: 2px;
+  }
 }
 
 .table-thumb-btn {

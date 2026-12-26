@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { MQ, useMediaQuery } from '@/utils/media'
 import {
   CsBadge,
   CsButton,
+  CsButtonDropdown,
   CsCardFact,
   CsCardFacts,
   CsConfirmDialog,
@@ -11,6 +13,7 @@ import {
   CsEmpty,
   CsForm,
   CsFormItem,
+  CsHeader,
   CsIconButton,
   CsInput,
   CsInputNumber,
@@ -24,6 +27,7 @@ import {
   CsToolbar,
   CsTooltip,
   toast,
+  type ButtonDropdownItem,
   type TableColumn,
 } from '@acdc-awa/cloudscape-vue'
 import TipIcon from '@/components/base/TipIcon.vue'
@@ -46,6 +50,27 @@ import {
 import { errMsg } from '@/api/http'
 
 const activeTab = ref('server')
+const isMobile = useMediaQuery(MQ.tablet)
+
+const certCreateItems: ButtonDropdownItem[] = [
+  { id: 'issue', text: '基于 CA 签发', iconName: 'security' },
+  { id: 'self-signed', text: '生成自签', iconName: 'lock-private' },
+  { id: 'upload', text: '上传外部证书', iconName: 'upload' },
+]
+function onCertCreateAction(id: string | number) {
+  if (id === 'issue') openIssue()
+  else if (id === 'self-signed') openSelfSigned()
+  else if (id === 'upload') openUploadCert()
+}
+
+const caCreateItems: ButtonDropdownItem[] = [
+  { id: 'generate', text: '生成新根 CA', iconName: 'add-plus' },
+  { id: 'import', text: '导入外部 CA', iconName: 'file-open' },
+]
+function onCACreateAction(id: string | number) {
+  if (id === 'generate') openGenerateCA()
+  else if (id === 'import') openImportCA()
+}
 const certTabs = [
   { id: 'server', label: 'TLS 服务端证书' },
   { id: 'ca', label: 'CA 根证书体系' },
@@ -695,20 +720,52 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
             type="search"
             placeholder="搜索域名 / SAN / 备注 / 颁发者"
             clearable
+            prefix-icon="search"
             class="cert-search"
           />
-          <CsButton icon-name="refresh" @click="loadCerts">刷新</CsButton>
-          <TipIcon
-            content="服务端证书由主控推送到引用服务器落盘（/etc/xray/certs/），xray 每小时热重载；支持通配符证书、CA 签发完整链、多算法自签与外部导入。"
+          <CsButton
+            v-if="isMobile"
+            class="cert-refresh-inline"
+            variant="icon"
+            icon-name="refresh"
+            aria-label="刷新"
+            @click="loadCerts"
+          />
+          <CsButtonDropdown
+            v-if="isMobile"
+            class="cert-add-inline"
+            icon-only
+            variant="primary"
+            icon-name="add-plus"
+            aria-label="新增证书"
+            align="right"
+            :items="certCreateItems"
+            @select="onCertCreateAction"
           />
           <template #actions>
-            <CsButton variant="primary" icon-name="security" @click="openIssue()">基于 CA 签发</CsButton>
-            <CsButton icon-name="lock-private" @click="openSelfSigned">生成自签</CsButton>
-            <CsButton icon-name="upload" @click="openUploadCert">上传外部证书</CsButton>
+            <template v-if="!isMobile">
+              <CsButton icon-name="refresh" @click="loadCerts">刷新</CsButton>
+              <CsButtonDropdown
+                variant="primary"
+                text="新增证书"
+                align="right"
+                :items="certCreateItems"
+                @select="onCertCreateAction"
+              />
+            </template>
           </template>
         </CsToolbar>
 
-        <CsContainer :header="`TLS 服务端证书（${filteredCerts.length}）`">
+        <CsContainer>
+          <template #header>
+            <div class="cert-list-head">
+              <span class="cert-list-title"><CsHeader variant="h2">TLS 服务端证书</CsHeader></span>
+              <TipIcon
+                content="服务端证书由主控推送到引用服务器落盘（/etc/xray/certs/），xray 每小时热重载；支持通配符证书、CA 签发完整链、多算法自签与外部导入。"
+              />
+              <span class="cert-list-count">共 {{ filteredCerts.length }} 份</span>
+            </div>
+          </template>
           <div v-if="certLoading" class="cert-loading">
             <CsSpinner size="large" />
           </div>
@@ -799,19 +856,52 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
             type="search"
             placeholder="搜索 CA 名称 / CN / 组织 / 备注"
             clearable
+            prefix-icon="search"
             class="cert-search"
           />
-          <CsButton icon-name="refresh" @click="loadCAs">刷新</CsButton>
-          <TipIcon
-            content="完整 CA（含私钥）可签发服务端 TLS 证书；纯公钥 CA 仅用于服务器出站 TLS 验签。"
+          <CsButton
+            v-if="isMobile"
+            class="cert-refresh-inline"
+            variant="icon"
+            icon-name="refresh"
+            aria-label="刷新"
+            @click="loadCAs"
+          />
+          <CsButtonDropdown
+            v-if="isMobile"
+            class="cert-add-inline"
+            icon-only
+            variant="primary"
+            icon-name="add-plus"
+            aria-label="新增 CA"
+            align="right"
+            :items="caCreateItems"
+            @select="onCACreateAction"
           />
           <template #actions>
-            <CsButton variant="primary" icon-name="add-plus" @click="openGenerateCA">生成新根 CA</CsButton>
-            <CsButton icon-name="file-open" @click="openImportCA">导入外部 CA</CsButton>
+            <template v-if="!isMobile">
+              <CsButton icon-name="refresh" @click="loadCAs">刷新</CsButton>
+              <CsButtonDropdown
+                variant="primary"
+                text="新增 CA"
+                align="right"
+                :items="caCreateItems"
+                @select="onCACreateAction"
+              />
+            </template>
           </template>
         </CsToolbar>
 
-        <CsContainer :header="`托管 CA 根证书（${filteredCAs.length}）`">
+        <CsContainer>
+          <template #header>
+            <div class="cert-list-head">
+              <span class="cert-list-title"><CsHeader variant="h2">托管 CA 根证书</CsHeader></span>
+              <TipIcon
+                content="完整 CA（含私钥）可签发服务端 TLS 证书；纯公钥 CA 仅用于服务器出站 TLS 验签。"
+              />
+              <span class="cert-list-count">共 {{ filteredCAs.length }} 份</span>
+            </div>
+          </template>
           <div v-if="caLoading" class="cert-loading">
             <CsSpinner size="large" />
           </div>
@@ -1392,7 +1482,59 @@ function expireBadge(notAfter: string): { color: ExpireColor; text: string } {
 }
 
 .cert-search {
-  width: 260px;
+  flex: 1 1 200px;
+  max-inline-size: 280px;
+  min-inline-size: 0;
+}
+
+@media (max-width: $bp-tablet-max) {
+  :deep(.cs-toolbar-main) {
+    flex: 1 1 auto;
+  }
+
+  :deep(.cs-toolbar-actions:empty) {
+    display: none;
+  }
+
+  .cert-search {
+    flex: 1 1 120px;
+    max-inline-size: none;
+  }
+
+  .cert-search :deep(input) {
+    min-inline-size: 0;
+  }
+
+  .cert-refresh-inline {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+  }
+
+  .cert-add-inline {
+    flex: 0 0 auto;
+  }
+}
+
+.cert-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-inline-size: 0;
+
+  .cert-list-title {
+    display: inline-flex;
+    flex: 0 0 auto;
+    min-inline-size: 0;
+  }
+}
+
+.cert-list-count {
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--color-text-body-secondary-66ygbb, #656871);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .cert-loading {

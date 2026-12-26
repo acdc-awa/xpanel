@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { MQ, useMediaQuery } from '@/utils/media'
 import {
   CsButton,
   CsContainer,
   CsDateRangePicker,
+  CsHeader,
   CsModal,
   CsPage,
   CsPaginationBar,
@@ -29,6 +31,7 @@ import { errMsg } from '@/api/http'
 import { toast } from '@acdc-awa/cloudscape-vue'
 import HighlightText from '@/components/base/HighlightText.vue'
 
+const isMobile = useMediaQuery(MQ.tablet)
 const list = ref<AuditLog[]>([])
 const total = ref(0)
 const loading = ref(false)
@@ -443,36 +446,58 @@ const operatorKeywords = computed(() => {
 <template>
   <CsPage>
     <CsToolbar>
-      <CsButton icon-name="refresh" @click="refresh">刷新</CsButton>
+      <CsPropertyFilter
+        v-model:query="filterQuery"
+        class="audit-filter"
+        :filtering-properties="filteringProperties"
+        :filtering-options="filteringOptions"
+        filtering-placeholder="按分类、操作人、目标类型、时间范围筛选，或搜索关键词"
+        inline-tokens
+        @change="onFilterChange"
+        @clear-all="resetFilters"
+      >
+        <template #custom-control="{ property, apply }">
+          <CsDateRangePicker
+            v-if="property.key === 'time_range'"
+            v-model="draftTimeRange"
+            show-time
+            placeholder="点击选择起止时间（支持快捷预设）"
+            style="width: 100%"
+            @change="(val) => onTimeRangePicked(val, apply)"
+          />
+        </template>
+      </CsPropertyFilter>
+      <CsButton
+        v-if="isMobile"
+        class="audit-refresh-inline"
+        variant="icon"
+        icon-name="refresh"
+        aria-label="刷新"
+        @click="refresh"
+      />
+      <CsButton
+        v-if="isMobile"
+        class="audit-export-inline"
+        icon-name="download"
+        :loading="exporting"
+        aria-label="导出"
+        @click="doExport"
+      />
       <template #actions>
-        <CsButton icon-name="download" :loading="exporting" @click="doExport">导出</CsButton>
+        <template v-if="!isMobile">
+          <CsButton icon-name="refresh" @click="refresh">刷新</CsButton>
+          <CsButton icon-name="download" :loading="exporting" @click="doExport">导出</CsButton>
+        </template>
       </template>
     </CsToolbar>
 
-    <CsContainer header="系统审计日志">
-      <div class="audit-filter-bar">
-        <CsPropertyFilter
-          v-model:query="filterQuery"
-          :filtering-properties="filteringProperties"
-          :filtering-options="filteringOptions"
-          filtering-placeholder="按属性（分类、操作人、目标类型、时间范围、结果等）或关键词筛选"
-          :count-text="countText"
-          inline-tokens
-          @change="onFilterChange"
-          @clear-all="resetFilters"
-        >
-          <template #custom-control="{ property, apply }">
-            <CsDateRangePicker
-              v-if="property.key === 'time_range'"
-              v-model="draftTimeRange"
-              show-time
-              placeholder="点击选择起止时间（支持快捷预设）"
-              style="width: 100%"
-              @change="(val) => onTimeRangePicked(val, apply)"
-            />
-          </template>
-        </CsPropertyFilter>
-      </div>
+    <CsContainer>
+      <template #header>
+        <div class="audit-list-head">
+          <span class="audit-list-title"><CsHeader variant="h2">系统审计日志</CsHeader></span>
+          <span v-if="countText" class="audit-list-count">{{ countText }}</span>
+        </div>
+      </template>
 
       <CsTable
         :wrap-lines="false"
@@ -601,8 +626,62 @@ const operatorKeywords = computed(() => {
 </template>
 
 <style scoped lang="scss">
-.audit-filter-bar {
-  margin-block-end: 14px;
+.audit-filter {
+  flex: 1 1 260px;
+  max-inline-size: 560px;
+  min-inline-size: 0;
+}
+
+:deep(.cs-toolbar) {
+  align-items: flex-start;
+}
+
+@media (max-width: $bp-tablet-max) {
+  :deep(.cs-toolbar-main) {
+    flex: 1 1 auto;
+    align-items: flex-start;
+  }
+
+  :deep(.cs-toolbar-actions:empty) {
+    display: none;
+  }
+
+  .audit-filter {
+    flex: 1 1 120px;
+    max-inline-size: none;
+  }
+
+  .audit-refresh-inline {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+    margin-block-start: 2px;
+  }
+
+  .audit-export-inline {
+    flex: 0 0 auto;
+  }
+}
+
+.audit-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-inline-size: 0;
+
+  .audit-list-title {
+    display: inline-flex;
+    flex: 0 0 auto;
+    min-inline-size: 0;
+  }
+}
+
+.audit-list-count {
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--color-text-body-secondary-66ygbb, #656871);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .audit-target-btn {
