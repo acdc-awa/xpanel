@@ -169,11 +169,11 @@ const columns = computed<TableColumn[]>(() => {
     cols.push({ id: 'select', width: 38, align: 'center' })
   }
   cols.push(
-    { id: 'server', header: '服务器', minWidth: 180 },
-    { id: 'status', header: '状态', minWidth: 110 },
-    { id: 'traffic', header: '周期流量', minWidth: 150 },
-    { id: 'asset', header: '到期/资产', minWidth: 110 },
-    { id: 'inbounds', header: '入站数', width: 72 },
+    { id: 'server', header: '服务器', minWidth: 150 },
+    { id: 'status', header: '状态', minWidth: 80 },
+    { id: 'traffic', header: '周期流量', minWidth: 140 },
+    { id: 'asset', header: '到期/资产', minWidth: 104 },
+    { id: 'inbounds', header: '入站数', width: 68 },
     { id: 'actions', header: '操作', width: 176 },
   )
   return cols

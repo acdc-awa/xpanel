@@ -336,7 +336,7 @@ const contentMaxWidth = computed<number | 'full'>(() => {
 })
 
 // 顶栏已全尺寸固定为 56px（外加 1px 底边共 57px）；仍保留 ResizeObserver
-// 同步实际渲染高度，以兼容浏览器缩放下的像素取整并避免应用栏之间露出缝隙。
+// 同步实际渲染高度（向下取整，避免高分屏/缩放下 1px 边框取整导致 toolbar 被推下露缝）。
 // 工具栏已内建于 CsAppLayout，此处只传 topbarHeight（内置 toolbar 自行测量）。
 const topbarRef = ref<ComponentPublicInstance | null>(null)
 const topbarHeight = ref(57)
@@ -344,7 +344,8 @@ let topbarObserver: ResizeObserver | null = null
 
 function syncTopbarHeight() {
   const el = topbarRef.value?.$el as HTMLElement | undefined
-  const height = el?.offsetHeight ?? 0
+  if (!el) return
+  const height = Math.floor(el.getBoundingClientRect().height)
   if (height > 0) topbarHeight.value = height
 }
 

@@ -5,7 +5,6 @@ import { useRouter } from 'vue-router'
 import {
   CsAlert,
   CsButton,
-  CsCardGrid,
   CsContainer,
   CsDrawer,
   CsEmpty,
@@ -19,7 +18,6 @@ import {
   messageBox,
   type SegmentedOption,
 } from '@acdc-awa/cloudscape-vue'
-import ServerCard from './servers/ServerCard.vue'
 import ServerTable from './servers/ServerTable.vue'
 import BatchActionModal, {
   type BatchActionItem,
@@ -39,7 +37,6 @@ import {
   type ServerItem,
 } from '@/api/admin'
 import { errMsg } from '@/api/http'
-import { useCardDragSort } from '@/composables/useCardDragSort'
 import { compareVersion } from '@/utils/version'
 import { getExpiryStatus } from '@/utils/vps'
 
@@ -294,9 +291,8 @@ function tooMany(): boolean {
 // ---- 排序（拖拽）----
 // 唯一写入点：拖完一次性提交全量顺序，dashboard 的服务器监测按同一个 sort_order 取数。
 // 筛选/搜索/多选时禁用——那几种状态下「插到哪」没有确定语义。
-const desktopReorderEnabled = computed(
+const tableReorderEnabled = computed(
   () =>
-    !isMobile.value &&
     !selectMode.value &&
     !keyword.value.trim() &&
     statusFilter.value === 'all' &&
@@ -325,27 +321,6 @@ async function onTableReorder(orderedIds: number[]) {
     serverReorderSaving = false
   }
 }
-
-const mobileReorderEnabled = computed(
-  () =>
-    isMobile.value &&
-    !selectMode.value &&
-    !keyword.value.trim() &&
-    statusFilter.value === 'all' &&
-    !filterExpiring.value,
-)
-const {
-  canReorder: canCardReorder,
-  onDragStart,
-  onDragOver,
-  onDrop,
-  onDragEnd,
-} = useCardDragSort({
-  list,
-  idOf: (s) => s.id,
-  enabled: mobileReorderEnabled,
-  persist: reorderServers,
-})
 
 // ---- 批量动作 ----
 const batchVisible = ref(false)
@@ -571,13 +546,13 @@ async function waitRestart(id: number): Promise<{ ok: boolean; message?: string 
       />
 
       <ServerTable
-        v-else-if="!isMobile"
+        v-else
         :servers="filtered"
         :selected-ids="selectedIds"
         :select-mode="selectMode"
         :all-selected="allSelected"
         :indeterminate="indeterminate"
-        :can-reorder="desktopReorderEnabled"
+        :can-reorder="tableReorderEnabled"
         :latest-agent-version="latestAgentVersion"
         :latest-xray-version="latestXrayVersion"
         :inbound-count-map="inboundCountMap"
@@ -590,31 +565,6 @@ async function waitRestart(id: number): Promise<{ ok: boolean; message?: string 
         @copy-text="copyText"
         @reorder="onTableReorder"
       />
-
-      <CsCardGrid
-        v-else
-        :min-width="320"
-        @dragstart="onDragStart"
-        @dragover="onDragOver"
-        @drop="onDrop"
-        @dragend="onDragEnd"
-      >
-        <ServerCard
-          v-for="row in filtered"
-          :key="row.id"
-          :server="row"
-          :selected="selectedIds.includes(row.id)"
-          :select-mode="selectMode"
-          :can-reorder="canCardReorder"
-          :latest-agent-version="latestAgentVersion"
-          :latest-xray-version="latestXrayVersion"
-          @toggle-select="toggleSelect(row.id, !selectedIds.includes(row.id))"
-          @open-settings="openSettings(row)"
-          @restart="restartXray(row)"
-          @metrics="openMetrics(row)"
-          @copy-text="copyText"
-        />
-      </CsCardGrid>
     </CsContainer>
 
     <!-- 批量动作进度（Agent 升级 / Xray 升级 / Xray 重启共用） -->

@@ -12,12 +12,14 @@ const props = withDefaults(
     badge?: string | number
     noPadding?: boolean
     fitContent?: boolean
+    fillHeight?: boolean
   }>(),
   {
     title: '',
     badge: undefined,
     noPadding: false,
     fitContent: false,
+    fillHeight: false,
   }
 )
 
@@ -40,14 +42,12 @@ const actionsRef = ref<HTMLElement | null>(null)
 const menuRef = ref<HTMLElement | null>(null)
 
 /**
- * 窄卡片里操作区不一定都要落到第二行：粒度选择器降级成的下拉只有 90px 左右，
- * 和标题、更多菜单排一行完全放得下。只有操作区本身很宽（服务器筛选框、
- * 未降级的分段控件）时才换行——把标题压到不足 80px 还不如让操作区独占一行。
+ * 窄卡片里操作区不一定都要落到第二行：只要按实测宽度扣除手柄、操作区、
+ * 更多菜单与间距后，剩余空间还够放下标题最小宽度（>= 80px），就留在同一行；
+ * 真正放不下（如极窄视口）时才把操作区落到第二行，避免把标题压成一两个字。
  */
 const settingsInline = ref(true)
 const TITLE_MIN_WIDTH = 80
-/** 超过这个宽度的操作区视为「宽控件」，窄卡片里始终独占一行。 */
-const COMPACT_ACTIONS_WIDTH = 160
 /** handle→标题 4 + 标题→操作区 8 + 操作区→更多菜单 8 */
 const HEADER_INLINE_GAPS = 20
 
@@ -82,14 +82,13 @@ function syncNarrowHeader() {
     (Number.parseFloat(style.paddingLeft) || 0) -
     (Number.parseFloat(style.paddingRight) || 0)
   const handleEl = header.firstElementChild as HTMLElement | null
-  const actionsWidth = actionsRef.value?.offsetWidth ?? 0
+  const actionsEl = actionsRef.value
+  const actionsWidth = actionsEl ? Math.max(actionsEl.offsetWidth, actionsEl.scrollWidth) : 0
   const chromeWidth =
     (handleEl?.offsetWidth ?? 0) +
     actionsWidth +
     (menuRef.value?.offsetWidth ?? 0)
-  settingsInline.value =
-    actionsWidth <= COMPACT_ACTIONS_WIDTH &&
-    contentWidth - chromeWidth >= TITLE_MIN_WIDTH + HEADER_INLINE_GAPS
+  settingsInline.value = contentWidth - chromeWidth >= TITLE_MIN_WIDTH + HEADER_INLINE_GAPS
 }
 
 const settle = useSettleMeasure(syncNarrowHeader)
@@ -135,6 +134,7 @@ onUnmounted(() => {
       'is-narrow-header': narrowHeader,
       'is-inline-settings': narrowHeader && settingsInline,
       'is-fit-content': fitContent,
+      'is-fill-height': fillHeight,
     }"
   >
     <template #header>
@@ -292,13 +292,16 @@ onUnmounted(() => {
 }
 
 /* 纯图表卡片按可视区高度等比缩放，不出现纵向滚动条（防止 flex: 1 默认
-   min-height: auto 在图例挂载或窗口缩窄时顶住内层高度导致外层溢出）。 */
-.dashboard-board-item.is-fit-content :deep([class*='content-fit-height']) {
+   min-height: auto 在图例挂载或窗口缩窄时顶住内层高度导致外层溢出）。
+   is-fill-height 供内嵌自滚动列表/表格使用：桌面端同样撑满卡片高度，但单列移动端不压成 240px。 */
+.dashboard-board-item.is-fit-content :deep([class*='content-fit-height']),
+.dashboard-board-item.is-fill-height :deep([class*='content-fit-height']) {
   overflow: hidden !important;
   min-block-size: 0;
 }
 
-.dashboard-board-item.is-fit-content :deep([class*='content-inner']) {
+.dashboard-board-item.is-fit-content :deep([class*='content-inner']),
+.dashboard-board-item.is-fill-height :deep([class*='content-inner']) {
   flex: 1 1 0 !important;
   min-block-size: 0;
   overflow: hidden;
@@ -347,5 +350,15 @@ onUnmounted(() => {
 .cs-board-single-col .dashboard-board-item.is-fit-content .chart-container {
   height: 240px;
   flex: none;
+}
+
+/* 单列移动端模式下，内滚表格卡片恢复自然高度，避免被 overflow: hidden 裁切 */
+.cs-board-single-col .dashboard-board-item.is-fill-height [class*='content-fit-height'] {
+  overflow: visible !important;
+}
+
+.cs-board-single-col .dashboard-board-item.is-fill-height [class*='content-inner'] {
+  flex: 0 0 auto !important;
+  overflow: visible !important;
 }
 </style>

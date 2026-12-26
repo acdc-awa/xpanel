@@ -1,14 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { BP, MQ } from '@/utils/media'
 import { toast } from '@acdc-awa/cloudscape-vue'
 import {
   CsButton,
-  CsCard,
-  CsCardFact,
-  CsCardFacts,
-  CsCardGrid,
   CsContainer,
   CsEmpty,
   CsPage,
@@ -24,19 +19,11 @@ import {
   type PermissionGroup,
 } from '@/api/admin'
 import { errMsg } from '@/api/http'
-import SortHandle from '@/components/base/SortHandle.vue'
-import { useCardDragSort } from '@/composables/useCardDragSort'
 
 const router = useRouter()
 
 const list = ref<PermissionGroup[]>([])
 const loading = ref(false)
-
-const isMobile = ref(false)
-let mobileMq: MediaQueryList | null = null
-const onMobileMq = () => {
-  isMobile.value = window.matchMedia(MQ.tablet).matches || window.innerWidth <= BP.tabletMin
-}
 
 async function load() {
   loading.value = true
@@ -44,7 +31,6 @@ async function load() {
     const { data } = await getPermissionGroups()
     if (data.code === 0) {
       list.value = data.data.items
-      syncSnapshot()
     } else toast.error(data.message)
   } catch (e) {
     toast.error(errMsg(e, '加载权限组失败'))
@@ -55,13 +41,13 @@ async function load() {
 
 // ---- 排序（拖拽）----
 // 只影响管理端列表与下拉展示顺序；组内接入点优先级仍由编辑器单独维护。
-const desktopReorderEnabled = computed(() => !isMobile.value && !loading.value)
+const reorderEnabled = computed(() => !loading.value)
 
 const pgColumns: TableColumn[] = [
-  { id: 'name', header: '权限组', minWidth: 150 },
+  { id: 'name', header: '权限组', minWidth: 130 },
   { id: 'template', header: '订阅模板', width: 140 },
-  { id: 'aps', header: '包含接入点', width: 120 },
-  { id: 'remark', header: '备注', minWidth: 160 },
+  { id: 'aps', header: '包含接入点', width: 96 },
+  { id: 'remark', header: '备注', minWidth: 120 },
   { id: 'actions', header: '操作', width: 84 },
 ]
 
@@ -76,8 +62,6 @@ async function onTableReorder(detail: TableReorderDetail<PermissionGroup>) {
     if (data.code !== 0) {
       list.value = snapshot
       toast.error(data.message || '保存排序失败，已恢复原顺序')
-    } else {
-      syncSnapshot()
     }
   } catch (err) {
     list.value = snapshot
@@ -87,33 +71,8 @@ async function onTableReorder(detail: TableReorderDetail<PermissionGroup>) {
   }
 }
 
-const mobileReorderEnabled = computed(() => isMobile.value && !loading.value)
-const {
-  canReorder: canCardReorder,
-  draggingId: cardDraggingId,
-  onDragStart,
-  onDragOver,
-  onDrop,
-  onDragEnd,
-  syncSnapshot,
-} = useCardDragSort({
-  list,
-  idOf: (g) => g.id,
-  enabled: mobileReorderEnabled,
-  persist: reorderPermissionGroups,
-})
-
 onMounted(() => {
-  mobileMq = window.matchMedia(MQ.tablet)
-  onMobileMq()
-  mobileMq.addEventListener('change', onMobileMq)
-  // matchMedia 为主；再挂 resize 兜住不派发 change 的嵌入环境（IAB/WebView）
-  window.addEventListener('resize', onMobileMq)
   load()
-})
-onUnmounted(() => {
-  mobileMq?.removeEventListener('change', onMobileMq)
-  window.removeEventListener('resize', onMobileMq)
 })
 
 function openCreate() {
@@ -162,13 +121,12 @@ function apCount(row: PermissionGroup): number {
 
       <CsEmpty v-else-if="list.length === 0" icon-name="folder-open" description="尚无权限组，点击右上角「新增权限组」" />
 
-      <!-- 桌面端表格 -->
       <CsTable
-        v-else-if="!isMobile"
+        v-else
         :items="list"
         :columns="pgColumns"
         track-by="id"
-        :draggable-rows="desktopReorderEnabled"
+        :draggable-rows="reorderEnabled"
         drag-handle-label="拖拽调整权限组顺序"
         aria-label="权限分组列表"
         @reorder="onTableReorder"
@@ -210,57 +168,6 @@ function apCount(row: PermissionGroup): number {
           </div>
         </template>
       </CsTable>
-
-      <!-- 移动端精简卡片 -->
-      <CsCardGrid
-        v-else
-        :min-width="320"
-        @dragstart="onDragStart"
-        @dragover="onDragOver"
-        @drop="onDrop"
-        @dragend="onDragEnd"
-      >
-        <CsCard
-          v-for="row in list"
-          :key="row.id"
-          :class="{ 'pg-card--dragging': cardDraggingId === row.id }"
-          :data-sort-id="row.id"
-        >
-          <template #header>
-            <div class="pg-head">
-              <SortHandle v-if="canCardReorder" title="拖拽调整权限组顺序" />
-              <button type="button" class="pg-name" title="点击编辑权限组" @click="openEdit(row)">
-                {{ row.name }}
-              </button>
-            </div>
-            <div class="pg-id">#{{ row.id }}</div>
-          </template>
-          <template #actions>
-            <button
-              type="button"
-              class="pg-template-flag"
-              title="点击前往「订阅模板」页调整模板或绑定"
-              @click="openTemplates(row)"
-            >
-              <span class="soft-tag soft-tag--clickable" :class="`soft-tag--${templateBadgeTone(row)}`">
-                {{ templateBadge(row) }}
-              </span>
-            </button>
-          </template>
-
-          <CsCardFacts>
-            <CsCardFact v-if="row.remark" label="备注说明" :value="row.remark" full-width />
-            <CsCardFact label="包含接入点" full-width>
-              <span v-if="apCount(row) > 0" class="pg-ap-count">{{ apCount(row) }} 个</span>
-              <span v-else class="pg-empty">暂无接入点</span>
-            </CsCardFact>
-          </CsCardFacts>
-
-          <template #footer>
-            <CsButton :wrap-text="false" @click="openEdit(row)">编辑</CsButton>
-          </template>
-        </CsCard>
-      </CsCardGrid>
     </CsContainer>
   </CsPage>
 </template>
@@ -334,34 +241,6 @@ function apCount(row: PermissionGroup): number {
 
   &:hover {
     filter: brightness(0.96);
-  }
-}
-
-.pg-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-inline-size: 0;
-}
-
-.pg-card--dragging {
-  opacity: 0.45;
-}
-
-.pg-name {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  margin: 0;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  text-align: start;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-
-  &:hover {
-    color: var(--color-text-link-default-qabnuk, #006ce0);
   }
 }
 

@@ -145,6 +145,7 @@ const revenuePieTotal = computed(() =>
     title="排行榜"
     no-padding
     :fit-content="isRevenueTab"
+    :fill-height="!isRevenueTab"
     @refresh="ctx.refreshDashboard"
     @remove="emit('remove')"
   >
@@ -262,7 +263,8 @@ const revenuePieTotal = computed(() =>
 .tabs-header-wrapper {
   width: 100%;
   padding: 0 16px;
-  flex: 1 0 auto;
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -271,25 +273,16 @@ const revenuePieTotal = computed(() =>
 .ranking-tab-container {
   width: 100%;
   min-width: 0;
-  flex: 1 0 auto;
+  height: 100%;
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  padding-bottom: 16px;
-}
-
-.ranking-tab-container.is-chart-tab {
-  flex: 1 1 0;
-  height: 100%;
-  min-height: 0;
   padding-bottom: 12px;
 
-  .tabs-header-wrapper {
-    flex: 1 1 0;
-    min-height: 0;
-  }
-
-  /* vendor 规则带 :not(#\9) 设了 display: block，必须用 !important 覆盖为纵向 flex 才能让图表撑满卡片高度 */
+  /* vendor 规则带 :not(#\9) 设了 display: block，必须用 !important 覆盖为纵向 flex
+     才能让表格页签和图表页签都撑满卡片剩余高度（Tabs 栏固定，横/纵滑条贴底）。 */
   :deep(.cs-tabs-root),
   :deep(.cs-tabs-body),
   :deep([class*='tabs-content-wrapper']),
@@ -304,6 +297,37 @@ const revenuePieTotal = computed(() =>
 .ranking-tab-content {
   width: 100%;
   min-width: 0;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ranking-tab-content :deep(.cs-cloudscape-table) {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ranking-tab-content :deep([class*='awsui_wrapper_']) {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 表格内部纵滚时固定表头，避免滚动后丢失列含义 */
+.ranking-tab-content :deep(thead th) {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--color-background-container-content-mjfil9);
+}
+
+/* 避让 CsBoardItem 右下角缩放手柄 */
+.ranking-tab-content :deep([class*='awsui_wrapper_'])::-webkit-scrollbar-track {
+  margin-block: 4px 4px;
+  margin-inline: 0 18px;
 }
 
 .revenue-chart-wrap {
@@ -392,5 +416,27 @@ const revenuePieTotal = computed(() =>
   vertical-align: 1px;
   background: var(--color-background-container-header-irktp5, #f2f3f3);
   color: var(--color-text-status-inactive-fqjc97, #879596);
+}
+</style>
+
+<style>
+/* 单列移动端模式下，表格页签恢复自然高度，仅保留横向滚动 */
+.cs-board-single-col .ranking-tab-container:not(.is-chart-tab),
+.cs-board-single-col .ranking-tab-container:not(.is-chart-tab) .tabs-header-wrapper,
+.cs-board-single-col .ranking-tab-container:not(.is-chart-tab) .cs-tabs-root,
+.cs-board-single-col .ranking-tab-container:not(.is-chart-tab) .cs-tabs-body,
+.cs-board-single-col .ranking-tab-container:not(.is-chart-tab) [class*='tabs-content-wrapper'],
+.cs-board-single-col .ranking-tab-container:not(.is-chart-tab) [class*='tabs-content-active'],
+.cs-board-single-col .ranking-tab-container:not(.is-chart-tab) .ranking-tab-content,
+.cs-board-single-col .ranking-tab-container:not(.is-chart-tab) .cs-cloudscape-table {
+  flex: 0 0 auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+.cs-board-single-col .ranking-tab-container:not(.is-chart-tab) [class*='awsui_wrapper_'] {
+  flex: 0 0 auto !important;
+  overflow-x: auto !important;
+  overflow-y: visible !important;
 }
 </style>
