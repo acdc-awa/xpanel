@@ -588,11 +588,13 @@ export interface ServerRoutingRule {
   updated_at: string
 }
 
-export type NoticeCategory = 'notice' | 'guide'
+export type NoticeCategory = 'notice' | 'guide' | 'alert'
+export type NoticeAlertType = 'info' | 'warning' | 'error'
 
 export interface NoticeItem {
   id: number
   category?: NoticeCategory
+  alert_type?: NoticeAlertType
   title: string
   content: string
   is_pinned: boolean
@@ -605,6 +607,7 @@ export interface NoticeItem {
 
 export interface NoticePayload {
   category?: NoticeCategory
+  alert_type?: NoticeAlertType
   title: string
   content: string
   is_pinned?: boolean

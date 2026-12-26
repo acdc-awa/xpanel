@@ -449,10 +449,10 @@ func (d *Deps) userPlanDerivedItems(uid uint64) []userNotificationItem {
 	return items
 }
 
-// userNoticeItems 将已发布的系统公告（不含 category='guide'）映射为收件箱条目。
+// userNoticeItems 将已发布的系统公告（仅 category='notice'，排除 guide 与 alert）映射为收件箱条目。
 func (d *Deps) userNoticeItems() []userNotificationItem {
 	var notices []models.Notice
-	if err := d.DB.Where("status = ? AND category != ?", models.StatusActive, "guide").
+	if err := d.DB.Where("status = ? AND category = ?", models.StatusActive, "notice").
 		Order("is_pinned DESC, sort_order ASC, id DESC").
 		Find(&notices).Error; err != nil {
 		log.Printf("[notifications] 读取用户公告失败: %v", err)

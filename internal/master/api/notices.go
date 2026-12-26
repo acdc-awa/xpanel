@@ -15,6 +15,7 @@ import (
 // 编辑弹窗不再包含置顶/弹窗开关（改由列表卡片直接切换），漏传不能把它们清成 false。
 type noticeForm struct {
 	Category  *string `json:"category"`
+	AlertType *string `json:"alert_type"`
 	Title     string  `json:"title" binding:"required"`
 	Content   string  `json:"content" binding:"required"`
 	IsPinned  *bool   `json:"is_pinned"`
@@ -24,10 +25,31 @@ type noticeForm struct {
 }
 
 func normalizeNoticeCategory(raw *string) string {
-	if raw != nil && strings.TrimSpace(*raw) == "guide" {
-		return "guide"
+	if raw == nil {
+		return "notice"
 	}
-	return "notice"
+	switch strings.TrimSpace(*raw) {
+	case "guide":
+		return "guide"
+	case "alert":
+		return "alert"
+	default:
+		return "notice"
+	}
+}
+
+func normalizeAlertType(raw *string) string {
+	if raw == nil {
+		return "info"
+	}
+	switch strings.TrimSpace(*raw) {
+	case "warning":
+		return "warning"
+	case "error":
+		return "error"
+	default:
+		return "info"
+	}
 }
 
 // AdminListNotices GET /api/v1/admin/notices —— 管理端公告列表。
@@ -42,7 +64,7 @@ func (d *Deps) AdminListNotices(c *gin.Context) {
 			q = q.Where("status = ?", v)
 		}
 	}
-	if cat := strings.TrimSpace(c.Query("category")); cat == "notice" || cat == "guide" {
+	if cat := strings.TrimSpace(c.Query("category")); cat == "notice" || cat == "guide" || cat == "alert" {
 		q = q.Where("category = ?", cat)
 	}
 
@@ -73,12 +95,19 @@ func (d *Deps) AdminCreateNotice(c *gin.Context) {
 		sortOrder = *form.SortOrder
 	}
 
+	cat := normalizeNoticeCategory(form.Category)
+	alertType := "info"
+	if cat == "alert" {
+		alertType = normalizeAlertType(form.AlertType)
+	}
+
 	notice := models.Notice{
-		Category:  normalizeNoticeCategory(form.Category),
+		Category:  cat,
+		AlertType: alertType,
 		Title:     strings.TrimSpace(form.Title),
 		Content:   form.Content,
-		IsPinned:  form.IsPinned != nil && *form.IsPinned,
-		IsPopup:   normalizeNoticeCategory(form.Category) != "guide" && form.IsPopup != nil && *form.IsPopup,
+		IsPinned:  cat != "alert" && form.IsPinned != nil && *form.IsPinned,
+		IsPopup:   cat == "notice" && form.IsPopup != nil && *form.IsPopup,
 		Status:    status,
 		SortOrder: sortOrder,
 	}
@@ -127,13 +156,24 @@ func (d *Deps) AdminUpdateNotice(c *gin.Context) {
 	if form.Category != nil {
 		notice.Category = normalizeNoticeCategory(form.Category)
 	}
-	if form.IsPinned != nil {
-		notice.IsPinned = *form.IsPinned
-	}
-	if notice.Category == "guide" {
+	if notice.Category == "alert" {
+		notice.IsPinned = false
 		notice.IsPopup = false
-	} else if form.IsPopup != nil {
-		notice.IsPopup = *form.IsPopup
+		if form.AlertType != nil {
+			notice.AlertType = normalizeAlertType(form.AlertType)
+		} else {
+			notice.AlertType = normalizeAlertType(&notice.AlertType)
+		}
+	} else {
+		notice.AlertType = "info"
+		if form.IsPinned != nil {
+			notice.IsPinned = *form.IsPinned
+		}
+		if notice.Category == "guide" {
+			notice.IsPopup = false
+		} else if form.IsPopup != nil {
+			notice.IsPopup = *form.IsPopup
+		}
 	}
 	if form.Status != nil {
 		notice.Status = *form.Status
@@ -203,9 +243,13 @@ func (d *Deps) AdminToggleNotice(c *gin.Context) {
 			updates["status"] = models.StatusActive
 		}
 	case "is_pinned":
-		updates["is_pinned"] = !notice.IsPinned
+		if notice.Category == "alert" {
+			updates["is_pinned"] = false
+		} else {
+			updates["is_pinned"] = !notice.IsPinned
+		}
 	case "is_popup":
-		if notice.Category == "guide" {
+		if notice.Category != "notice" {
 			updates["is_popup"] = false
 		} else {
 			updates["is_popup"] = !notice.IsPopup

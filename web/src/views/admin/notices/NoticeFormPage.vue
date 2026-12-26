@@ -23,7 +23,7 @@ import {
   getAdminNotices,
   updateAdminNotice,
 } from '@/api/admin'
-import type { NoticeItem, NoticePayload } from '@/api/types'
+import type { NoticeAlertType, NoticeCategory, NoticeItem, NoticePayload } from '@/api/types'
 import { errMsg } from '@/api/http'
 import { useAdminBreadcrumbs } from '@/composables/useAdminBreadcrumbs'
 import { usePageBack } from '@/composables/usePageBack'
@@ -42,8 +42,15 @@ const deleting = ref(false)
 const currentNotice = ref<NoticeItem | null>(null)
 
 const categoryOptions: SegmentedOption[] = [
+  { id: 'alert', text: '主页提示' },
   { id: 'notice', text: '系统公告' },
   { id: 'guide', text: '使用指南' },
+]
+
+const alertTypeOptions: SegmentedOption[] = [
+  { id: 'info', text: '信息' },
+  { id: 'warning', text: '警告' },
+  { id: 'error', text: '错误' },
 ]
 
 const statusOptions: SegmentedOption[] = [
@@ -53,11 +60,24 @@ const statusOptions: SegmentedOption[] = [
 
 const form = reactive({
   id: 0,
-  category: 'notice' as 'notice' | 'guide',
+  category: 'notice' as NoticeCategory,
+  alert_type: 'info' as NoticeAlertType,
   title: '',
   content: '',
   status: 1,
 })
+
+function normalizeCategory(raw: unknown): NoticeCategory {
+  if (raw === 'alert') return 'alert'
+  if (raw === 'guide') return 'guide'
+  return 'notice'
+}
+
+function normalizeAlertType(raw: unknown): NoticeAlertType {
+  if (raw === 'warning') return 'warning'
+  if (raw === 'error') return 'error'
+  return 'info'
+}
 
 useAdminBreadcrumbs(
   computed(() => {
@@ -94,16 +114,17 @@ async function loadData() {
       currentNotice.value = found
       Object.assign(form, {
         id: found.id,
-        category: found.category === 'guide' ? 'guide' : 'notice',
+        category: normalizeCategory(found.category),
+        alert_type: normalizeAlertType(found.alert_type),
         title: found.title,
         content: found.content,
         status: found.status,
       })
     } else {
-      const qCat = route.query.category === 'guide' ? 'guide' : 'notice'
       Object.assign(form, {
         id: 0,
-        category: qCat,
+        category: normalizeCategory(route.query.category),
+        alert_type: 'info',
         title: '',
         content: '',
         status: 1,
@@ -136,6 +157,7 @@ async function handleSubmit() {
     // 置顶/弹窗/排序由列表开关与拖拽维护，后端缺省即不改。
     const payload: NoticePayload = {
       category: form.category,
+      alert_type: form.category === 'alert' ? form.alert_type : 'info',
       title: form.title.trim(),
       content: form.content,
       status: form.status,
@@ -208,8 +230,8 @@ async function handleDelete() {
           variant="h1"
           :description="
             isEdit
-              ? '编辑公告或使用指南正文；置顶、登录弹窗与展示排序请在公告列表页操作。'
-              : '编写新的系统公告或使用指南，支持 Markdown 与实时渲染预览。'
+              ? '编辑主页提示、系统公告或使用指南正文；置顶、登录弹窗与展示排序请在公告列表页操作。'
+              : '编写新的主页提示、系统公告或使用指南，支持 Markdown 与实时渲染预览。'
           "
         >
           {{ isEdit ? `编辑公告：${form.title || '#' + routeNoticeId}` : '新建公告' }}
@@ -219,7 +241,7 @@ async function handleDelete() {
       <CsSpaceBetween size="l">
         <!-- 1. 基础信息 -->
         <CsContainer header="基本信息">
-          <div class="notice-base-bar">
+          <div class="notice-base-bar" :class="{ 'has-alert-type': form.category === 'alert' }">
             <CsFormField label="公告标题" required class="notice-title-field">
               <CsInput
                 v-model="form.title"
@@ -234,7 +256,20 @@ async function handleDelete() {
                 label="公告类型"
                 :selected-id="form.category"
                 :options="categoryOptions"
-                @change="({ selectedId }) => (form.category = selectedId === 'guide' ? 'guide' : 'notice')"
+                @change="({ selectedId }) => (form.category = normalizeCategory(selectedId))"
+              />
+            </CsFormField>
+
+            <CsFormField
+              v-if="form.category === 'alert'"
+              label="提示级别"
+              class="notice-status-field"
+            >
+              <CsSegmentedControl
+                label="提示级别"
+                :selected-id="form.alert_type"
+                :options="alertTypeOptions"
+                @change="({ selectedId }) => (form.alert_type = normalizeAlertType(selectedId))"
               />
             </CsFormField>
 
@@ -297,6 +332,10 @@ async function handleDelete() {
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 16px;
   align-items: start;
+
+  &.has-alert-type {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+  }
 }
 
 .notice-title-input :deep(input) {
@@ -313,7 +352,8 @@ async function handleDelete() {
 }
 
 @media (max-width: $bp-tablet-max) {
-  .notice-base-bar {
+  .notice-base-bar,
+  .notice-base-bar.has-alert-type {
     grid-template-columns: 1fr;
     gap: 12px;
   }

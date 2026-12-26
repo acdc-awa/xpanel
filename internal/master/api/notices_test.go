@@ -302,6 +302,144 @@ func TestNotice_CreateDraftKeepsStatus(t *testing.T) {
 	}
 }
 
+// TestNotice_AlertCategoryRules 覆盖主页提示（category='alert'）的字段规范化与隔离规则：
+// - 强制禁用 is_pinned / is_popup（创建、更新、toggle 三个入口）
+// - alert_type 仅接受 info / warning / error，非法值（如 success）回退 info
+// - category='alert' 筛选只返回主页提示
+func TestNotice_AlertCategoryRules(t *testing.T) {
+	r, _, _, adminToken, userToken := setupNoticesTest(t)
+
+	// 1. 创建 alert：传入 is_pinned=true、is_popup=true、alert_type="success"
+	body, _ := json.Marshal(map[string]any{
+		"category":   "alert",
+		"alert_type": "success",
+		"title":      "顶部提示",
+		"content":    "支持 **Markdown** 提示",
+		"is_pinned":  true,
+		"is_popup":   true,
+		"status":     1,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/notices", bytes.NewReader(body))
+	req.AddCookie(&http.Cookie{Name: "access_token", Value: adminToken})
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("create alert failed: code=%d body=%s", w.Code, w.Body.String())
+	}
+	var created struct {
+		Data models.Notice `json:"data"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &created)
+	if created.Data.Category != "alert" || created.Data.AlertType != "info" || created.Data.IsPinned || created.Data.IsPopup {
+		t.Fatalf("unexpected alert on create: %+v", created.Data)
+	}
+
+	// 2. 更新 alert_type 为 warning，同时尝试打开 is_pinned / is_popup
+	updBody, _ := json.Marshal(map[string]any{
+		"category":   "alert",
+		"alert_type": "warning",
+		"title":      "顶部警告",
+		"content":    "请留意维护窗口",
+		"is_pinned":  true,
+		"is_popup":   true,
+		"status":     1,
+	})
+	reqUpd := httptest.NewRequest(http.MethodPut, "/api/v1/admin/notices/"+itoa(created.Data.ID), bytes.NewReader(updBody))
+	reqUpd.AddCookie(&http.Cookie{Name: "access_token", Value: adminToken})
+	reqUpd.Header.Set("Content-Type", "application/json")
+	wUpd := httptest.NewRecorder()
+	r.ServeHTTP(wUpd, reqUpd)
+	if wUpd.Code != http.StatusOK {
+		t.Fatalf("update alert failed: code=%d body=%s", wUpd.Code, wUpd.Body.String())
+	}
+	var updated struct {
+		Data models.Notice `json:"data"`
+	}
+	json.Unmarshal(wUpd.Body.Bytes(), &updated)
+	if updated.Data.AlertType != "warning" || updated.Data.IsPinned || updated.Data.IsPopup {
+		t.Fatalf("unexpected alert on update: %+v", updated.Data)
+	}
+
+	// 3. toggle is_pinned / is_popup 对 alert 必须保持 false
+	for _, field := range []string{"is_pinned", "is_popup"} {
+		tb, _ := json.Marshal(map[string]any{"field": field})
+		reqT := httptest.NewRequest(http.MethodPost, "/api/v1/admin/notices/"+itoa(created.Data.ID)+"/toggle", bytes.NewReader(tb))
+		reqT.AddCookie(&http.Cookie{Name: "access_token", Value: adminToken})
+		reqT.Header.Set("Content-Type", "application/json")
+		wT := httptest.NewRecorder()
+		r.ServeHTTP(wT, reqT)
+		if wT.Code != http.StatusOK {
+			t.Fatalf("toggle %s failed: code=%d body=%s", field, wT.Code, wT.Body.String())
+		}
+		var toggled struct {
+			Data models.Notice `json:"data"`
+		}
+		json.Unmarshal(wT.Body.Bytes(), &toggled)
+		if toggled.Data.IsPinned || toggled.Data.IsPopup {
+			t.Fatalf("toggle %s must keep alert unpinned/non-popup: %+v", field, toggled.Data)
+		}
+	}
+
+	// 4. 创建一条普通 notice，验证 category=alert 筛选
+	nb, _ := json.Marshal(map[string]any{"category": "notice", "title": "普通公告", "content": "x", "status": 1, "is_pinned": true, "is_popup": true})
+	reqN := httptest.NewRequest(http.MethodPost, "/api/v1/admin/notices", bytes.NewReader(nb))
+	reqN.AddCookie(&http.Cookie{Name: "access_token", Value: adminToken})
+	reqN.Header.Set("Content-Type", "application/json")
+	wN := httptest.NewRecorder()
+	r.ServeHTTP(wN, reqN)
+	if wN.Code != http.StatusOK {
+		t.Fatalf("create notice failed: code=%d body=%s", wN.Code, wN.Body.String())
+	}
+	var createdNotice struct {
+		Data models.Notice `json:"data"`
+	}
+	json.Unmarshal(wN.Body.Bytes(), &createdNotice)
+
+	// 5. 普通 notice 切换为 alert 后，必须清掉 is_pinned / is_popup
+	swBody, _ := json.Marshal(map[string]any{"category": "alert", "alert_type": "error", "title": "转提示", "content": "y", "status": 1})
+	reqSw := httptest.NewRequest(http.MethodPut, "/api/v1/admin/notices/"+itoa(createdNotice.Data.ID), bytes.NewReader(swBody))
+	reqSw.AddCookie(&http.Cookie{Name: "access_token", Value: adminToken})
+	reqSw.Header.Set("Content-Type", "application/json")
+	wSw := httptest.NewRecorder()
+	r.ServeHTTP(wSw, reqSw)
+	if wSw.Code != http.StatusOK {
+		t.Fatalf("switch notice to alert failed: code=%d body=%s", wSw.Code, wSw.Body.String())
+	}
+	var switched struct {
+		Data models.Notice `json:"data"`
+	}
+	json.Unmarshal(wSw.Body.Bytes(), &switched)
+	if switched.Data.Category != "alert" || switched.Data.AlertType != "error" || switched.Data.IsPinned || switched.Data.IsPopup {
+		t.Fatalf("switched notice->alert should clear pin/popup: %+v", switched.Data)
+	}
+
+	reqList := httptest.NewRequest(http.MethodGet, "/api/v1/admin/notices?category=alert", nil)
+	reqList.AddCookie(&http.Cookie{Name: "access_token", Value: adminToken})
+	wList := httptest.NewRecorder()
+	r.ServeHTTP(wList, reqList)
+	var listResp struct {
+		Data []models.Notice `json:"data"`
+	}
+	json.Unmarshal(wList.Body.Bytes(), &listResp)
+	if len(listResp.Data) != 2 {
+		t.Fatalf("want 2 alerts, got %d: %+v", len(listResp.Data), listResp.Data)
+	}
+
+	// 用户端 /user/notices 正常返回已发布的 alert
+	reqU := httptest.NewRequest(http.MethodGet, "/api/v1/user/notices", nil)
+	reqU.AddCookie(&http.Cookie{Name: "access_token", Value: userToken})
+	wU := httptest.NewRecorder()
+	r.ServeHTTP(wU, reqU)
+	var uResp struct {
+		Data []models.Notice `json:"data"`
+	}
+	json.Unmarshal(wU.Body.Bytes(), &uResp)
+	if len(uResp.Data) != 2 {
+		t.Fatalf("user notices should include 2 active alerts, got %d", len(uResp.Data))
+	}
+}
+
 func itoa(v uint64) string { return strconv.FormatUint(v, 10) }
 
 func titles(list []models.Notice) []string {

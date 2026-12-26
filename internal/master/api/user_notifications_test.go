@@ -142,8 +142,9 @@ func TestUserNotificationsNoticeSyncAndReUnreadOnEdit(t *testing.T) {
 
 	nPub := models.Notice{Title: "维护通知", Content: "## 今晚维护\n预计 10 分钟", Category: "notice", Status: models.StatusActive, IsPinned: true}
 	nGuide := models.Notice{Title: "使用指南", Content: "步骤一", Category: "guide", Status: models.StatusActive}
+	nAlert := models.Notice{Title: "主页提示", Content: "顶部横幅提示", Category: "alert", AlertType: "warning", Status: models.StatusActive}
 	nDraft := models.Notice{Title: "草稿公告", Content: "未发布", Category: "notice", Status: models.StatusActive}
-	for _, n := range []*models.Notice{&nPub, &nGuide, &nDraft} {
+	for _, n := range []*models.Notice{&nPub, &nGuide, &nAlert, &nDraft} {
 		if err := db.Create(n).Error; err != nil {
 			t.Fatalf("create notice: %v", err)
 		}

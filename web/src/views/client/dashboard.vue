@@ -136,7 +136,7 @@ async function loadServers() {
   }
 }
 
-// 公告与使用指南（同一接口返回，按 category 分流）
+// 公告、主页提示与使用指南（同一接口返回，按 category 分流）
 const notices = ref<NoticeItem[]>([])
 const noticeLoading = ref(false)
 const selectedNotice = ref<NoticeItem | null>(null)
@@ -144,7 +144,8 @@ const noticeModalOpen = ref(false)
 const popupNotice = ref<NoticeItem | null>(null)
 const popupOpen = ref(false)
 
-const systemNotices = computed(() => notices.value.filter((n) => n.category !== 'guide'))
+const homeAlerts = computed(() => notices.value.filter((n) => n.category === 'alert'))
+const systemNotices = computed(() => notices.value.filter((n) => !n.category || n.category === 'notice'))
 const guides = computed(() => notices.value.filter((n) => n.category === 'guide'))
 
 async function loadNotices() {
@@ -174,7 +175,7 @@ function checkPopupNotice(list: NoticeItem[]) {
 }
 
 function syncNoticeRead(n: NoticeItem) {
-  if (n.category === 'guide') return
+  if (n.category && n.category !== 'notice') return
   void markUserNotificationRead(`notice:${n.id}`)
     .then(() => {
       window.dispatchEvent(new CustomEvent(USER_NOTIF_REFRESH_EVENT))
@@ -202,6 +203,20 @@ function viewNotice(n: NoticeItem) {
 
 <template>
   <CsSpaceBetween direction="vertical" size="l">
+    <!-- 管理员发布的主页悬挂提示（置于最顶部，不可关闭，按后台顺序堆叠） -->
+    <CsAlert
+      v-for="alert in homeAlerts"
+      :key="alert.id"
+      :type="alert.alert_type || 'info'"
+      :header="alert.title"
+    >
+      <MarkdownContent
+        class="home-alert-body"
+        :html="renderMarkdown(alert.content)"
+        zoomable
+      />
+    </CsAlert>
+
     <!-- 到期 / 流量耗尽 / 未开通提示 -->
     <CsAlert v-if="isExpired && auth.user?.plan_id" type="error" header="套餐已到期">
       当前套餐已到期，连接服务已暂停。请续费或重新订购套餐以恢复使用。
@@ -643,6 +658,46 @@ function viewNotice(n: NoticeItem) {
   font-size: 14px;
   line-height: 1.65;
   color: var(--color-text-body-default-b2us04);
+}
+
+.home-alert-body {
+  font-size: inherit;
+  line-height: 1.5;
+  color: inherit;
+
+  :deep(h1),
+  :deep(h2),
+  :deep(h3),
+  :deep(h4),
+  :deep(h5),
+  :deep(h6),
+  :deep(strong) {
+    color: inherit;
+  }
+
+  :deep(h1),
+  :deep(h2),
+  :deep(h3),
+  :deep(h4) {
+    font-size: 1em;
+    margin: 4px 0 2px;
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+
+  :deep(p),
+  :deep(ul),
+  :deep(ol) {
+    margin: 0 0 4px;
+
+    &:last-child {
+      margin-bottom: 0;
+    }
+  }
+
+  :deep(blockquote) {
+    margin: 4px 0;
+  }
 }
 
 @media (max-width: $bp-two-pane) {

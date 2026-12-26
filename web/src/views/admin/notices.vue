@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from '@acdc-awa/cloudscape-vue'
 import {
+  CsBadge,
   CsButton,
   CsContainer,
   CsEmpty,
@@ -14,6 +15,7 @@ import {
   CsToggle,
   CsToolbar,
   CsTooltip,
+  type BadgeColor,
   type TableColumn,
   type TableReorderDetail,
 } from '@acdc-awa/cloudscape-vue'
@@ -22,18 +24,30 @@ import {
   toggleAdminNotice,
   reorderNotices,
 } from '@/api/admin'
-import type { NoticeItem } from '@/api/types'
+import type { NoticeAlertType, NoticeItem } from '@/api/types'
 import { errMsg } from '@/api/http'
 import { formatDateTimeMinute } from '@/utils/timezone'
 
 const router = useRouter()
 
 const list = ref<NoticeItem[]>([])
+const alertList = ref<NoticeItem[]>([])
 const noticeList = ref<NoticeItem[]>([])
 const guideList = ref<NoticeItem[]>([])
 const loading = ref(false)
 const keyword = ref('')
 const statusFilter = ref<number | undefined>(undefined)
+
+function alertTypeMeta(t?: NoticeAlertType): { label: string; color: BadgeColor } {
+  switch (t) {
+    case 'error':
+      return { label: '错误', color: 'red' }
+    case 'warning':
+      return { label: '警告', color: 'severity-medium' }
+    default:
+      return { label: '信息', color: 'blue' }
+  }
+}
 
 function plainPreview(md: string): string {
   return md
@@ -58,7 +72,8 @@ async function load() {
     const { data } = await getAdminNotices(params)
     if (data.code === 0) {
       list.value = data.data
-      noticeList.value = data.data.filter((n) => n.category !== 'guide')
+      alertList.value = data.data.filter((n) => n.category === 'alert')
+      noticeList.value = data.data.filter((n) => !n.category || n.category === 'notice')
       guideList.value = data.data.filter((n) => n.category === 'guide')
     } else {
       toast.error(data.message)
@@ -110,6 +125,13 @@ const reorderEnabled = computed(
     (statusFilter.value === undefined || statusFilter.value === null || (statusFilter.value as unknown) === ''),
 )
 
+const alertColumns: TableColumn[] = [
+  { id: 'title', header: '标题与内容', minWidth: 220 },
+  { id: 'status', header: '发布', width: 68, align: 'center' },
+  { id: 'updated', header: '更新时间', width: 148 },
+  { id: 'actions', header: '操作', width: 120 },
+]
+
 const noticeColumns: TableColumn[] = [
   { id: 'title', header: '标题与内容', minWidth: 220 },
   { id: 'status', header: '发布', width: 68, align: 'center' },
@@ -128,14 +150,14 @@ const guideColumns: TableColumn[] = [
 ]
 
 let noticeReorderSaving = false
-async function onSectionReorder(sectionKey: 'notice' | 'guide', detail: TableReorderDetail<NoticeItem>) {
+async function onSectionReorder(sectionKey: 'alert' | 'notice' | 'guide', detail: TableReorderDetail<NoticeItem>) {
   if (noticeReorderSaving) return
-  const target = sectionKey === 'notice' ? noticeList : guideList
+  const target = sectionKey === 'alert' ? alertList : sectionKey === 'notice' ? noticeList : guideList
   const snapshot = [...target.value]
   target.value = detail.items
   noticeReorderSaving = true
   try {
-    const ids = [...noticeList.value, ...guideList.value].map((n) => n.id)
+    const ids = [...alertList.value, ...noticeList.value, ...guideList.value].map((n) => n.id)
     const { data } = await reorderNotices(ids)
     if (data.code === 0) {
       // 由后端按 is_pinned DESC, sort_order ASC 自动重排并回写
@@ -153,6 +175,13 @@ async function onSectionReorder(sectionKey: 'notice' | 'guide', detail: TableReo
 }
 
 const sections = computed(() => [
+  {
+    key: 'alert' as const,
+    header: '主页提示',
+    emptyText: '暂无主页提示，点击右上角「新建公告」并选择类型「主页提示」',
+    items: alertList.value,
+    columns: alertColumns,
+  },
   {
     key: 'notice' as const,
     header: '系统公告',
@@ -192,7 +221,7 @@ const sections = computed(() => [
       </template>
     </CsToolbar>
 
-    <!-- 紧凑列表：分「系统公告」与「使用指南」两栏 -->
+    <!-- 紧凑列表：分「主页提示」「系统公告」「使用指南」三栏 -->
     <CsContainer
       v-for="section in sections"
       :key="section.key"
@@ -215,6 +244,12 @@ const sections = computed(() => [
       >
         <template #cell-title="{ item }">
           <div class="notice-title-cell">
+            <CsBadge
+              v-if="section.key === 'alert'"
+              :color="alertTypeMeta(item.alert_type).color"
+            >
+              {{ alertTypeMeta(item.alert_type).label }}
+            </CsBadge>
             <button type="button" class="notice-name" title="点击编辑" @click="openEdit(item)">
               {{ item.title }}
             </button>
