@@ -665,6 +665,8 @@ func auditActionTitle(action, method, detail string) string {
 			return "保存拓扑布局"
 		case act == "data.logs.cleanup":
 			return "清理历史日志"
+		case act == "data.audit-policy":
+			return "更新审计策略"
 		case act == "data.vacuum":
 			return "压缩数据库"
 		case act == "data.compact":

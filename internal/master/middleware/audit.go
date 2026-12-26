@@ -642,7 +642,7 @@ func itoa(n int) string {
 // **按 FullPath 精确匹配**：/plans/order 被跳过不影响 /plans/:id。
 // 跳过只读类服务器指令：/servers/command 与 /servers/:id/command 为复用端点，
 // 仅对 get_status / get_logs 跳过，push_config / restart_xray / upgrade_* 仍记录审计。
-func shouldSkipServerCommandAudit(fullPath string, body []byte) bool {
+func isServerCommandType(fullPath string, body []byte, types ...string) bool {
 	if fullPath != "/api/v1/admin/servers/command" && fullPath != "/api/v1/admin/servers/:id/command" {
 		return false
 	}
@@ -652,7 +652,20 @@ func shouldSkipServerCommandAudit(fullPath string, body []byte) bool {
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return false
 	}
-	return payload.Type == "get_status" || payload.Type == "get_logs"
+	for _, t := range types {
+		if payload.Type == t {
+			return true
+		}
+	}
+	return false
+}
+
+func shouldSkipServerCommandAudit(fullPath string, body []byte) bool {
+	return isServerCommandType(fullPath, body, "get_status", "get_logs")
+}
+
+func isRestartXrayCommandAudit(fullPath string, body []byte) bool {
+	return isServerCommandType(fullPath, body, "restart_xray")
 }
 
 var auditSkipRoutes = map[string]bool{
@@ -697,17 +710,26 @@ func Audit(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
+		action := strings.TrimPrefix(c.FullPath(), "/api/v1/admin/")
+		action = strings.ReplaceAll(action, "/", ".")
+		if action == "" {
+			action = method
+		}
+		category := models.AuditCategory(action)
+		if !models.IsProtectedAuditAction(action) {
+			policy := models.LoadAuditPolicy(db)
+			if policy.IsCategoryDisabled(category) || (policy.SkipRestartXray && isRestartXrayCommandAudit(c.FullPath(), body)) {
+				c.Next()
+				return
+			}
+		}
+
 		// 执行前预读目标（删除类操作之后记录即不存在）
 		target := loadAuditTarget(db, c, body)
 
 		c.Next()
 
 		uid := CurrentUser(c)
-		action := strings.TrimPrefix(c.FullPath(), "/api/v1/admin/")
-		action = strings.ReplaceAll(action, "/", ".")
-		if action == "" {
-			action = method
-		}
 		status := c.Writer.Status()
 		target.ID = fillCreatedTargetID(db, target, status)
 		_ = db.Create(&models.AuditLog{
@@ -715,7 +737,7 @@ func Audit(db *gorm.DB) gin.HandlerFunc {
 			OperatorID:   uid,
 			OperatorName: operatorName(db, uid),
 			Action:       action,
-			Category:     models.AuditCategory(action),
+			Category:     category,
 			TargetType:   target.Type,
 			TargetID:     target.ID,
 			TargetName:   target.Name,

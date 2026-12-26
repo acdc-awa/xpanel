@@ -20,55 +20,125 @@ const (
 	auditExportMaxRows = 50000    // 单次导出上限：超限提示缩小时间窗
 )
 
+// splitAuditFilterValues 解析查询参数中的多值筛选（同时兼容重复参数 ?k=a&k=b 与逗号分隔 ?k=a,b）。
+func splitAuditFilterValues(c *gin.Context, key string) []string {
+	raws := c.QueryArray(key)
+	if len(raws) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raws))
+	seen := make(map[string]bool, len(raws))
+	for _, raw := range raws {
+		for _, part := range strings.Split(raw, ",") {
+			v := strings.TrimSpace(part)
+			if v == "" || seen[v] {
+				continue
+			}
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func splitAuditIntFilterValues(c *gin.Context, key string, allowZero bool) []int {
+	parts := splitAuditFilterValues(c, key)
+	if len(parts) == 0 {
+		return nil
+	}
+	out := make([]int, 0, len(parts))
+	for _, p := range parts {
+		v, err := strconv.Atoi(p)
+		if err != nil {
+			continue
+		}
+		if allowZero {
+			if v >= 0 {
+				out = append(out, v)
+			}
+		} else if v > 0 {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func applyAuditInFilter(q *gorm.DB, col string, vals []string, exclude bool) *gorm.DB {
+	if len(vals) == 0 {
+		return q
+	}
+	if exclude {
+		return q.Where("("+col+" IS NULL OR "+col+" NOT IN ?)", vals)
+	}
+	if len(vals) == 1 {
+		return q.Where(col+" = ?", vals[0])
+	}
+	return q.Where(col+" IN ?", vals)
+}
+
+func applyAuditIntInFilter(q *gorm.DB, col string, vals []int, exclude bool) *gorm.DB {
+	if len(vals) == 0 {
+		return q
+	}
+	if exclude {
+		return q.Where("("+col+" IS NULL OR "+col+" NOT IN ?)", vals)
+	}
+	if len(vals) == 1 {
+		return q.Where(col+" = ?", vals[0])
+	}
+	return q.Where(col+" IN ?", vals)
+}
+
 // buildAuditQuery 组装列表/导出共用的结构化 SQL 筛选条件（唯一入口，避免两处口径漂移）。
 // 关键词筛选因需对齐前端渲染出的中文标题与摘要，统一由 queryAuditLogs 走 matchAuditKeyword 处理。
+// 离散字段均支持对应的 exclude_* 反选参数（重复参数或逗号分隔均可）。
 func (d *Deps) buildAuditQuery(c *gin.Context) *gorm.DB {
 	q := d.DB.Model(&models.AuditLog{})
 
-	// 1. 精确 action 筛选
-	if act := strings.TrimSpace(c.Query("action")); act != "" {
-		q = q.Where("action = ?", act)
-	}
+	// 1. action 筛选
+	q = applyAuditInFilter(q, "action", splitAuditFilterValues(c, "action"), false)
+	q = applyAuditInFilter(q, "action", splitAuditFilterValues(c, "exclude_action"), true)
 
-	// 2. 模块分类筛选：按写入时落库的 category 列精确匹配（单源见 models.AuditCategory）。
-	if cat := strings.TrimSpace(c.Query("category")); cat != "" {
-		q = q.Where("category = ?", cat)
-	}
+	// 2. 模块分类筛选：按写入时落库的 category 列匹配（单源见 models.AuditCategory）。
+	q = applyAuditInFilter(q, "category", splitAuditFilterValues(c, "category"), false)
+	q = applyAuditInFilter(q, "category", splitAuditFilterValues(c, "exclude_category"), true)
 
 	// 3. 操作人筛选
-	if op := strings.TrimSpace(c.Query("operator_id")); op != "" {
-		if opID := atoiDefault(op, 0); opID > 0 {
-			q = q.Where("operator_id = ?", opID)
-		}
-	}
-	if ot := strings.TrimSpace(c.Query("operator_type")); ot != "" {
-		q = q.Where("operator_type = ?", ot)
-	}
-	if name := strings.TrimSpace(c.Query("operator_name")); name != "" {
-		q = q.Where("operator_name = ?", name)
-	}
+	q = applyAuditIntInFilter(q, "operator_id", splitAuditIntFilterValues(c, "operator_id", false), false)
+	q = applyAuditIntInFilter(q, "operator_id", splitAuditIntFilterValues(c, "exclude_operator_id", false), true)
+	q = applyAuditInFilter(q, "operator_type", splitAuditFilterValues(c, "operator_type"), false)
+	q = applyAuditInFilter(q, "operator_type", splitAuditFilterValues(c, "exclude_operator_type"), true)
+	q = applyAuditInFilter(q, "operator_name", splitAuditFilterValues(c, "operator_name"), false)
+	q = applyAuditInFilter(q, "operator_name", splitAuditFilterValues(c, "exclude_operator_name"), true)
+
+	// 4. 来源 IP 筛选（支持精确匹配与多 IP 排除，如查找异常登录 IP）
+	q = applyAuditInFilter(q, "ip", splitAuditFilterValues(c, "ip"), false)
+	q = applyAuditInFilter(q, "ip", splitAuditFilterValues(c, "exclude_ip"), true)
 
 	// 5. 目标筛选（v5 新增）
-	if tt := strings.TrimSpace(c.Query("target_type")); tt != "" {
-		q = q.Where("target_type = ?", tt)
-	}
-	if tid := strings.TrimSpace(c.Query("target_id")); tid != "" {
-		if v := atoiDefault(tid, 0); v > 0 {
-			q = q.Where("target_id = ?", v)
-		}
-	}
+	q = applyAuditInFilter(q, "target_type", splitAuditFilterValues(c, "target_type"), false)
+	q = applyAuditInFilter(q, "target_type", splitAuditFilterValues(c, "exclude_target_type"), true)
+	q = applyAuditIntInFilter(q, "target_id", splitAuditIntFilterValues(c, "target_id", false), false)
+	q = applyAuditIntInFilter(q, "target_id", splitAuditIntFilterValues(c, "exclude_target_id", false), true)
 
-	// 6. 结果筛选（v5 新增）：status 精确值，或用 result=success|fail 粗筛
-	if st := strings.TrimSpace(c.Query("status")); st != "" {
-		if v := atoiDefault(st, -1); v >= 0 {
-			q = q.Where("status = ?", v)
+	// 6. 结果筛选（v5 新增）：status 精确值，或用 result=success|fail 粗筛（均支持 exclude_* 反选）
+	q = applyAuditIntInFilter(q, "status", splitAuditIntFilterValues(c, "status", true), false)
+	q = applyAuditIntInFilter(q, "status", splitAuditIntFilterValues(c, "exclude_status", true), true)
+	for _, r := range splitAuditFilterValues(c, "result") {
+		switch strings.ToLower(r) {
+		case "success":
+			q = q.Where("status >= 200 AND status < 400")
+		case "fail":
+			q = q.Where("status >= 400")
 		}
 	}
-	switch strings.ToLower(strings.TrimSpace(c.Query("result"))) {
-	case "success":
-		q = q.Where("status >= 200 AND status < 400")
-	case "fail":
-		q = q.Where("status >= 400")
+	for _, r := range splitAuditFilterValues(c, "exclude_result") {
+		switch strings.ToLower(r) {
+		case "success":
+			q = q.Where("(status < 200 OR status >= 400)")
+		case "fail":
+			q = q.Where("status < 400")
+		}
 	}
 
 	// 7. 时间范围筛选（入库与查询统一为 UTC：进程本地时区已在 main 固定为 UTC，

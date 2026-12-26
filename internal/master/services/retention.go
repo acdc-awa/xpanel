@@ -88,6 +88,33 @@ func SaveRetentionSettingsGroup(db *gorm.DB, vals map[string]string) error {
 	return nil
 }
 
+// CleanupExpiredAuditLogs 按分类自动保留天数清理过期审计日志。
+// 未单独配置保留天数的分类回退到全局 RetentionAuditDays(db)；空分类历史行同样按全局默认天数清理。
+func CleanupExpiredAuditLogs(db *gorm.DB, now time.Time) (int64, error) {
+	if db == nil {
+		return 0, nil
+	}
+	fallbackDays := RetentionAuditDays(db)
+	policy := models.LoadAuditPolicy(db)
+	var totalDeleted int64
+	for _, meta := range models.AllAuditCategories() {
+		days := policy.EffectiveRetentionDays(meta.Code, fallbackDays)
+		cutoff := now.AddDate(0, 0, -days).UTC()
+		q := db.Where("created_at < ?", cutoff)
+		if meta.Code == models.AuditCategoryOther {
+			q = q.Where("category = ? OR category = '' OR category IS NULL", meta.Code)
+		} else {
+			q = q.Where("category = ?", meta.Code)
+		}
+		res := q.Delete(&models.AuditLog{})
+		if res.Error != nil {
+			return totalDeleted, res.Error
+		}
+		totalDeleted += res.RowsAffected
+	}
+	return totalDeleted, nil
+}
+
 // TrafficSafeDeleteBefore 返回 traffic_logs 明细可安全清理的最晚「before」日期
 // （YYYY-MM-DD，删除动作删 period_start < before 00:00 的行，before 当日及以后保留）。
 // 两条安全线取较早者：

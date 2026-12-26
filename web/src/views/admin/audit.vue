@@ -45,24 +45,31 @@ const filterQuery = ref<PropertyFilterQuery>({
 const draftTimeRange = ref<DateRangeValue | null>(null)
 
 const filteringProperties: PropertyFilterProperty[] = [
-  { key: 'category', propertyLabel: '分类', groupValuesLabel: '选择分类', single: true },
-  { key: 'operator_type', propertyLabel: '操作人类型', groupValuesLabel: '选择操作人类型', single: true },
+  { key: 'category', propertyLabel: '分类', groupValuesLabel: '选择分类（支持手写 分类 != billing）', operators: ['=', '!='] },
+  { key: 'operator_type', propertyLabel: '操作人类型', groupValuesLabel: '选择操作人类型（支持 !=）', operators: ['=', '!='] },
   {
     key: 'operator_name',
     propertyLabel: '操作人',
-    groupValuesLabel: '选择或输入操作人邮箱',
-    single: true,
+    groupValuesLabel: '选择或输入操作人邮箱（支持 !=）',
+    operators: ['=', '!='],
     placeholder: '输入操作人邮箱后按回车',
   },
-  { key: 'target_type', propertyLabel: '目标类型', groupValuesLabel: '选择目标类型', single: true },
+  {
+    key: 'ip',
+    propertyLabel: 'IP',
+    groupValuesLabel: '选择或输入来源 IP（支持手写 IP != x.x.x.x）',
+    operators: ['=', '!='],
+    placeholder: '输入 IP 或手写 IP != 1.2.3.4',
+  },
+  { key: 'target_type', propertyLabel: '目标类型', groupValuesLabel: '选择目标类型（支持 !=）', operators: ['=', '!='] },
   {
     key: 'target_id',
     propertyLabel: '目标 ID',
-    groupValuesLabel: '输入目标数字 ID',
-    single: true,
+    groupValuesLabel: '输入目标数字 ID（支持 !=）',
+    operators: ['=', '!='],
     placeholder: '输入数字 ID 后按回车',
   },
-  { key: 'result', propertyLabel: '结果', groupValuesLabel: '选择结果', single: true },
+  { key: 'result', propertyLabel: '结果', groupValuesLabel: '选择结果（支持 !=）', operators: ['=', '!='], single: true },
   {
     key: 'time_range',
     propertyLabel: '时间范围',
@@ -74,8 +81,8 @@ const filteringProperties: PropertyFilterProperty[] = [
   {
     key: 'action',
     propertyLabel: '动作码',
-    groupValuesLabel: '输入精确动作码',
-    single: true,
+    groupValuesLabel: '输入精确动作码（支持 !=）',
+    operators: ['=', '!='],
     placeholder: '如 subscription_expired',
   },
 ]
@@ -110,15 +117,22 @@ const STATIC_FILTER_OPTIONS: PropertyFilterOption[] = [
   { propertyKey: 'result', value: 'fail', label: '失败' },
 ]
 
-// 静态枚举 + 当前已加载日志中出现过的操作人邮箱，方便下拉直选
+// 静态枚举 + 当前已加载日志中出现过的操作人邮箱与来源 IP，方便下拉直选
 const filteringOptions = computed<PropertyFilterOption[]>(() => {
-  const seen = new Set<string>()
+  const seenOps = new Set<string>()
+  const seenIPs = new Set<string>()
   const dyn: PropertyFilterOption[] = []
   for (const row of list.value) {
     const name = row.operator_name?.trim()
-    if (!name || seen.has(name)) continue
-    seen.add(name)
-    dyn.push({ propertyKey: 'operator_name', value: name, label: name })
+    if (name && !seenOps.has(name)) {
+      seenOps.add(name)
+      dyn.push({ propertyKey: 'operator_name', value: name, label: name })
+    }
+    const ip = row.ip?.trim()
+    if (ip && !seenIPs.has(ip)) {
+      seenIPs.add(ip)
+      dyn.push({ propertyKey: 'ip', value: ip, label: ip })
+    }
   }
   return [...STATIC_FILTER_OPTIONS, ...dyn]
 })
@@ -163,33 +177,45 @@ function onTimeRangePicked(
 
 function currentQuery(): AuditLogQueryParams {
   const params: AuditLogQueryParams = {}
+  const multi: Record<string, string[]> = {}
+  const push = (k: string, v: string) => {
+    if (!multi[k]) multi[k] = []
+    if (!multi[k].includes(v)) multi[k].push(v)
+  }
   for (const tok of filterQuery.value.tokens) {
     const val = tok.value.trim()
     if (!val) continue
+    const neg = tok.operator === '!=' || tok.operator === '!:'
     switch (tok.propertyKey) {
       case undefined:
       case '':
         params.keyword = val
         break
       case 'category':
-        params.category = val
+        push(neg ? 'exclude_category' : 'category', val)
         break
       case 'operator_type':
-        params.operator_type = val
+        push(neg ? 'exclude_operator_type' : 'operator_type', val)
         break
       case 'operator_name':
-        params.operator_name = val
+        push(neg ? 'exclude_operator_name' : 'operator_name', val)
+        break
+      case 'ip':
+        push(neg ? 'exclude_ip' : 'ip', val)
         break
       case 'target_type':
-        params.target_type = val
+        push(neg ? 'exclude_target_type' : 'target_type', val)
         break
       case 'target_id': {
         const id = Number(val)
-        if (Number.isInteger(id) && id > 0) params.target_id = id
+        if (Number.isInteger(id) && id > 0) push(neg ? 'exclude_target_id' : 'target_id', String(id))
         break
       }
       case 'result':
-        if (val === 'success' || val === 'fail') params.result = val
+        if (val === 'success' || val === 'fail') {
+          if (neg) params.exclude_result = val
+          else params.result = val
+        }
         break
       case 'time_range': {
         const [st, et] = val.split('|')
@@ -198,9 +224,12 @@ function currentQuery(): AuditLogQueryParams {
         break
       }
       case 'action':
-        params.action = val
+        push(neg ? 'exclude_action' : 'action', val)
         break
     }
+  }
+  for (const [k, vals] of Object.entries(multi)) {
+    ;(params as Record<string, string>)[k] = vals.join(',')
   }
   return params
 }

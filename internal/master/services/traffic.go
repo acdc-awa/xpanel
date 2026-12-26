@@ -848,7 +848,6 @@ func (s *TrafficService) runRetention() {
 	daysReports := RetentionNodeReportDays(s.DB)
 	daysAudit := RetentionAuditDays(s.DB)
 	cutReports := now.AddDate(0, 0, -daysReports)
-	cutAudit := now.AddDate(0, 0, -daysAudit)
 
 	// traffic_logs 删除上界须同时受「保留天数」与「安全线」（计费周期 + 每日聚合窗口）约束：
 	// 保留天数小于某用户计费周期时会删掉仍在计费期内的明细，导致用量/配额少算。
@@ -873,10 +872,10 @@ func (s *TrafficService) runRetention() {
 	} else if res.RowsAffected > 0 {
 		log.Printf("traffic: 清理 %d 条过期流量批次去重记录（保留 %d 天）", res.RowsAffected, trafficBatchRetentionDays)
 	}
-	if res := s.DB.Where("created_at < ?", cutAudit).Delete(&models.AuditLog{}); res.Error != nil {
-		log.Printf("traffic: 清理 audit_logs 失败: %v", res.Error)
-	} else if res.RowsAffected > 0 {
-		log.Printf("traffic: 清理 %d 条过期 audit_logs（保留 %d 天）", res.RowsAffected, daysAudit)
+	if deleted, err := CleanupExpiredAuditLogs(s.DB, now); err != nil {
+		log.Printf("traffic: 清理 audit_logs 失败: %v", err)
+	} else if deleted > 0 {
+		log.Printf("traffic: 清理 %d 条过期 audit_logs（按分类保留策略，默认 %d 天）", deleted, daysAudit)
 	}
 
 	// 流量明细兜底压缩：正常写入已按小时分桶，仅在探测到非整点明细

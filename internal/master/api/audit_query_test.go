@@ -188,3 +188,53 @@ func TestAuditListDetailTruncated(t *testing.T) {
 	assert.False(t, truncated)
 	assert.Equal(t, `{"v":2}`, short)
 }
+
+// 来源 IP 筛选与反选（exclude_*）：支持单值、逗号多值、重复参数及组合过滤。
+func TestAuditIPAndExcludeFilters(t *testing.T) {
+	db := newAuditQueryDB(t)
+	require.NoError(t, db.Create([]models.AuditLog{
+		{OperatorType: "user", OperatorID: 10, OperatorName: "u1@x.com", Action: "auth.login", Category: "auth", Status: 200, IP: "1.1.1.1", Detail: `{"v":2}`},
+		{OperatorType: "user", OperatorID: 11, OperatorName: "u2@x.com", Action: "auth.login", Category: "auth", Status: 200, IP: "2.2.2.2", Detail: `{"v":2}`},
+		{OperatorType: "user", OperatorID: 12, OperatorName: "u3@x.com", Action: "auth.login", Category: "auth", Status: 401, IP: "2001:db8::1", Detail: `{"v":2}`},
+	}).Error)
+
+	// IPv4 / IPv6 精确匹配
+	got := auditQuery(t, db, "?ip=1.1.1.1")
+	require.Len(t, got, 1)
+	assert.Equal(t, "u1@x.com", got[0].OperatorName)
+
+	got = auditQuery(t, db, "?ip=2001:db8::1")
+	require.Len(t, got, 1)
+	assert.Equal(t, "u3@x.com", got[0].OperatorName)
+
+	// 典型场景：查找异常登录 IP（category=auth 且排除已知 IP）
+	got = auditQuery(t, db, "?category=auth&exclude_ip=1.1.1.1,2.2.2.2")
+	require.Len(t, got, 2) // 2001:db8::1 以及无 IP 的原有 auth.login
+	for _, row := range got {
+		assert.NotEqual(t, "1.1.1.1", row.IP)
+		assert.NotEqual(t, "2.2.2.2", row.IP)
+	}
+
+	// 重复参数形式的 exclude_ip
+	got = auditQuery(t, db, "?category=auth&exclude_ip=1.1.1.1&exclude_ip=2001:db8::1")
+	require.Len(t, got, 2)
+
+	// 其他字段反选
+	got = auditQuery(t, db, "?exclude_category=auth,servers")
+	require.Len(t, got, 1)
+	assert.Equal(t, "users", got[0].Category)
+
+	got = auditQuery(t, db, "?category=auth&exclude_result=fail")
+	for _, row := range got {
+		assert.Less(t, row.Status, 400)
+	}
+
+	got = auditQuery(t, db, "?exclude_operator_name=u1@x.com,u2@x.com&category=auth")
+	require.Len(t, got, 2)
+
+	got = auditQuery(t, db, "?exclude_status=400,401")
+	for _, row := range got {
+		assert.NotEqual(t, 400, row.Status)
+		assert.NotEqual(t, 401, row.Status)
+	}
+}

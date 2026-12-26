@@ -26,6 +26,10 @@ func (s *AuditService) LogEvent(ev AuditEvent) {
 	if s == nil || s.DB == nil || strings.TrimSpace(ev.Action) == "" {
 		return
 	}
+	category := models.AuditCategory(ev.Action)
+	if !models.IsProtectedAuditAction(ev.Action) && models.LoadAuditPolicy(s.DB).IsCategoryDisabled(category) {
+		return
+	}
 	if ev.OperatorName == "" && ev.OperatorID > 0 {
 		ev.OperatorName = auditEmailByID(s.DB, ev.OperatorID)
 	}
@@ -44,7 +48,7 @@ func (s *AuditService) LogEvent(ev AuditEvent) {
 		OperatorID:   ev.OperatorID,
 		OperatorName: ev.OperatorName,
 		Action:       ev.Action,
-		Category:     models.AuditCategory(ev.Action),
+		Category:     category,
 		TargetType:   ev.TargetType,
 		TargetID:     ev.TargetID,
 		TargetName:   ev.TargetName,

@@ -114,11 +114,28 @@ export interface LogDayStat {
   audit_logs: number
 }
 
+export interface AuditCategoryStat {
+  code: string
+  label: string
+  locked: boolean
+  total: number
+  disabled: boolean
+  retention_days: number
+}
+
+export interface AuditPolicy {
+  disabled_categories: string[]
+  skip_restart_xray: boolean
+  retention_days: Record<string, number>
+}
+
 export interface LogStats {
   days: LogDayStat[]
   totals: { traffic_logs: number; node_reports: number; audit_logs: number }
   traffic_min_delete: string
   retention: Record<string, string>
+  audit_categories: AuditCategoryStat[]
+  audit_policy: AuditPolicy
   sqlite_avail: boolean
   db_size?: number
   wal_size?: number
@@ -128,11 +145,29 @@ export function getLogStats(days: number) {
   return http.get<ApiResp<LogStats>>('/admin/data/log-stats', { params: { days } })
 }
 
-export function cleanupLogs(table: string, before: string) {
-  return http.post<ApiResp<{ table: string; before: string; deleted: number }>>('/admin/data/logs/cleanup', {
-    table,
-    before,
-  })
+export function cleanupLogs(table: string, before: string, categories?: string[]) {
+  const payload: { table: string; before: string; categories?: string[] } = { table, before }
+  if (categories && categories.length > 0) {
+    payload.categories = categories
+  }
+  return http.post<ApiResp<{ table: string; before: string; deleted: number; categories?: string[] }>>(
+    '/admin/data/logs/cleanup',
+    payload,
+  )
+}
+
+export function updateAuditPolicy(policy: AuditPolicy) {
+  return http.put<ApiResp<AuditPolicy>>('/admin/data/audit-policy', policy)
+}
+
+export interface AuditCleanupPreview {
+  before: string
+  total: number
+  counts: Record<string, number>
+}
+
+export function getAuditCleanupPreview(before: string) {
+  return http.get<ApiResp<AuditCleanupPreview>>('/admin/data/audit-cleanup-preview', { params: { before } })
 }
 
 export interface VacuumResult {
@@ -145,29 +180,6 @@ export interface VacuumResult {
 
 export function vacuumDatabase() {
   return http.post<ApiResp<VacuumResult>>('/admin/data/vacuum')
-}
-
-export interface CompactStats {
-  traffic_rows_before: number
-  traffic_rows_after: number
-  traffic_rows_removed: number
-  node_rows_before: number
-  node_rows_after: number
-  node_rows_removed: number
-}
-
-export interface CompactResult {
-  stats: CompactStats
-  db_size_before?: number
-  wal_size_before?: number
-  db_size_after?: number
-  wal_size_after?: number
-  reclaimed?: number
-  vacuum_error?: string
-}
-
-export function compactHistory() {
-  return http.post<ApiResp<CompactResult>>('/admin/data/compact')
 }
 
 export interface SystemStatus {
@@ -1219,19 +1231,31 @@ export function adminCancelOrder(orderNo: string) {
 
 export interface AuditLogQueryParams {
   action?: string
+  exclude_action?: string
   category?: string
+  exclude_category?: string
   keyword?: string
   operator_id?: number
+  exclude_operator_id?: string
   operator_type?: string
+  exclude_operator_type?: string
   /** 操作人快照精确匹配（v5：写入时的邮箱） */
   operator_name?: string
+  exclude_operator_name?: string
+  /** 来源 IP 精确匹配 / 排除（支持逗号分隔多值） */
+  ip?: string
+  exclude_ip?: string
   /** 目标对象类型（user/server/inbound/...）与主键，v5 新增 */
   target_type?: string
-  target_id?: number
+  exclude_target_type?: string
+  target_id?: number | string
+  exclude_target_id?: string
   /** HTTP 状态码精确值 */
-  status?: number
+  status?: number | string
+  exclude_status?: string
   /** 结果粗筛：status 2xx/3xx = success，>=400 = fail */
   result?: 'success' | 'fail'
+  exclude_result?: 'success' | 'fail'
   start_time?: string
   end_time?: string
 }

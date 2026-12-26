@@ -232,6 +232,9 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := PurgeAuditNoise(db); err != nil {
 		return err
 	}
+	if err := BackfillAuditPolicyRetention(db); err != nil {
+		return err
+	}
 	return migrateUserSubscribeTokens(db)
 }
 

@@ -4,7 +4,6 @@ package api
 
 import (
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -120,11 +119,50 @@ func (d *Deps) AdminLogStats(c *gin.Context) {
 		totals[table] = total
 	}
 
+	type auditCatCount struct {
+		Category string `gorm:"column:category"`
+		N        int64  `gorm:"column:n"`
+	}
+	var catRows []auditCatCount
+	if err := d.DB.Model(&models.AuditLog{}).
+		Select("category, COUNT(*) AS n").
+		Group("category").
+		Scan(&catRows).Error; err != nil {
+		util.ServerError(c, "统计失败")
+		return
+	}
+	catTotals := map[string]int64{}
+	for _, r := range catRows {
+		code := r.Category
+		if !models.IsValidAuditCategory(code) {
+			code = models.AuditCategoryOther
+		}
+		catTotals[code] += r.N
+	}
+	auditPolicy := models.LoadAuditPolicy(d.DB)
+	auditCategories := make([]gin.H, 0, len(models.AllAuditCategories()))
+	for _, meta := range models.AllAuditCategories() {
+		retentionDays := 0
+		if v, ok := auditPolicy.RetentionDays[meta.Code]; ok {
+			retentionDays = v
+		}
+		auditCategories = append(auditCategories, gin.H{
+			"code":           meta.Code,
+			"label":          meta.Label,
+			"locked":         meta.Locked,
+			"total":          catTotals[meta.Code],
+			"disabled":       auditPolicy.IsCategoryDisabled(meta.Code),
+			"retention_days": retentionDays,
+		})
+	}
+
 	resp := gin.H{
 		"days":               dayList,
 		"totals":             totals,
 		"traffic_min_delete": services.TrafficSafeDeleteBefore(d.DB, now),
 		"retention":          services.RetentionSettingsGroup(d.DB),
+		"audit_categories":   auditCategories,
+		"audit_policy":       auditPolicy,
 		"sqlite_avail":       d.Cfg != nil && d.Cfg.DB.Driver == "sqlite",
 	}
 	if resp["sqlite_avail"] == true {
@@ -137,12 +175,13 @@ func (d *Deps) AdminLogStats(c *gin.Context) {
 }
 
 // AdminCleanupLogs POST /api/v1/admin/data/logs/cleanup
-// {table, before}：删除时间字段早于 before（YYYY-MM-DD 00:00）的日志行。
-// traffic_logs 受安全上界约束（计费周期 + 每日聚合窗口）；审计由中间件自动落库。
+// {table, before, categories?}：删除时间字段早于 before（YYYY-MM-DD 00:00）的日志行。
+// traffic_logs 受安全上界约束（计费周期 + 每日聚合窗口）；audit_logs 支持按分类筛选；审计由中间件自动落库。
 func (d *Deps) AdminCleanupLogs(c *gin.Context) {
 	var req struct {
-		Table  string `json:"table" binding:"required"`
-		Before string `json:"before" binding:"required"`
+		Table      string   `json:"table" binding:"required"`
+		Before     string   `json:"before" binding:"required"`
+		Categories []string `json:"categories"`
 	}
 	if !util.BindJSON(c, &req) {
 		return
@@ -150,6 +189,10 @@ func (d *Deps) AdminCleanupLogs(c *gin.Context) {
 	field, ok := logTables[req.Table]
 	if !ok {
 		util.BadRequest(c, "无效的日志类型")
+		return
+	}
+	if req.Table != "audit_logs" && len(req.Categories) > 0 {
+		util.BadRequest(c, "仅审计日志支持按分类清理")
 		return
 	}
 	before, err := time.ParseInLocation("2006-01-02", req.Before, services.BusinessLocation(d.DB))
@@ -183,12 +226,102 @@ func (d *Deps) AdminCleanupLogs(c *gin.Context) {
 	default:
 		model = &models.AuditLog{}
 	}
-	res := d.DB.Where(field+" < ?", before.UTC()).Delete(model)
+	q := d.DB.Where(field+" < ?", before.UTC())
+	var cleanedCats []string
+	if req.Table == "audit_logs" && len(req.Categories) > 0 {
+		seen := map[string]bool{}
+		includeOther := false
+		for _, raw := range req.Categories {
+			code := strings.TrimSpace(raw)
+			if !models.IsValidAuditCategory(code) {
+				util.BadRequest(c, "无效的审计分类: "+code)
+				return
+			}
+			if seen[code] {
+				continue
+			}
+			seen[code] = true
+			cleanedCats = append(cleanedCats, code)
+			if code == models.AuditCategoryOther {
+				includeOther = true
+			}
+		}
+		if includeOther {
+			q = q.Where("category IN ? OR category = '' OR category IS NULL", cleanedCats)
+		} else {
+			q = q.Where("category IN ?", cleanedCats)
+		}
+	}
+	res := q.Delete(model)
 	if res.Error != nil {
 		util.ServerError(c, "清理失败")
 		return
 	}
-	util.OK(c, gin.H{"table": req.Table, "before": req.Before, "deleted": res.RowsAffected})
+	resp := gin.H{"table": req.Table, "before": req.Before, "deleted": res.RowsAffected}
+	if len(cleanedCats) > 0 {
+		resp["categories"] = cleanedCats
+	}
+	util.OK(c, resp)
+}
+
+// AdminAuditCleanupPreview GET /api/v1/admin/data/audit-cleanup-preview?before=YYYY-MM-DD
+// 统计早于 before（业务时区当日 00:00）的各分类审计日志条数，供清理前 Multiselect 实时联动显示。
+func (d *Deps) AdminAuditCleanupPreview(c *gin.Context) {
+	beforeStr := strings.TrimSpace(c.Query("before"))
+	if beforeStr == "" {
+		util.BadRequest(c, "请提供截止日期")
+		return
+	}
+	before, err := time.ParseInLocation("2006-01-02", beforeStr, services.BusinessLocation(d.DB))
+	if err != nil {
+		util.BadRequest(c, "无效的日期格式，需为 YYYY-MM-DD")
+		return
+	}
+	if before.After(time.Now()) {
+		util.BadRequest(c, "清理日期不能晚于今天")
+		return
+	}
+	type catCount struct {
+		Category string `gorm:"column:category"`
+		N        int64  `gorm:"column:n"`
+	}
+	var rows []catCount
+	if err := d.DB.Model(&models.AuditLog{}).
+		Select("category, COUNT(*) AS n").
+		Where("created_at < ?", before.UTC()).
+		Group("category").
+		Scan(&rows).Error; err != nil {
+		util.ServerError(c, "统计失败")
+		return
+	}
+	counts := make(map[string]int64, len(models.AllAuditCategories()))
+	for _, meta := range models.AllAuditCategories() {
+		counts[meta.Code] = 0
+	}
+	var total int64
+	for _, r := range rows {
+		code := r.Category
+		if !models.IsValidAuditCategory(code) {
+			code = models.AuditCategoryOther
+		}
+		counts[code] += r.N
+		total += r.N
+	}
+	util.OK(c, gin.H{"before": beforeStr, "total": total, "counts": counts})
+}
+
+// AdminUpdateAuditPolicy PUT /api/v1/admin/data/audit-policy
+// 更新审计记录开关、高频 restart_xray 忽略开关与按分类自动保留天数（billing/auth 锁定不可关闭）。
+func (d *Deps) AdminUpdateAuditPolicy(c *gin.Context) {
+	var req models.AuditPolicy
+	if !util.BindJSON(c, &req) {
+		return
+	}
+	if err := models.SaveAuditPolicy(d.DB, req); err != nil {
+		util.BadRequest(c, err.Error())
+		return
+	}
+	util.OK(c, models.LoadAuditPolicy(d.DB))
 }
 
 // AdminVacuum POST /api/v1/admin/data/vacuum —— SQLite 在线回收空间。
@@ -234,53 +367,4 @@ func sqliteFileSizes(path string) (dbSize, walSize int64) {
 		walSize = st.Size()
 	}
 	return
-}
-
-// AdminCompact POST /api/v1/admin/data/compact —— 压缩历史明细（在线迁移）。
-// 把存量 traffic_logs 归并到小时桶、node_reports 抽稀到分钟并清理超期行，口径不变、幂等；
-// SQLite 下随后 VACUUM 回收磁盘（既有库 auto_vacuum 多为 NONE，仅 incremental_vacuum 不生效，
-// 全量 VACUUM 才会真正缩小文件并转换为增量回收模式）。与「回收空间」共用 vacuumMu 串行化。
-func (d *Deps) AdminCompact(c *gin.Context) {
-	if !vacuumMu.TryLock() {
-		util.BadRequest(c, "数据维护正在进行中，请稍候")
-		return
-	}
-	defer vacuumMu.Unlock()
-
-	isSQLite := d.Cfg != nil && d.Cfg.DB.Driver == "sqlite"
-	var path string
-	var dbBefore, walBefore int64
-	if isSQLite {
-		path = strings.SplitN(d.Cfg.DB.DSN, "?", 2)[0]
-		dbBefore, walBefore = sqliteFileSizes(path)
-	}
-
-	st, err := services.CompactAll(d.DB, time.Now())
-	if err != nil {
-		log.Printf("data: 历史数据压缩失败: %v", err)
-		util.ServerError(c, "压缩失败，请查看服务端日志")
-		return
-	}
-
-	resp := gin.H{"stats": st}
-	if !isSQLite {
-		util.OK(c, resp)
-		return
-	}
-
-	d.DB.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
-	if err := d.DB.Exec("VACUUM").Error; err != nil {
-		// 明细已压缩完成，仅空间回收失败：如实返回压缩统计并提示重试回收。
-		log.Printf("data: 压缩后空间回收失败: %v", err)
-		resp["vacuum_error"] = "空间回收失败，请稍后重试"
-	} else {
-		d.DB.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
-	}
-	dbAfter, walAfter := sqliteFileSizes(path)
-	resp["db_size_before"] = dbBefore
-	resp["wal_size_before"] = walBefore
-	resp["db_size_after"] = dbAfter
-	resp["wal_size_after"] = walAfter
-	resp["reclaimed"] = (dbBefore + walBefore) - (dbAfter + walAfter)
-	util.OK(c, resp)
 }

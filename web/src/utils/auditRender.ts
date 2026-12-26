@@ -986,6 +986,7 @@ export function getActionMeta(action: string, method = '', detail = ''): ActionM
     else if (act.startsWith('backup')) title = '备份操作'
     else if (act.startsWith('topology')) title = '保存拓扑布局'
     else if (act === 'data.logs.cleanup') title = '清理历史日志'
+    else if (act === 'data.audit-policy') title = '更新审计策略'
     else if (act === 'data.vacuum') title = '压缩数据库'
     else if (act === 'data.compact') title = '合并日志表'
     else if (act.startsWith('data')) title = '数据运维'

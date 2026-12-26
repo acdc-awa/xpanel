@@ -509,22 +509,3 @@ func CompactNodeReports(db *gorm.DB, now time.Time) (before, after int64, err er
 	}
 	return before, after, nil
 }
-
-// CompactAll 依次执行两类压缩并汇总统计（traffic 先于 node，互不依赖）。
-func CompactAll(db *gorm.DB, now time.Time) (*CompactStats, error) {
-	st := &CompactStats{}
-	b, a, err := CompactTrafficLogs(db, now)
-	if err != nil {
-		return nil, err
-	}
-	st.TrafficRowsBefore, st.TrafficRowsAfter = b, a
-	st.TrafficRowsRemoved = b - a
-
-	b, a, err = CompactNodeReports(db, now)
-	if err != nil {
-		return nil, err
-	}
-	st.NodeRowsBefore, st.NodeRowsAfter = b, a
-	st.NodeRowsRemoved = b - a
-	return st, nil
-}
