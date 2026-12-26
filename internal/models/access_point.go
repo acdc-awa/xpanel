@@ -15,6 +15,28 @@ const (
 	CertVerifyInsecure   = "insecure"    // 跳过证书校验（skip-cert-verify / allowInsecure）
 )
 
+// 接入点出站/连接 IP 版本策略（mihomo 通用字段 ip-version）。
+// 空串表示不输出该字段，遵循客户端默认行为（mihomo 默认 dual）。
+const (
+	IPVersionAuto       = ""
+	IPVersionDual       = "dual"
+	IPVersionIPv4       = "ipv4"
+	IPVersionIPv6       = "ipv6"
+	IPVersionIPv4Prefer = "ipv4-prefer"
+	IPVersionIPv6Prefer = "ipv6-prefer"
+)
+
+// NormalizeIPVersion 归一化并校验 ip-version 枚举值；非法值返回 ("", false)。
+func NormalizeIPVersion(raw string) (string, bool) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	switch v {
+	case IPVersionAuto, IPVersionDual, IPVersionIPv4, IPVersionIPv6, IPVersionIPv4Prefer, IPVersionIPv6Prefer:
+		return v, true
+	default:
+		return "", false
+	}
+}
+
 // AccessPointClientTLS 接入点客户端安全层（TLS）配置（落库 JSON，零值即完全继承入站）。
 // 仅在订阅生成（RoleSubscription）时生效；节点间互联（RolePeer）完全忽略。
 type AccessPointClientTLS struct {
@@ -142,6 +164,7 @@ type UserAccessPoint struct {
 	Name            string    `gorm:"type:varchar(128);not null" json:"name"`                    // 接入点显示名称，如 "香港直连 H3"
 	CustomHost      string    `gorm:"type:varchar(255);default:''" json:"custom_host,omitempty"` // 可选自定义连接域名/IP（留空继承服务器 Host）
 	CustomPort      int       `gorm:"default:0" json:"custom_port,omitempty"`                    // 可选自定义连接端口（0=继承目标入站端口；UDS 目标必填）
+	IPVersion       string    `gorm:"column:ip_version;type:varchar(16);default:''" json:"ip_version,omitempty"` // 可选 mihomo ip-version（""=不输出 | dual/ipv4/ipv6/ipv4-prefer/ipv6-prefer）
 	ClientTLSJSON   string    `gorm:"column:client_tls_json;type:text;default:''" json:"-"`      // 客户端 TLS 覆写 JSON（对外以结构化 client_tls 暴露）
 	TargetType      string    `gorm:"type:varchar(32);not null;default:''" json:"target_type"`   // "inbound" | ""（2026-08-24 起 L4 中转建模退役，端点由 CustomHost/Port 覆写表达）
 	TargetInboundID *uint64   `gorm:"index" json:"target_inbound_id"`                            // 连线目标入站 ID

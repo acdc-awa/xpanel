@@ -168,6 +168,9 @@ func formatClashNode(dto *contracts.ProxyNodeDTO) string {
 		parts = append(parts, "type: vless")
 		parts = append(parts, fmt.Sprintf("server: %s", dto.ServerHost))
 		parts = append(parts, fmt.Sprintf("port: %d", dto.ServerPort))
+		if dto.IPVersion != "" {
+			parts = append(parts, fmt.Sprintf("ip-version: %s", dto.IPVersion))
+		}
 		parts = append(parts, fmt.Sprintf("uuid: %s", dto.Auth.UUID))
 		parts = append(parts, "udp: true")
 
@@ -254,6 +257,9 @@ func formatClashNode(dto *contracts.ProxyNodeDTO) string {
 		parts = append(parts, "type: hysteria2")
 		parts = append(parts, fmt.Sprintf("server: %s", dto.ServerHost))
 		parts = append(parts, fmt.Sprintf("port: %d", dto.ServerPort))
+		if dto.IPVersion != "" {
+			parts = append(parts, fmt.Sprintf("ip-version: %s", dto.IPVersion))
+		}
 		parts = append(parts, fmt.Sprintf("password: '%s'", escapeSingleQuote(password)))
 		if dto.Security != nil {
 			if dto.Security.SNI != "" {
@@ -296,6 +302,9 @@ func formatClashNode(dto *contracts.ProxyNodeDTO) string {
 		parts = append(parts, "type: socks5")
 		parts = append(parts, fmt.Sprintf("server: %s", dto.ServerHost))
 		parts = append(parts, fmt.Sprintf("port: %d", dto.ServerPort))
+		if dto.IPVersion != "" {
+			parts = append(parts, fmt.Sprintf("ip-version: %s", dto.IPVersion))
+		}
 		if dto.Auth != nil && dto.Auth.User != "" {
 			parts = append(parts, fmt.Sprintf("username: '%s'", escapeSingleQuote(dto.Auth.User)))
 			parts = append(parts, fmt.Sprintf("password: '%s'", escapeSingleQuote(dto.Auth.Password)))
@@ -315,6 +324,9 @@ func formatClashNode(dto *contracts.ProxyNodeDTO) string {
 		parts = append(parts, "type: http")
 		parts = append(parts, fmt.Sprintf("server: %s", dto.ServerHost))
 		parts = append(parts, fmt.Sprintf("port: %d", dto.ServerPort))
+		if dto.IPVersion != "" {
+			parts = append(parts, fmt.Sprintf("ip-version: %s", dto.IPVersion))
+		}
 		if dto.Auth != nil && dto.Auth.User != "" {
 			parts = append(parts, fmt.Sprintf("username: '%s'", escapeSingleQuote(dto.Auth.User)))
 			parts = append(parts, fmt.Sprintf("password: '%s'", escapeSingleQuote(dto.Auth.Password)))
@@ -729,5 +741,11 @@ func ResolveAPSubscription(ap *models.UserAccessPoint, srvMap map[uint64]models.
 			targetCert = &c
 		}
 	}
-	return projectInboundDTO(&targetInb, host, port, name, userUUID, contracts.ClientTLSOverrideFromModel(ap.DecodeClientTLS()), targetCert)
+	dto := projectInboundDTO(&targetInb, host, port, name, userUUID, contracts.ClientTLSOverrideFromModel(ap.DecodeClientTLS()), targetCert)
+	if dto != nil {
+		if ipVer, ok := models.NormalizeIPVersion(ap.IPVersion); ok && ipVer != "" {
+			dto.IPVersion = ipVer
+		}
+	}
+	return dto
 }

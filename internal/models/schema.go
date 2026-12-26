@@ -118,7 +118,8 @@ const (
 	//     nic_cal_tx_offset（本周期手动校准，跨周期自动失效）；
 	//  ③ 退役 server_nic_traffic_daily 日表，迁移至 server_nic_traffic（UTC 时间戳小时桶 + 重置分钟自动切桶 +
 	//     单口基线/boot_id JSON），并统一切换服务器网卡额度与展示为 1000 进制 GB；
-	//  ④ 套餐库存上限（2026-12-26 追加，并入本未发版步）：plans 新增 capacity_limit 列（default 0，0=不限量）；
+	//  ④ 套餐库存上限与接入点 IP 版本（2026-12-26 追加，并入本未发版步）：plans 新增 capacity_limit 列
+	//     （default 0，0=不限量）；user_access_points 新增 ip_version 列（default ''，可选 mihomo ip-version）；
 	//     同步取消路由层 BT 隐式注入并由启动迁移为存量无 BT 服务器补显式规则。
 	DBSchemaVersion = 11
 

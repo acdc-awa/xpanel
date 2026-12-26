@@ -420,12 +420,16 @@ export interface AccessPointClientTLS {
   ech_query_server_name?: string
 }
 
+// 接入点 mihomo ip-version 策略（空串 = 不输出，遵循客户端默认）
+export type AccessPointIPVersion = '' | 'dual' | 'ipv4' | 'ipv6' | 'ipv4-prefer' | 'ipv6-prefer'
+
 // 用户接入点（订阅与客户端对外配置的唯一真源）
 export interface UserAccessPoint {
   id: number
   name: string
   custom_host?: string
   custom_port?: number
+  ip_version?: AccessPointIPVersion
   client_tls?: AccessPointClientTLS | null
   target_type: 'inbound' | ''
   target_inbound_id?: number

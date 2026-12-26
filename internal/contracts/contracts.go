@@ -16,6 +16,7 @@ type ProxyNodeDTO struct {
 	Name       string
 	ServerHost string // 客户端连接的主机名/IP（由接入点或服务器 Host 决议）
 	ServerPort int    // 客户端连接的端口（由接入点或入站端口决议）
+	IPVersion  string // 可选 mihomo ip-version（""=不输出 | dual/ipv4/ipv6/ipv4-prefer/ipv6-prefer）
 	Protocol   string // vless / vmess / trojan / ss / hysteria2 ...
 
 	Transport *TransportOptions    // 传输层能力（tcp/xhttp/ws/grpc/quic...）

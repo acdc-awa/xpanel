@@ -304,3 +304,87 @@ func TestBuildNodeDTO_InheritInboundALPN_And_Hysteria2(t *testing.T) {
 		t.Fatalf("Hysteria 2 不得输出 uTLS Fingerprint: %q", dtoHy2.Security.Fingerprint)
 	}
 }
+
+// TestResolveAPSubscription_IPVersion 验证接入点 ip-version 透传到 Clash YAML（含显式 dual），
+// 留空时不输出，且不影响 Base64 分享链接。
+func TestResolveAPSubscription_IPVersion(t *testing.T) {
+	srv := models.Server{ID: 1, Name: "S1", Host: "s1.example.com"}
+	vlessID := uint64(40)
+	hy2ID := uint64(41)
+	inbVless := models.Inbound{
+		ID:             vlessID,
+		ServerID:       1,
+		Tag:            "vless-tcp",
+		Protocol:       models.ProtocolVless,
+		Port:           443,
+		StreamSettings: `{"network":"tcp","security":"tls","tlsSettings":{"serverName":"s1.example.com"}}`,
+		Type:           models.InboundTypeUser,
+		Enabled:        true,
+	}
+	inbHy2 := models.Inbound{
+		ID:             hy2ID,
+		ServerID:       1,
+		Tag:            "hy2-1",
+		Protocol:       models.ProtocolHysteria,
+		Port:           8443,
+		StreamSettings: `{"network":"hysteria","security":"tls","tlsSettings":{"serverName":"s1.example.com"}}`,
+		Type:           models.InboundTypeUser,
+		Enabled:        true,
+	}
+	srvMap := map[uint64]models.Server{srv.ID: srv}
+	inbMap := map[uint64]models.Inbound{vlessID: inbVless, hy2ID: inbHy2}
+	uuid := "11111111-2222-3333-4444-555555555555"
+
+	// 1. 留空不输出 ip-version
+	apEmpty := models.UserAccessPoint{ID: 1, Name: "Empty", TargetType: "inbound", TargetInboundID: &vlessID, Enabled: true}
+	dtoEmpty := ResolveAPSubscription(&apEmpty, srvMap, inbMap, uuid)
+	if dtoEmpty == nil {
+		t.Fatal("dtoEmpty 为 nil")
+	}
+	if dtoEmpty.IPVersion != "" {
+		t.Fatalf("留空应为空串，实际 %q", dtoEmpty.IPVersion)
+	}
+	yamlEmpty := BuildClashWithTemplate([]contracts.ProxyNodeDTO{*dtoEmpty}, "")
+	if strings.Contains(yamlEmpty, "ip-version:") {
+		t.Errorf("留空不得输出 ip-version:\n%s", yamlEmpty)
+	}
+
+	// 2. 显式 dual 也必须输出
+	apDual := models.UserAccessPoint{ID: 2, Name: "Dual", IPVersion: "dual", TargetType: "inbound", TargetInboundID: &vlessID, Enabled: true}
+	dtoDual := ResolveAPSubscription(&apDual, srvMap, inbMap, uuid)
+	yamlDual := BuildClashWithTemplate([]contracts.ProxyNodeDTO{*dtoDual}, "")
+	if !strings.Contains(yamlDual, "ip-version: dual") {
+		t.Errorf("显式 dual 必须输出 ip-version: dual:\n%s", yamlDual)
+	}
+
+	// 3. Hysteria 2 + ipv6-prefer
+	apHy2 := models.UserAccessPoint{ID: 3, Name: "Hy2V6", IPVersion: "ipv6-prefer", TargetType: "inbound", TargetInboundID: &hy2ID, Enabled: true}
+	dtoHy2 := ResolveAPSubscription(&apHy2, srvMap, inbMap, uuid)
+	yamlHy2 := BuildClashWithTemplate([]contracts.ProxyNodeDTO{*dtoHy2}, "")
+	if !strings.Contains(yamlHy2, "ip-version: ipv6-prefer") {
+		t.Errorf("hy2 应输出 ip-version: ipv6-prefer:\n%s", yamlHy2)
+	}
+
+	// 4. socks5 / http 通用字段输出
+	socksYAML := BuildClashWithTemplate([]contracts.ProxyNodeDTO{{
+		Name: "S5", ServerHost: "s5.example.com", ServerPort: 1080, IPVersion: "ipv4", Protocol: "socks5", Auth: &contracts.ClientCredentialDTO{},
+	}, {
+		Name: "H1", ServerHost: "h1.example.com", ServerPort: 8080, IPVersion: "ipv4-prefer", Protocol: "http", Auth: &contracts.ClientCredentialDTO{},
+	}}, "")
+	if !strings.Contains(socksYAML, "type: socks5, server: s5.example.com, port: 1080, ip-version: ipv4") {
+		t.Errorf("socks5 缺少 ip-version: ipv4:\n%s", socksYAML)
+	}
+	if !strings.Contains(socksYAML, "type: http, server: h1.example.com, port: 8080, ip-version: ipv4-prefer") {
+		t.Errorf("http 缺少 ip-version: ipv4-prefer:\n%s", socksYAML)
+	}
+
+	// 5. Base64 链接不包含 ip-version
+	rawB64 := BuildBase64([]contracts.ProxyNodeDTO{*dtoDual})
+	dec, err := base64.StdEncoding.DecodeString(rawB64)
+	if err != nil {
+		t.Fatalf("Base64 解码失败: %v", err)
+	}
+	if strings.Contains(string(dec), "ip-version") || strings.Contains(string(dec), "ip_version") {
+		t.Errorf("Base64 分享链接不应包含 ip-version: %s", string(dec))
+	}
+}

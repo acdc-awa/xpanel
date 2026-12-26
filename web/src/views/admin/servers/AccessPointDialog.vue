@@ -33,7 +33,7 @@ import {
   type UserAccessPoint,
   type AccessPointClientTLS,
 } from '@/api/admin'
-import type { CertVerifyMode } from '@/api/types'
+import type { AccessPointIPVersion, CertVerifyMode } from '@/api/types'
 import { errMsg } from '@/api/http'
 import TipIcon from '@/components/base/TipIcon.vue'
 import { isUdsListen, stripUdsPerm } from '@/components/topology/model'
@@ -94,7 +94,56 @@ const form = reactive({
   remark: '',
   custom_host: '',
   custom_port: 0,
+  ip_version: '' as AccessPointIPVersion,
   target_inbound_id: 0,
+})
+
+const ipVersionOptions = [
+  { label: '默认（不输出，遵循客户端默认）', value: '' },
+  { label: 'dual（双栈）', value: 'dual' },
+  { label: 'ipv4（仅 IPv4）', value: 'ipv4' },
+  { label: 'ipv6（仅 IPv6）', value: 'ipv6' },
+  { label: 'ipv4-prefer（优先 IPv4）', value: 'ipv4-prefer' },
+  { label: 'ipv6-prefer（优先 IPv6）', value: 'ipv6-prefer' },
+]
+
+function detectIPLiteral(host: string): 'ipv4' | 'ipv6' | '' {
+  const h = host.trim().replace(/^\[|\]$/g, '')
+  if (!h) return ''
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) {
+    const ok = h.split('.').every((seg) => {
+      const n = Number(seg)
+      return n >= 0 && n <= 255
+    })
+    return ok ? 'ipv4' : ''
+  }
+  if (h.includes(':') && /^[0-9a-fA-F:.]+$/.test(h)) {
+    return 'ipv6'
+  }
+  return ''
+}
+
+const effectiveHostForCheck = computed(() => {
+  const custom = form.custom_host.trim()
+  if (custom) return custom
+  const srv = effectiveServers.value.find((s) => s.id === targetServerId.value)
+  return srv?.host?.trim() || ''
+})
+
+const ipVersionConstraintText = computed(() => {
+  const ver = form.ip_version
+  if (!ver) return '仅影响 Clash / mihomo 订阅输出（留空不输出该字段）。'
+  const lit = detectIPLiteral(effectiveHostForCheck.value)
+  if (lit === 'ipv4' && (ver === 'ipv6' || ver === 'ipv6-prefer')) {
+    return `提示：当前生效地址 (${effectiveHostForCheck.value}) 为 IPv4 字面量，与 ${ver} 冲突；该选项仅在域名解析时生效。`
+  }
+  if (lit === 'ipv6' && (ver === 'ipv4' || ver === 'ipv4-prefer')) {
+    return `提示：当前生效地址 (${effectiveHostForCheck.value}) 为 IPv6 字面量，与 ${ver} 冲突；该选项仅在域名解析时生效。`
+  }
+  if (lit) {
+    return `提示：当前生效地址为纯 IP，mihomo 的 ip-version 通常仅在域名解析时生效。`
+  }
+  return '仅影响 Clash / mihomo 订阅输出；显式选择 dual 也会输出 ip-version: dual。'
 })
 
 const tlsForm = reactive({
@@ -397,6 +446,11 @@ function onTargetInboundChange(value: SelectValue) {
   form.target_inbound_id = Number.isFinite(id) && id > 0 ? id : 0
 }
 
+function onIPVersionChange(value: SelectValue) {
+  const raw = Array.isArray(value) ? value[0] : value
+  form.ip_version = (typeof raw === 'string' ? raw : '') as AccessPointIPVersion
+}
+
 function onFingerprintChange(value: SelectValue) {
   const raw = Array.isArray(value) ? value[0] : value
   tlsForm.fingerprint = String(raw ?? '')
@@ -530,6 +584,7 @@ function initForm() {
     form.remark = ap.remark || ''
     form.custom_host = ap.custom_host || ''
     form.custom_port = ap.custom_port || 0
+    form.ip_version = (ap.ip_version as AccessPointIPVersion) || ''
     if (ap.target_type === 'inbound' && ap.target_inbound_id) {
       form.target_inbound_id = ap.target_inbound_id
       const inb = effectiveInbounds.value.find((i) => i.id === ap.target_inbound_id)
@@ -546,6 +601,7 @@ function initForm() {
     form.remark = ''
     form.custom_host = ''
     form.custom_port = 0
+    form.ip_version = ''
     form.target_inbound_id = 0
     targetServerId.value = 0
     initTlsForm(null)
@@ -593,6 +649,7 @@ async function handleSave() {
       remark: form.remark,
       custom_host: bound ? form.custom_host.trim() : '',
       custom_port: bound ? form.custom_port || 0 : 0,
+      ip_version: bound ? form.ip_version : '',
       client_tls: bound ? buildClientTLSPayload() : null,
       target_type: bound ? 'inbound' : '',
       target_inbound_id: bound ? form.target_inbound_id : undefined,
@@ -740,6 +797,17 @@ async function handleDelete() {
                   />
                 </CsFormItem>
               </CsColumnLayout>
+              <CsFormItem
+                label="IP 版本（ip-version）"
+                :constraint-text="ipVersionConstraintText"
+              >
+                <CsSelect
+                  :model-value="form.ip_version"
+                  :options="ipVersionOptions"
+                  aria-label="IP 版本"
+                  @change="onIPVersionChange"
+                />
+              </CsFormItem>
             </template>
           </CsSpaceBetween>
         </CsContainer>

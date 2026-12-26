@@ -20,6 +20,7 @@ type accessPointForm struct {
 	Name               string                       `json:"name" binding:"required,max=128"`
 	CustomHost         string                       `json:"custom_host" binding:"max=255"`
 	CustomPort         int                          `json:"custom_port"`
+	IPVersion          string                       `json:"ip_version"`
 	ClientTLS          *models.AccessPointClientTLS `json:"client_tls"`
 	TargetType         string                       `json:"target_type"` // "inbound" | ""
 	TargetInboundID    *uint64                      `json:"target_inbound_id"`
@@ -355,6 +356,11 @@ func (d *Deps) AdminCreateAccessPoint(c *gin.Context) {
 		util.BadRequest(c, "自定义连接端口需在 0-65535 之间")
 		return
 	}
+	normIPVersion, ok := models.NormalizeIPVersion(req.IPVersion)
+	if !ok {
+		util.BadRequest(c, "IP 版本取值无效，仅支持留空、dual、ipv4、ipv6、ipv4-prefer、ipv6-prefer")
+		return
+	}
 	firstHop, ok := d.validateAccessPointTarget(c, req.TargetType, req.TargetInboundID)
 	if !ok {
 		return
@@ -378,6 +384,7 @@ func (d *Deps) AdminCreateAccessPoint(c *gin.Context) {
 		Name:            name,
 		CustomHost:      strings.TrimSpace(req.CustomHost),
 		CustomPort:      req.CustomPort,
+		IPVersion:       normIPVersion,
 		ClientTLSJSON:   models.EncodeClientTLS(normTLS),
 		TargetType:      req.TargetType,
 		TargetInboundID: req.TargetInboundID,
@@ -423,6 +430,7 @@ func (d *Deps) AdminUpdateAccessPoint(c *gin.Context) {
 		Name               string          `json:"name" binding:"required,max=128"`
 		CustomHost         string          `json:"custom_host" binding:"max=255"`
 		CustomPort         int             `json:"custom_port"`
+		IPVersion          *string         `json:"ip_version"` // 缺省=保留原值 / ""=清空 / 合法枚举=覆盖
 		ClientTLS          json.RawMessage `json:"client_tls"` // 三态：缺省=保留原值 / null或{}=清空 / 对象=覆盖
 		TargetType         string          `json:"target_type"`
 		TargetInboundID    *uint64         `json:"target_inbound_id"`
@@ -480,6 +488,14 @@ func (d *Deps) AdminUpdateAccessPoint(c *gin.Context) {
 	}
 	updates["custom_host"] = strings.TrimSpace(req.CustomHost)
 	updates["custom_port"] = req.CustomPort
+	if req.IPVersion != nil {
+		normIPVersion, ok := models.NormalizeIPVersion(*req.IPVersion)
+		if !ok {
+			util.BadRequest(c, "IP 版本取值无效，仅支持留空、dual、ipv4、ipv6、ipv4-prefer、ipv6-prefer")
+			return
+		}
+		updates["ip_version"] = normIPVersion
+	}
 	updates["client_tls_json"] = models.EncodeClientTLS(normTLS)
 	updates["target_type"] = req.TargetType
 	updates["target_inbound_id"] = req.TargetInboundID

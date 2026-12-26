@@ -367,3 +367,92 @@ func TestAccessPoint_ConnectForwardAndRelayInbounds(t *testing.T) {
 	r.ServeHTTP(w3, req3)
 	assert.Equal(t, http.StatusBadRequest, w3.Code, "AP 必须拒绝连接内部中继链路入站: %s", w3.Body.String())
 }
+
+func TestUserAccessPoints_IPVersion(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := setupAccessPointTestDB(t)
+	deps := &Deps{DB: db}
+	r := gin.New()
+	r.POST("/api/v1/admin/access-points", deps.AdminCreateAccessPoint)
+	r.PUT("/api/v1/admin/access-points/:id", deps.AdminUpdateAccessPoint)
+
+	// 1. 非法枚举值 -> 400
+	badBody, _ := json.Marshal(map[string]any{
+		"name":       "Bad IPVer",
+		"ip_version": "ipv5",
+	})
+	reqBad := httptest.NewRequest(http.MethodPost, "/api/v1/admin/access-points", bytes.NewReader(badBody))
+	reqBad.Header.Set("Content-Type", "application/json")
+	wBad := httptest.NewRecorder()
+	r.ServeHTTP(wBad, reqBad)
+	assert.Equal(t, http.StatusBadRequest, wBad.Code)
+
+	// 2. 创建并归一化大小写 " IPv4-Prefer " -> "ipv4-prefer"
+	okBody, _ := json.Marshal(map[string]any{
+		"name":       "V4 Prefer AP",
+		"ip_version": " IPv4-Prefer ",
+	})
+	reqOK := httptest.NewRequest(http.MethodPost, "/api/v1/admin/access-points", bytes.NewReader(okBody))
+	reqOK.Header.Set("Content-Type", "application/json")
+	wOK := httptest.NewRecorder()
+	r.ServeHTTP(wOK, reqOK)
+	require.Equal(t, http.StatusOK, wOK.Code, wOK.Body.String())
+
+	var createResp struct {
+		Code int `json:"code"`
+		Data struct {
+			AccessPoint AccessPointView `json:"access_point"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(wOK.Body.Bytes(), &createResp))
+	apID := createResp.Data.AccessPoint.ID
+	assert.Equal(t, "ipv4-prefer", createResp.Data.AccessPoint.IPVersion)
+
+	// 3. 更新时缺省 ip_version（如快捷切换启停）必须保留原值
+	toggleBody, _ := json.Marshal(map[string]any{
+		"name":    "V4 Prefer AP",
+		"enabled": false,
+	})
+	reqToggle := httptest.NewRequest(http.MethodPut, "/api/v1/admin/access-points/"+strconv.FormatUint(apID, 10), bytes.NewReader(toggleBody))
+	reqToggle.Header.Set("Content-Type", "application/json")
+	wToggle := httptest.NewRecorder()
+	r.ServeHTTP(wToggle, reqToggle)
+	require.Equal(t, http.StatusOK, wToggle.Code, wToggle.Body.String())
+	var toggleResp struct {
+		Data struct {
+			AccessPoint AccessPointView `json:"access_point"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(wToggle.Body.Bytes(), &toggleResp))
+	assert.Equal(t, "ipv4-prefer", toggleResp.Data.AccessPoint.IPVersion)
+	assert.False(t, toggleResp.Data.AccessPoint.Enabled)
+
+	// 4. 更新时非法枚举值 -> 400
+	badUpd, _ := json.Marshal(map[string]any{
+		"name":       "V4 Prefer AP",
+		"ip_version": "auto",
+	})
+	reqBadUpd := httptest.NewRequest(http.MethodPut, "/api/v1/admin/access-points/"+strconv.FormatUint(apID, 10), bytes.NewReader(badUpd))
+	reqBadUpd.Header.Set("Content-Type", "application/json")
+	wBadUpd := httptest.NewRecorder()
+	r.ServeHTTP(wBadUpd, reqBadUpd)
+	assert.Equal(t, http.StatusBadRequest, wBadUpd.Code)
+
+	// 5. 更新时显式传 "" -> 清空
+	clearBody, _ := json.Marshal(map[string]any{
+		"name":       "V4 Prefer AP",
+		"ip_version": "",
+	})
+	reqClear := httptest.NewRequest(http.MethodPut, "/api/v1/admin/access-points/"+strconv.FormatUint(apID, 10), bytes.NewReader(clearBody))
+	reqClear.Header.Set("Content-Type", "application/json")
+	wClear := httptest.NewRecorder()
+	r.ServeHTTP(wClear, reqClear)
+	require.Equal(t, http.StatusOK, wClear.Code, wClear.Body.String())
+	var clearResp struct {
+		Data struct {
+			AccessPoint AccessPointView `json:"access_point"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(wClear.Body.Bytes(), &clearResp))
+	assert.Equal(t, "", clearResp.Data.AccessPoint.IPVersion)
+}

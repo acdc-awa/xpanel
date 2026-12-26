@@ -376,6 +376,23 @@ function apEndpointText(ap: UserAccessPoint): string {
   return ''
 }
 
+function apIPVersionLabel(ver?: string): string {
+  switch (ver) {
+    case 'dual':
+      return '双栈'
+    case 'ipv4':
+      return 'IPv4'
+    case 'ipv6':
+      return 'IPv6'
+    case 'ipv4-prefer':
+      return 'IPv4优先'
+    case 'ipv6-prefer':
+      return 'IPv6优先'
+    default:
+      return ''
+  }
+}
+
 async function loadAccessPoints() {
   apLoading.value = true
   try {
@@ -751,10 +768,20 @@ function inboundTrafficTitle(row: InboundItem): string {
             </template>
 
             <template #cell-endpoint="{ row }">
-              <span v-if="apEndpointText(row)" class="cell-mono" :class="{ 'cell-muted': !row.enabled }">
-                {{ apEndpointText(row) }}
-              </span>
-              <span v-else class="cell-muted">自动继承</span>
+              <div class="endpoint-cell">
+                <span v-if="apEndpointText(row)" class="cell-mono" :class="{ 'cell-muted': !row.enabled }">
+                  {{ apEndpointText(row) }}
+                </span>
+                <span v-else class="cell-muted">自动继承</span>
+                <CsBadge
+                  v-if="apIPVersionLabel(row.ip_version)"
+                  class="nowrap-badge"
+                  :color="row.enabled ? 'blue' : 'grey'"
+                  :title="`ip-version: ${row.ip_version}`"
+                >
+                  {{ apIPVersionLabel(row.ip_version) }}
+                </CsBadge>
+              </div>
             </template>
 
             <template #cell-security="{ row }">
@@ -948,6 +975,14 @@ function inboundTrafficTitle(row: InboundItem): string {
 
 .traffic-text {
   font-variant-numeric: tabular-nums;
+}
+
+.endpoint-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  vertical-align: middle;
 }
 
 .status-cell {
