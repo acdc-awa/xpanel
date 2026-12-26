@@ -152,18 +152,9 @@ export interface TlsConfig {
 }
 
 export interface SockoptConfig {
-  enabled: boolean
-  tcp_fast_open: boolean
-  tcp_fast_open_qlen?: number
   tcp_congestion: string
-  tcp_mptcp: boolean
-  tcp_keep_alive_idle?: number
-  tcp_keep_alive_interval?: number
-  tcp_user_timeout?: number
   // 接收 PROXY Protocol 只在传输层（tcpSettings.acceptProxyProtocol）维护一个开关，
   // sockopt 不再重复提供（xray 运行时对两者取 OR，双开关会出现「关不掉」的假象）。
-  mark?: number
-  tproxy: 'off' | 'tproxy' | 'redirect'
   /** v6only：监听 `::` 时只接受 IPv6（默认双栈）；仅在 listen 为 `::` 时生效 */
   v6only: boolean
   /** 表单未提供的 sockopt 子键（tcpMaxSeg / tcpWindowClamp / interface / tcpNoDelay…），

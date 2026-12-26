@@ -20,8 +20,8 @@
       "port": 10001,
       "protocol": "tunnel",
       "settings": {
-        "followRedirect": false,
-        "network": "tcp,udp"
+        "allowedNetwork": "tcp,udp",
+        "followRedirect": false
       },
       "tag": "tunnel-10001"
     },

@@ -452,15 +452,8 @@ export interface UserAccessPoint {
 }
 
 export interface SockoptSettings {
-  mark?: number
-  tcp_fast_open?: boolean | number
-  tproxy?: 'off' | 'tproxy' | 'redirect'
   domain_strategy?: string
   tcp_congestion?: string
-  tcp_mptcp?: boolean
-  tcp_keep_alive_idle?: number
-  tcp_keep_alive_interval?: number
-  tcp_user_timeout?: number
   accept_proxy_protocol?: boolean
   interface?: string
   v6_only?: boolean

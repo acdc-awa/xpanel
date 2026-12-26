@@ -178,7 +178,7 @@ function removeHeader(index: number) {
 </script>
 
 <template>
-  <CsContainer header="xhttp (SplitHTTP) 传输流配置">
+  <CsContainer header="XHTTP 传输流配置">
     <CsAlert v-if="extraActive" type="warning" class="alert-gap">
       已配置 <code>extra</code>：xray 只保留外层的 mode / path / host，其余参数全部以 extra 为准，下方表单里的同类字段不会生效。
     </CsAlert>

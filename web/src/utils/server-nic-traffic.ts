@@ -124,24 +124,30 @@ export function nicPartialText(t: ServerNicTraffic | undefined): string {
   return `本周期数据自 ${compactMinuteLabel(t.tracked_since)} 起`
 }
 
-/** 卡片/概览的悬停说明：1000 进制 GB 口径 + 区间 + 双向明细 + 校准说明。 */
+export function formatSignedDecimalBytes(bytes: number): string {
+  if (bytes < 0) return `-${formatDecimalBytes(-bytes)}`
+  return formatDecimalBytes(bytes)
+}
+
+/** 本周期校准偏移总量（有效总量 - 实测原始总量；未校准为 0）。 */
+export function nicCalibratedTotalBytes(t: ServerNicTraffic | undefined): number {
+  if (!t?.calibrated) return 0
+  return (t.rx_bytes - (t.raw_rx_bytes ?? 0)) + (t.tx_bytes - (t.raw_tx_bytes ?? 0))
+}
+
+/** 卡片/概览的悬停说明：精简展示周期、实测上行/下行流量及校准总量（不拆分双向偏移）。 */
 export function nicTrafficTooltip(t: ServerNicTraffic | undefined): string {
   if (!t) return '该服务器尚未上报网卡流量'
   if (!hasNicTrafficData(t)) return '服务器尚未上报可用的网卡计数（需要 Agent 升级或服务器在线）'
+  const tx = t.calibrated ? (t.raw_tx_bytes ?? 0) : t.tx_bytes
+  const rx = t.calibrated ? (t.raw_rx_bytes ?? 0) : t.rx_bytes
   const parts = [
-    '网卡整机口径（按 1000 进制 GB 计费，含 SSH/系统更新等全部流量）',
-    `本周期 ${nicCycleRangeText(t)}（${t.cycle_label}）`,
-    `下行 ${formatDecimalBytes(t.rx_bytes)}，上行 ${formatDecimalBytes(t.tx_bytes)}，合计 ${formatDecimalBytes(t.total_bytes)}`,
+    `${nicCycleRangeText(t)}内`,
+    `上行流量 ${formatDecimalBytes(tx)}`,
+    `下行流量 ${formatDecimalBytes(rx)}`,
   ]
-  if (t.quota_bytes > 0) {
-    parts.push(`额度按${quotaDirectionLabel(t.quota_direction)}计算，已用 ${nicQuotaPercentText(t)}`)
-  }
   if (t.calibrated) {
-    parts.push(
-      `本周期已手动校准（原始实测 下行 ${formatDecimalBytes(t.raw_rx_bytes)}，上行 ${formatDecimalBytes(t.raw_tx_bytes)}；跨周期自动归零）`,
-    )
+    parts.push(`校准流量 ${formatSignedDecimalBytes(nicCalibratedTotalBytes(t))}`)
   }
-  const partial = nicPartialText(t)
-  if (partial) parts.push(partial)
-  return parts.join('；')
+  return parts.join('，')
 }

@@ -144,8 +144,9 @@ func TestServerVPSFields_DateNormalization(t *testing.T) {
 		{"未补零", "2026-1-5", "2026-01-05"},
 		{"斜杠分隔", "2026/10/15", "2026-10-15"},
 		{"两侧空格", "  2026-10-15  ", "2026-10-15"},
-		{"旧客户端完整时间戳取 UTC 日期", "2026-10-15T16:00:00Z", "2026-10-15"},
-		{"空格分隔的时间戳", "2026-10-15 16:00:00", "2026-10-15"},
+		{"旧客户端完整时间戳保留到分", "2026-10-15T16:00:00Z", "2026-10-15 16:00"},
+		{"空格分隔的时间戳保留到分", "2026-10-15 16:00:00", "2026-10-15 16:00"},
+		{"日期加时分", "2026-10-15 16:30", "2026-10-15 16:30"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -168,7 +169,7 @@ func TestServerVPSFields_DateNormalization(t *testing.T) {
 func TestServerVPSFields_InvalidDateFormat(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	deps := vpsDeps(t)
-	for _, bad := range []string{"invalid-date-string", "2026-02-30", "2026-13-01", "2026-10", "abc"} {
+	for _, bad := range []string{"invalid-date-string", "2026-02-30", "2026-13-01", "2026-10", "abc", "2026-10-15 25:00", "2026-10-15 16:99"} {
 		code, _ := createServerReq(t, deps, map[string]any{
 			"name":      "Bad",
 			"host":      "bad.example.com",

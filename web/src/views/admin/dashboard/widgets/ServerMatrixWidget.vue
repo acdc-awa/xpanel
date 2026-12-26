@@ -24,11 +24,11 @@ const ctx = inject<DashboardContext>('adminDashboardContext')!
 const dashData = ctx.dashData
 
 const serverColumns: TableColumn[] = [
-  { id: 'name', header: '服务器', minWidth: 96 },
-  { id: 'status', header: '状态', width: 96 },
-  { id: 'load', header: '负载 (CPU / 内存)', width: 150 },
-  { id: 'rate', header: '速率 / 在线', minWidth: 118 },
-  { id: 'actions', header: '历史', width: 52 },
+  { id: 'name', header: '服务器', minWidth: 80 },
+  { id: 'status', header: '状态', width: 86 },
+  { id: 'load', header: 'CPU / 内存', width: 128 },
+  { id: 'rate', header: '速率 / 在线', minWidth: 108 },
+  { id: 'actions', header: '历史', width: 44 },
 ]
 
 /** 窄卡片下让表格保持可读列宽并横向滚动，而不是把每列压到逐字换行。 */
@@ -46,12 +46,12 @@ const filteredServerMatrix = computed(() => {
 })
 
 /**
- * 五列表格最小需要 512px；卡片比这更窄时横向滚动会影响操作列可读性，
- * 窄卡片切换为 CsList 高行高分割线列表，与桌面端表格保持同一视觉语言。
+ * 五列表格最小需要 446px，加上左右 32px 内边距共 478px；
+ * 仅在卡片真正放不下五列时切换为 CsList 分割线列表，避免桌面端稍窄窗口过早跳到移动端视图。
  */
 const bodyRef = ref<HTMLElement | null>(null)
 const compactLayout = ref(false)
-const COMPACT_LAYOUT_WIDTH = 560
+const COMPACT_LAYOUT_WIDTH = 480
 let bodyObserver: ResizeObserver | null = null
 
 function syncCompactLayout() {

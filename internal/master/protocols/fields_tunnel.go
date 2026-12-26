@@ -9,7 +9,9 @@ func tunnelFieldSet() contracts.ProtocolFieldSet {
 		field("endpoint.listen", "监听地址", contracts.ShapeScalar, contracts.CardOptional, contracts.RoleServerOnly, contracts.OriginAdmin),
 		field("endpoint.port", "监听端口", contracts.ShapeScalar, contracts.CardOne, contracts.RoleServerOnly, contracts.OriginAdmin),
 
-		enumField("settings.network", "转发协议", contracts.RoleServerOnly, contracts.OriginAdmin,
+		enumField("settings.allowedNetwork", "转发协议", contracts.RoleServerOnly, contracts.OriginAdmin,
+			[]string{"tcp", "udp", "tcp,udp"}, "tcp,udp"),
+		enumField("settings.network", "转发协议（旧名兼容）", contracts.RoleServerOnly, contracts.OriginAdmin,
 			[]string{"tcp", "udp", "tcp,udp"}, "tcp,udp"),
 		field("settings.followRedirect", "跟随透明重定向（固定 false）", contracts.ShapeScalar, contracts.CardOne, contracts.RoleServerOnly, contracts.OriginSystem),
 		field("settings.address", "入站目标地址（已废弃）", contracts.ShapeScalar, contracts.CardOptional, contracts.RoleServerOnly, contracts.OriginSystem),

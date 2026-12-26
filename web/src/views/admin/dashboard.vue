@@ -6,6 +6,7 @@ import {
   CsBadge,
   CsBox,
   CsButton,
+  CsButtonDropdown,
   CsContainer,
   CsDrawer,
   CsHeader,
@@ -16,6 +17,7 @@ import {
   messageBox,
   toast,
   type AppLayoutDrawer,
+  type ButtonDropdownItem,
   type TabItem,
 } from '@acdc-awa/cloudscape-vue'
 import {
@@ -29,6 +31,7 @@ import type { RankPeriod } from '@/api/admin'
 import { errMsg } from '@/api/http'
 import type { DashboardData, ServerMatrixItem } from '@/api/types'
 import { useAdminDrawers } from '@/composables/useAdminDrawers'
+import { MQ, useMediaQuery } from '@/utils/media'
 import ServerMetricsTab from './servers/settings/ServerMetricsTab.vue'
 import OnlineUsersPanel from './servers/OnlineUsersPanel.vue'
 import {
@@ -63,11 +66,25 @@ const rankPeriod = ref<RankPeriod>('today')
 const rankingPeriod = ref<RankPeriod>('today')
 const rankingData = ref<DashboardData | null>(null)
 
-// 官方 4 列看板布局状态与右侧组件调色板
+// 官方 4 列看板布局状态与右侧小组件库
 const boardItems = ref<DashboardBoardItemData[]>(loadSavedBoardItems())
 const paletteItems = computed(() => getPaletteItems(boardItems.value))
 
 const adminDrawers = useAdminDrawers()
+const isMobile = useMediaQuery(MQ.tablet)
+
+const mobileHeaderMenuItems: ButtonDropdownItem[] = [
+  { id: 'add-widget', text: '添加小组件', iconName: 'add-plus' },
+  { id: 'reset-layout', text: '重置布局', iconName: 'undo', dividerBefore: true },
+]
+
+function handleMobileHeaderMenu(id: string | number) {
+  if (id === 'add-widget') {
+    openWidgetPalette()
+  } else if (id === 'reset-layout') {
+    void handleResetLayout()
+  }
+}
 const registeredDrawers = computed<AppLayoutDrawer[]>(() => [
   {
     id: 'widget-palette',
@@ -78,11 +95,11 @@ const registeredDrawers = computed<AppLayoutDrawer[]>(() => [
     maxSize: 480,
     badge: paletteItems.value.length > 0,
     ariaLabels: {
-      drawerName: '组件调色板',
-      triggerButton: '打开组件调色板',
-      closeButton: '关闭组件调色板',
-      resizeHandle: '调整组件调色板宽度',
-      resizeHandleTooltipText: '拖拽调整组件调色板宽度',
+      drawerName: '小组件库',
+      triggerButton: '打开小组件库',
+      closeButton: '关闭小组件库',
+      resizeHandle: '调整小组件库宽度',
+      resizeHandleTooltipText: '拖拽调整小组件库宽度',
     },
   },
 ])
@@ -429,30 +446,15 @@ onUnmounted(() => {
 <template>
   <div class="aws-console-page">
     <CsSpaceBetween direction="vertical" size="l">
-      <CsHeader variant="h1">
-        运维监控大盘
-        <!-- 状态放在标题下方而不是 #info：info 是行内插槽，会跟 H1 同字号贴在一起，
-             状态指示器被撑成标题大小、和文字粘连。 -->
-        <template #description>
-          <CsStatusIndicator
-            :type="pollFailed ? 'warning' : isClusterHealthy ? 'success' : 'warning'"
-            :text="pollFailed ? '数据拉取受阻' : isClusterHealthy ? '集群健康运行中' : '部分服务器异常'"
-          />
-        </template>
+      <div class="dashboard-header">
+        <div class="dashboard-header-top">
+          <div class="dashboard-header-title">
+            <CsHeader variant="h1">仪表盘</CsHeader>
+          </div>
 
-        <template #actions>
           <div class="dashboard-actions">
-            <CsBox
-              class="dashboard-actions-hint"
-              variant="span"
-              color="text-body-secondary"
-              font-size="body-s"
-              :title="pollHint"
-            >
-              {{ refreshHint }}
-            </CsBox>
             <div class="realtime-interval">
-              <span class="realtime-interval-label">实时刷新</span>
+              <span v-if="!isMobile" class="realtime-interval-label">实时刷新</span>
               <CsSelect
                 :model-value="realtimeInterval"
                 :options="REALTIME_INTERVAL_OPTIONS"
@@ -460,14 +462,51 @@ onUnmounted(() => {
                 @change="setRealtimeInterval"
               />
             </div>
-            <div class="dashboard-actions-buttons">
-              <CsButton class="dashboard-action" icon-name="refresh" :loading="loading" @click="load()">刷新数据</CsButton>
-              <CsButton class="dashboard-action" icon-name="add-plus" @click="openWidgetPalette">添加小组件</CsButton>
-              <CsButton class="dashboard-action" icon-name="undo" @click="handleResetLayout">重置布局</CsButton>
-            </div>
+            <template v-if="!isMobile">
+              <div class="dashboard-actions-buttons">
+                <CsButton class="dashboard-action" icon-name="refresh" :loading="loading" @click="load()">刷新数据</CsButton>
+                <CsButton class="dashboard-action" icon-name="add-plus" @click="openWidgetPalette">添加小组件</CsButton>
+                <CsButton class="dashboard-action" icon-name="undo" @click="handleResetLayout">重置布局</CsButton>
+              </div>
+            </template>
+            <template v-else>
+              <CsButton
+                class="dashboard-action"
+                variant="icon"
+                icon-name="refresh"
+                aria-label="刷新数据"
+                :loading="loading"
+                @click="load()"
+              />
+              <CsButtonDropdown
+                icon-only
+                icon-name="ellipsis"
+                align="right"
+                aria-label="更多操作"
+                :items="mobileHeaderMenuItems"
+                @select="handleMobileHeaderMenu"
+              />
+            </template>
           </div>
-        </template>
-      </CsHeader>
+        </div>
+
+        <div class="dashboard-header-meta">
+          <CsStatusIndicator
+            :type="pollFailed ? 'warning' : isClusterHealthy ? 'success' : 'warning'"
+            :text="pollFailed ? '数据拉取受阻' : isClusterHealthy ? '集群健康运行中' : '部分服务器异常'"
+          />
+          <span class="dashboard-meta-sep" aria-hidden="true">·</span>
+          <CsBox
+            class="dashboard-actions-hint"
+            variant="span"
+            color="text-body-secondary"
+            font-size="body-s"
+            :title="pollHint"
+          >
+            {{ refreshHint }}
+          </CsBox>
+        </div>
+      </div>
 
       <CsAlert
         v-if="pollFailed"
@@ -482,6 +521,7 @@ onUnmounted(() => {
       <CsBoard
         :items="boardItems"
         :i18n-strings="BOARD_I18N_STRINGS"
+        :force-single-column="isMobile"
         @items-change="handleItemsChange"
       >
         <template #item="{ item, actions }">
@@ -498,11 +538,11 @@ onUnmounted(() => {
               <CsSpaceBetween size="xxs" align-items="center">
                 <CsBox variant="h3" text-align="center">当前大盘暂无展示组件</CsBox>
                 <CsBox text-align="center" color="text-body-secondary" font-size="body-s">
-                  可打开右侧组件调色板拖拽或快捷添加小组件，也可恢复官方默认 4 列布局。
+                  可打开右侧小组件库拖拽或快捷添加小组件。
                 </CsBox>
               </CsSpaceBetween>
               <CsSpaceBetween direction="horizontal" size="xs">
-                <CsButton icon-name="add-plus" @click="openWidgetPalette">打开组件调色板</CsButton>
+                <CsButton icon-name="add-plus" @click="openWidgetPalette">打开小组件库</CsButton>
                 <CsButton variant="primary" icon-name="undo" @click="handleResetLayout">恢复默认布局</CsButton>
               </CsSpaceBetween>
             </CsSpaceBetween>
@@ -548,15 +588,14 @@ onUnmounted(() => {
             <CsHeader
               variant="h2"
               :counter="paletteItems.length ? `${paletteItems.length}` : undefined"
-              description="拖拽手柄放入大盘，或点击右上角按钮直接添加"
             >
-              组件调色板
+              小组件库
             </CsHeader>
           </div>
 
           <CsContainer v-if="paletteItems.length === 0">
             <CsBox color="text-body-secondary" font-size="body-s">
-              全部预设小组件均已在当前大盘中。如需重新编排，可通过看板卡片右上角菜单移除任意小组件后再添回。
+              全部可用组件已被添加。
             </CsBox>
           </CsContainer>
 
@@ -622,6 +661,37 @@ onUnmounted(() => {
   color: var(--color-text-link-default-qabnuk, #006ce0);
 }
 
+.dashboard-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dashboard-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.dashboard-header-title {
+  flex: 0 0 auto;
+  min-inline-size: 0;
+}
+
+.dashboard-header-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.dashboard-meta-sep {
+  color: var(--color-text-body-secondary-66ygbb, #656871);
+  user-select: none;
+}
+
 /* CsSelect 根节点固定 inline-size:100%，间隔选择器需要按内容收窄 */
 .realtime-interval {
   display: flex;
@@ -639,7 +709,7 @@ onUnmounted(() => {
   inline-size: 96px;
 }
 
-/* 操作区：桌面与提示文案同排，窄屏纵向堆叠 */
+/* 操作区：桌面与标题同排，平板放不下时整行落到标题下方，避免右栏内部碎成三行 */
 .dashboard-actions {
   display: flex;
   align-items: center;
@@ -691,10 +761,17 @@ onUnmounted(() => {
     padding: 12px 0 24px;
   }
 
+  .dashboard-header-top {
+    gap: 8px;
+  }
+
   .dashboard-actions {
-    inline-size: 100%;
-    flex-direction: column;
-    align-items: flex-start;
+    flex-wrap: nowrap;
+    margin-inline-start: auto;
+  }
+
+  .realtime-interval :deep(.cs-select) {
+    inline-size: 88px;
   }
 }
 </style>

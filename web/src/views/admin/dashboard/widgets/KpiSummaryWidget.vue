@@ -3,7 +3,7 @@ import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { CsLink } from '@acdc-awa/cloudscape-vue'
 import { useSettleMeasure } from '@/composables/useSettleMeasure'
-import { formatBytes, formatMoney, formatMoneyNumber } from '@/utils/format'
+import { formatMoney, formatMoneyNumber } from '@/utils/format'
 import DashboardBoardItem from '../DashboardBoardItem.vue'
 import type { DashboardContext } from '../types'
 
@@ -45,36 +45,29 @@ function goRoute(path: string, event: Event) {
 }
 
 /**
- * 依据卡片实际可用宽高在 4 / 2 / 1 列间切换：
- * 宽屏 4 列排成一排；固定高度卡片放不下两行时优先保 4 列，避免换行后把内容挤进滚动条。
+ * 依据卡片实际可用宽度在 4 列（1×4）与 1 列（4×1）间切换：
+ * 不再使用 2×2，避免窄屏十字/横线分割复杂化。
  */
 const wrapRef = ref<HTMLElement | null>(null)
-const columnCount = ref<4 | 2 | 1>(4)
+const columnCount = ref<4 | 1>(4)
 const wrapWidth = ref(0)
 let wrapObserver: ResizeObserver | null = null
 
 const dense = computed(() => columnCount.value === 4 && wrapWidth.value > 0 && wrapWidth.value < 820)
 
-const TWO_ROW_MIN_HEIGHT = 156
 const FOUR_COLUMN_MIN_WIDTH = 620
 
-function resolveColumnCount(width: number, height: number): 4 | 2 | 1 {
-  let columns: 4 | 2 | 1 = width >= 760 ? 4 : width >= 380 ? 2 : 1
-  if (columns < 4 && width >= FOUR_COLUMN_MIN_WIDTH && height > 0 && height < TWO_ROW_MIN_HEIGHT) {
-    columns = 4
-  }
-  return columns
+function resolveColumnCount(width: number): 4 | 1 {
+  return width >= FOUR_COLUMN_MIN_WIDTH ? 4 : 1
 }
 
 function syncColumnCount() {
   const el = wrapRef.value
   if (!el) return
   const width = el.clientWidth
-  const viewportEl = el.closest<HTMLElement>("[class*='content-fit-height']")
-  const height = viewportEl ? Math.max(0, viewportEl.clientHeight - 24) : el.clientHeight
   if (width > 0) {
     wrapWidth.value = width
-    columnCount.value = resolveColumnCount(width, height)
+    columnCount.value = resolveColumnCount(width)
   }
 }
 
@@ -137,9 +130,9 @@ onUnmounted(() => {
             {{ formatBandwidth((dashData?.summary.realtime_rx_rate || 0) + (dashData?.summary.realtime_tx_rate || 0)) }}
           </div>
           <div class="kpi-sub">
-            <span>↓ {{ formatCompactRate(dashData?.summary.realtime_rx_rate || 0) }} ↑ {{ formatCompactRate(dashData?.summary.realtime_tx_rate || 0) }}</span>
+            <span>↓ {{ formatCompactRate(dashData?.summary.realtime_rx_rate || 0) }}</span>
             <span class="kpi-sep">｜</span>
-            <span>今日 {{ formatBytes(dashData?.summary.today_traffic_total || 0) }}</span>
+            <span>↑ {{ formatCompactRate(dashData?.summary.realtime_tx_rate || 0) }}</span>
           </div>
         </div>
 
@@ -220,19 +213,6 @@ onUnmounted(() => {
     }
 
     &:not(:first-child) {
-      border-inline-start: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-    }
-  }
-}
-
-.kpi-grid.is-cols-2 {
-  .kpi-item {
-    &:nth-child(odd) {
-      padding-inline-end: 16px;
-    }
-
-    &:nth-child(even) {
-      padding-inline-start: 16px;
       border-inline-start: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
     }
   }

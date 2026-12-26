@@ -1794,8 +1794,8 @@ func TestGenerateConfig_TunnelInbound_NetworkFromSettings(t *testing.T) {
 			inbounds := root["inbounds"].([]any)
 			inb := asObject(t, inbounds[0], "inbounds[0]")
 			settings := asObject(t, inb["settings"], "settings")
-			if settings["network"] != tc.wantNet {
-				t.Errorf("settings.network = %v, want %v", settings["network"], tc.wantNet)
+			if settings["allowedNetwork"] != tc.wantNet {
+				t.Errorf("settings.allowedNetwork = %v, want %v", settings["allowedNetwork"], tc.wantNet)
 			}
 		})
 	}

@@ -132,7 +132,7 @@ const effectiveHostForCheck = computed(() => {
 
 const ipVersionConstraintText = computed(() => {
   const ver = form.ip_version
-  if (!ver) return '仅影响 Clash / mihomo 订阅输出（留空不输出该字段）。'
+  if (!ver) return '仅影响订阅输出'
   const lit = detectIPLiteral(effectiveHostForCheck.value)
   if (lit === 'ipv4' && (ver === 'ipv6' || ver === 'ipv6-prefer')) {
     return `提示：当前生效地址 (${effectiveHostForCheck.value}) 为 IPv4 字面量，与 ${ver} 冲突；该选项仅在域名解析时生效。`
@@ -143,7 +143,7 @@ const ipVersionConstraintText = computed(() => {
   if (lit) {
     return `提示：当前生效地址为纯 IP，mihomo 的 ip-version 通常仅在域名解析时生效。`
   }
-  return '仅影响 Clash / mihomo 订阅输出；显式选择 dual 也会输出 ip-version: dual。'
+  return '仅影响订阅输出'
 })
 
 const tlsForm = reactive({

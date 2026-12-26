@@ -335,6 +335,19 @@ onUnmounted(() => {
 </style>
 
 <style>
+/* 单列移动端模式下禁用并隐藏拖拽手柄，标题与卡片正文左侧对齐。 */
+.cs-board-single-col .dashboard-board-item [class*='awsui_handle_9ckv7'] {
+  display: none;
+}
+
+.cs-board-single-col .dashboard-board-item [class*='awsui_header_9ckv7'] {
+  padding-inline-start: var(--space-container-horizontal-quy5ai, 20px) !important;
+}
+
+.cs-board-single-col .dashboard-board-item [class*='awsui_header-content_9ckv7'] {
+  margin-inline-start: 0 !important;
+}
+
 /* 单列移动端模式下，fit-content 图表卡片不能被 flex: 1 (basis: 0%) + min-block-size: 0 压成 0px */
 .cs-board-single-col .dashboard-board-item.is-fit-content [class*='content-fit-height'] {
   flex: 0 0 auto !important;

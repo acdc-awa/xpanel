@@ -206,12 +206,13 @@ async function copyText(text: string, label: string) {
         <CsContainer header="VPS 到期与资产信息（选填）">
           <CsSpaceBetween size="l">
             <CsColumnLayout :columns="2">
-              <CsFormField label="到期日期" stretch>
+              <CsFormField label="到期时间" stretch>
                 <CsDatePicker
                   v-model="form.expire_at"
-                  type="date"
-                  value-format="YYYY-MM-DD"
-                  placeholder="选择到期日期"
+                  type="datetime"
+                  format="YYYY-MM-DD HH:mm"
+                  value-format="YYYY-MM-DD HH:mm"
+                  placeholder="选择到期时间"
                   clearable
                 />
               </CsFormField>

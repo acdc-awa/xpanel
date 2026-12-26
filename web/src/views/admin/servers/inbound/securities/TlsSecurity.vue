@@ -134,7 +134,7 @@ function onClientPinToggle(val: boolean) {
 <template>
   <div class="tls-box">
     <!-- 微卡片 1: 托管证书与 SNI 核心 -->
-    <CsContainer header="服务端 TLS 证书与 SNI 绑定 (必填核心)">
+    <CsContainer header="TLS 设置">
       <div class="form-grid-2">
         <CsFormItem label="面板托管证书" :error="fieldError('tls.cert_id')">
           <template v-if="selectedCert?.self_signed" #info>
@@ -204,7 +204,7 @@ function onClientPinToggle(val: boolean) {
         </CsFormItem>
 
         <CsFormItem
-          label="客户端默认下发 Pin SHA-256"
+          label="客户端下发 Pin SHA-256"
           :constraint-text="clientPinHint"
         >
           <template #info>
@@ -236,7 +236,7 @@ function onClientPinToggle(val: boolean) {
          直接放在面板上会让内容贴到页签边缘（与上方卡片对不齐）。 -->
     <CsContainer class="section-gap" :disable-content-paddings="true">
       <CsExpandableSection
-        :header="props.quic ? '服务端 TLS 策略（QUIC 仅 TLS 1.3）' : '服务端 TLS 策略（选填调优）'"
+        :header="props.quic ? '服务端 TLS 策略（QUIC 仅 TLS 1.3）' : '服务端 TLS 策略'"
         variant="container"
       >
         <div class="form-grid-2">

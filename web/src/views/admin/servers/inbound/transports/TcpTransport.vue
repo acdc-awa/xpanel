@@ -25,7 +25,7 @@ const headerTypeOptions = [
 </script>
 
 <template>
-  <CsContainer header="TCP (RAW) 传输流配置">
+  <CsContainer header="TCP RAW 传输流配置">
     <div class="form-grid-2">
       <CsFormItem label="TCP 伪装类型 (Header)">
         <CsSelect

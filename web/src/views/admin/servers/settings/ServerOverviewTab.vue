@@ -36,7 +36,9 @@ import { errMsg } from '@/api/http'
 import { formatDecimalBytes } from '@/utils/format'
 import { formatDateTime } from '@/utils/timezone'
 import {
+  formatSignedDecimalBytes,
   hasNicTrafficData,
+  nicCalibratedTotalBytes,
   nicCycleRangeText,
   nicPartialText,
   nicQuotaColor,
@@ -127,8 +129,17 @@ const envItems = computed<KeyValuePair[]>(() => {
 // ---- 网卡周期流量（1000 进制 GB） ----
 const nic = computed(() => nicTrafficOf(props.server))
 const nicHasData = computed(() => hasNicTrafficData(nic.value))
-const nicRx = computed(() => (nic.value && nicHasData.value ? formatDecimalBytes(nic.value.rx_bytes) : '—'))
-const nicTx = computed(() => (nic.value && nicHasData.value ? formatDecimalBytes(nic.value.tx_bytes) : '—'))
+const nicRx = computed(() => {
+  if (!nic.value || !nicHasData.value) return '—'
+  return formatDecimalBytes(nic.value.calibrated ? (nic.value.raw_rx_bytes ?? 0) : nic.value.rx_bytes)
+})
+const nicTx = computed(() => {
+  if (!nic.value || !nicHasData.value) return '—'
+  return formatDecimalBytes(nic.value.calibrated ? (nic.value.raw_tx_bytes ?? 0) : nic.value.tx_bytes)
+})
+const nicCalTotal = computed(() =>
+  nic.value?.calibrated ? formatSignedDecimalBytes(nicCalibratedTotalBytes(nic.value)) : '',
+)
 const nicTotal = computed(() => (nic.value && nicHasData.value ? formatDecimalBytes(nic.value.total_bytes) : '—'))
 const nicRange = computed(() => (nic.value ? nicCycleRangeText(nic.value) : '—'))
 const nicCycleLabel = computed(() => nic.value?.cycle_label ?? '')
@@ -143,11 +154,17 @@ const nicState = computed(() => nicQuotaStateText(nic.value))
 const nicTip = computed(() => nicTrafficTooltip(nic.value))
 const nicDirection = computed(() => quotaDirectionLabel(nic.value?.quota_direction))
 
-const trafficItems = computed<KeyValuePair[]>(() => [
-  { key: 'rx', label: '下行（Rx）', value: nicRx.value },
-  { key: 'tx', label: '上行（Tx）', value: nicTx.value },
-  { key: 'total', label: '合计（1000 进制 GB）', value: nicTotal.value },
-])
+const trafficItems = computed<KeyValuePair[]>(() => {
+  const items: KeyValuePair[] = [
+    { key: 'rx', label: '下行', value: nicRx.value },
+    { key: 'tx', label: '上行', value: nicTx.value },
+  ]
+  if (nic.value?.calibrated) {
+    items.push({ key: 'calibrated', label: '校准', value: nicCalTotal.value })
+  }
+  items.push({ key: 'total', label: '合计', value: nicTotal.value })
+  return items
+})
 
 async function copyText(text: string, label: string) {
   if (!text || text === '—') return
@@ -171,8 +188,8 @@ const calForm = reactive({
 })
 
 const calModeOptions: SegmentedOption[] = [
-  { id: 'total', text: '按当前口径填总量' },
-  { id: 'split', text: '分别填下行 / 上行' },
+  { id: 'total', text: '按总量' },
+  { id: 'split', text: '分上下行' },
 ]
 
 function bytesToDecimalGB(bytes: number | undefined): number {
@@ -232,7 +249,7 @@ const quotaDirectionOptions = [
 
 const resetModeOptions: Array<{ label: string; value: NicResetMode }> = [
   { label: '自然月（每月 1 日）', value: 'natural_month' },
-  { label: '每月重置（固定日号）', value: 'monthly' },
+  { label: '每月重置（同一日期）', value: 'monthly' },
   { label: '每季重置（每 3 个月）', value: 'quarterly' },
   { label: '每半年重置（每 6 个月）', value: 'semi_annual' },
   { label: '每年重置（每 12 个月）', value: 'yearly' },
@@ -250,7 +267,7 @@ const form = reactive({
   price: '',
   idc_address: '',
   nic_reset_mode: 'natural_month' as NicResetMode,
-  nic_anchor_date: '' as string | null,
+  nic_anchor_datetime: '' as string | null,
   nic_anchor_time: '00:00',
   nic_reset_days: 30 as number | null,
   nic_interfaces: [] as string[],
@@ -285,44 +302,35 @@ const anchorDateRequired = computed(
   () => form.nic_reset_mode !== 'natural_month' && form.nic_reset_mode !== 'none',
 )
 
-function splitAnchor(mode: NicResetMode, raw: string | undefined): { date: string | null; time: string } {
+function splitAnchor(mode: NicResetMode, raw: string | undefined): { datetime: string | null; time: string } {
   const s = (raw || '').trim()
   if (mode === 'natural_month') {
-    return { date: null, time: s || '00:00' }
+    return { datetime: null, time: s || '00:00' }
   }
   if (!s) {
-    return { date: null, time: '00:00' }
+    return { datetime: null, time: '00:00' }
   }
-  const parts = s.split(' ')
-  return {
-    date: parts[0] || null,
-    time: parts[1] || '00:00',
+  if (s.includes(' ')) {
+    const [d, t] = s.split(' ')
+    return { datetime: `${d} ${(t || '00:00').slice(0, 5)}`, time: (t || '00:00').slice(0, 5) }
   }
+  return { datetime: `${s} 00:00`, time: '00:00' }
 }
 
 function buildAnchorValue(): string {
-  const clock = (form.nic_anchor_time || '00:00').trim() || '00:00'
   if (form.nic_reset_mode === 'natural_month') {
-    return clock
+    return (form.nic_anchor_time || '00:00').trim() || '00:00'
   }
-  const d = (form.nic_anchor_date || '').trim()
-  if (!d) return ''
-  return `${d} ${clock}`
+  return (form.nic_anchor_datetime || '').trim()
 }
 
 function norm(v: unknown) {
   return v === undefined || v === null ? '' : String(v)
 }
 
-function fillAnchorFromExpire() {
-  if (form.expire_at) {
-    form.nic_anchor_date = form.expire_at
-  }
-}
-
 function populateForm(s: ServerItem) {
   const mode = (s.nic_reset_mode || 'natural_month') as NicResetMode
-  const { date, time } = splitAnchor(mode, s.nic_reset_anchor)
+  const { datetime, time } = splitAnchor(mode, s.nic_reset_anchor)
   Object.assign(form, {
     name: s.name ?? '',
     host: s.host ?? '',
@@ -332,7 +340,7 @@ function populateForm(s: ServerItem) {
     price: s.price ?? '',
     idc_address: s.idc_address ?? '',
     nic_reset_mode: mode,
-    nic_anchor_date: date,
+    nic_anchor_datetime: datetime,
     nic_anchor_time: time,
     nic_reset_days: s.nic_reset_days && s.nic_reset_days > 0 ? s.nic_reset_days : 30,
     nic_interfaces: [...(s.nic_interfaces ?? [])],
@@ -403,16 +411,18 @@ async function save() {
     errors.form = '请检查必填项'
     return
   }
-  if (anchorDateRequired.value && !norm(form.nic_anchor_date).trim()) {
-    errors.anchor = '请选择基准重置日期'
-    errors.form = '请补全流量重置基准日期'
+  if (anchorDateRequired.value && !norm(form.nic_anchor_datetime).trim()) {
+    errors.anchor = '请选择基准重置时间'
+    errors.form = '请补全流量重置基准时间'
     return
   }
-  const clock = (form.nic_anchor_time || '00:00').trim()
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(clock)) {
-    errors.anchor = '重置时刻格式需为 HH:MM（如 08:00、14:30）'
-    errors.form = '请检查重置时刻格式'
-    return
+  if (form.nic_reset_mode === 'natural_month') {
+    const clock = (form.nic_anchor_time || '00:00').trim()
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(clock)) {
+      errors.anchor = '重置时刻格式需为 HH:MM（如 08:00、14:30）'
+      errors.form = '请检查重置时刻格式'
+      return
+    }
   }
 
   saving.value = true
@@ -486,7 +496,7 @@ watch(
     </CsContainer>
 
     <!-- Container 2：网卡流量（本周期） -->
-    <CsContainer header="网卡流量（本周期）">
+    <CsContainer header="服务器流量统计">
       <template #info>
         <TipIcon :content="nicTip" />
       </template>
@@ -501,7 +511,7 @@ watch(
       </template>
 
       <CsSpaceBetween size="m">
-        <CsKeyValuePairs :items="trafficItems" :columns="3">
+        <CsKeyValuePairs :items="trafficItems" :columns="nic?.calibrated ? 4 : 3">
           <template #value="{ item }">
             <span class="traffic-metric">{{ item.value }}</span>
           </template>
@@ -540,7 +550,7 @@ watch(
     <!-- Container 3 & 4：基础信息与资产/网卡流量周期 -->
     <CsForm :error-text="errors.form || undefined" @submit="save">
       <div class="overview-form-grid">
-        <CsContainer header="基础信息与 VPS 资产" fit-height>
+        <CsContainer header="服务器基础信息" fit-height>
           <CsSpaceBetween size="m">
             <CsFormField label="服务器名称" required :error-text="errors.name" stretch>
               <CsInput v-model="form.name" placeholder="如 Tokyo-01" autocomplete="off" />
@@ -561,12 +571,13 @@ watch(
             </CsColumnLayout>
 
             <CsColumnLayout :columns="2">
-              <CsFormField label="到期日期" constraint-text="仅用于到期提醒" stretch>
+              <CsFormField label="到期时间" stretch>
                 <CsDatePicker
                   v-model="form.expire_at"
-                  type="date"
-                  value-format="YYYY-MM-DD"
-                  placeholder="选择到期日期"
+                  type="datetime"
+                  format="YYYY-MM-DD HH:mm"
+                  value-format="YYYY-MM-DD HH:mm"
+                  placeholder="选择到期时间"
                   clearable
                 />
               </CsFormField>
@@ -601,7 +612,7 @@ watch(
           </CsSpaceBetween>
         </CsContainer>
 
-        <CsContainer header="网卡流量重置与额度（1000 进制 GB）" fit-height>
+        <CsContainer header="流量统计设置" fit-height>
           <template #info>
             <TipIcon content="与 VPS 到期日独立配置，统一按面板业务时区结算并精确到分钟（如 UTC 00:00 重置在东八区填 08:00）。流量与额度均按 1000 进制 GB（1 GB = 1,000,000,000 B）与 IDC 账单对齐。" />
           </template>
@@ -615,42 +626,22 @@ watch(
               />
             </CsFormField>
 
-            <CsColumnLayout v-if="needsAnchorDate" :columns="2">
-              <CsFormField
-                :label="form.nic_reset_mode === 'none' ? '统计起点日期（选填）' : '基准 / 下次重置日期'"
-                :required="anchorDateRequired"
-                :error-text="errors.anchor"
-                stretch
-              >
-                <div class="anchor-date-row">
-                  <CsDatePicker
-                    v-model="form.nic_anchor_date"
-                    type="date"
-                    value-format="YYYY-MM-DD"
-                    placeholder="选择日期"
-                    clearable
-                  />
-                  <CsButton
-                    v-if="form.expire_at"
-                    variant="inline-link"
-                    @click="fillAnchorFromExpire"
-                  >
-                    填入到期日
-                  </CsButton>
-                </div>
-              </CsFormField>
-              <CsFormField
-                label="重置时刻（HH:MM）"
-                :constraint-text="form.nic_reset_mode === 'none' && !form.nic_anchor_date ? '先选择统计起点日期后可设置时刻' : '面板业务时区，如 08:00、14:30'"
-                stretch
-              >
-                <CsInput
-                  v-model="form.nic_anchor_time"
-                  placeholder="00:00"
-                  :disabled="form.nic_reset_mode === 'none' && !form.nic_anchor_date"
-                />
-              </CsFormField>
-            </CsColumnLayout>
+            <CsFormField
+              v-if="needsAnchorDate"
+              :label="form.nic_reset_mode === 'none' ? '统计起点时间（选填）' : '基准 / 下次重置时间'"
+              :required="anchorDateRequired"
+              :error-text="errors.anchor"
+              stretch
+            >
+              <CsDatePicker
+                v-model="form.nic_anchor_datetime"
+                type="datetime"
+                format="YYYY-MM-DD HH:mm"
+                value-format="YYYY-MM-DD HH:mm"
+                placeholder="选择日期与时刻"
+                clearable
+              />
+            </CsFormField>
 
             <CsFormField
               v-else
@@ -696,7 +687,7 @@ watch(
 
             <CsFormField
               label="统计网卡（留空自动识别）"
-              constraint-text="留空时自动取 IPv4 + IPv6 默认路由主网卡并排除隧道/虚拟与内网口；特殊多口机可手动多选。"
+              constraint-text="留空时自动取 IPv4 + IPv6 主网卡"
               stretch
             >
               <CsMultiselect
@@ -723,8 +714,8 @@ watch(
     <!-- 本周期手动校准弹窗 -->
     <CsModal
       v-model:visible="calModalOpen"
-      header="校准本周期网卡流量"
-      size="small"
+      header="校准本周期流量统计"
+      size="medium"
       scrollable
       :close-on-click-overlay="false"
     >
@@ -737,7 +728,7 @@ watch(
             {{ formatDecimalBytes(nic.raw_tx_bytes) }}，合计
             {{ formatDecimalBytes(nic.raw_rx_bytes + nic.raw_tx_bytes) }}
           </div>
-          <div class="cal-hint">校准以偏移量保存，仅在当前周期生效，进入下一周期自动归零。单位为 1000 进制 GB。</div>
+          <div class="cal-hint">校准以偏移量保存，仅在当前周期生效</div>
         </div>
 
         <CsSegmentedControl
@@ -748,7 +739,7 @@ watch(
 
         <CsFormField
           v-if="calForm.mode === 'total'"
-          :label="`IDC 后台当前已用（GB，按${nicDirection}）`"
+          :label="`实际已用流量（GB，按${nicDirection}）`"
           stretch
         >
           <CsInputNumber v-model="calForm.used_gb" :min="0" :max="10000000" :precision="2" :step="10" />
@@ -769,16 +760,19 @@ watch(
           <CsButton
             v-if="nic?.calibrated"
             variant="normal"
+            :wrap-text="false"
             :disabled="calSaving"
             @click="submitCalibration(true)"
           >
             清除校准
           </CsButton>
           <span v-else />
-          <CsSpaceBetween direction="horizontal" size="xs">
-            <CsButton :disabled="calSaving" @click="calModalOpen = false">取消</CsButton>
-            <CsButton variant="primary" :loading="calSaving" @click="submitCalibration(false)">保存校准</CsButton>
-          </CsSpaceBetween>
+          <div class="cal-modal-footer-actions">
+            <CsButton :wrap-text="false" :disabled="calSaving" @click="calModalOpen = false">取消</CsButton>
+            <CsButton variant="primary" :wrap-text="false" :loading="calSaving" @click="submitCalibration(false)">
+              保存校准
+            </CsButton>
+          </div>
         </div>
       </template>
     </CsModal>
@@ -847,12 +841,6 @@ watch(
   color: var(--color-text-body-secondary-66ygbb, #656871);
 }
 
-.anchor-date-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
 .cal-summary {
   display: flex;
   flex-direction: column;
@@ -869,6 +857,16 @@ watch(
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   width: 100%;
+}
+
+.cal-modal-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
 }
 </style>

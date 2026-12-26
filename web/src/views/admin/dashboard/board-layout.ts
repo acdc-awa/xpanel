@@ -283,23 +283,23 @@ export const BOARD_I18N_STRINGS: BoardI18nStrings<DashboardWidgetData> = {
   liveAnnouncementDndDiscarded: () => '已取消布局调整',
   liveAnnouncementItemRemoved: ({ item }) => `已从大盘移除「${item.data.title}」`,
   navigationAriaLabel: '运维大盘看板导航',
-  navigationAriaDescription: '聚焦组件手柄后按空格或回车可调整位置或大小',
+  navigationAriaDescription: '按住组件拖拽手柄或右下角缩放手柄可调整位置或大小',
   navigationItemAriaLabel: (item) => (item ? item.data.title : ''),
 }
 
 export const BOARD_ITEM_I18N_STRINGS: Required<BoardItemI18nStrings> = {
   dragHandleAriaLabel: '拖拽手柄',
-  dragHandleAriaDescription: '按空格键或回车键激活键盘拖拽，按方向键移动，再次按空格键确认或按 Esc 取消',
-  dragHandleTooltipText: '拖拽或按方向键移动',
+  dragHandleAriaDescription: '按住拖拽以调整小组件位置',
+  dragHandleTooltipText: '按住拖拽移动',
   resizeHandleAriaLabel: '调整大小手柄',
-  resizeHandleAriaDescription: '按空格键或回车键激活键盘缩放，按方向键调整大小，再次按空格键确认或按 Esc 取消',
+  resizeHandleAriaDescription: '按住拖拽以调整小组件大小',
   resizeHandleTooltipText: '拖拽调整大小',
 }
 
 export const ITEMS_PALETTE_I18N_STRINGS: ItemsPaletteI18nStrings<DashboardWidgetData> = {
-  liveAnnouncementDndStarted: '开始从组件调色板拖入小组件',
+  liveAnnouncementDndStarted: '开始从小组件库拖入小组件',
   liveAnnouncementDndDiscarded: '已取消添加小组件',
-  navigationAriaLabel: '组件调色板导航',
+  navigationAriaLabel: '小组件库导航',
   navigationAriaDescription: '可拖拽小组件到大盘，或点击右上角添加按钮快速放入',
   navigationItemAriaLabel: (item) => `可添加小组件：${item.data.title}`,
 }

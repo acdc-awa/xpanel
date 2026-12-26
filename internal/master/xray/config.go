@@ -1378,8 +1378,8 @@ func buildTunnelInbound(inb *models.Inbound, spec *contracts.InboundSpec, ctx *G
 
 	network := "tcp,udp"
 	wantAcceptPP := false
-	// settings.network 是 xray tunnel 入站的正式位置（dokodemo-door 是同一配置的旧别名）；stream.network 仅为兼容
-	// 旧版面板把转发网络写进 streamSettings 的存量数据。
+	// settings.allowedNetwork 是 xray v26.12.22 tunnel 入站的正式位置（旧名 network / dokodemo-door 仍兼容）；
+	// stream.network 仅为兼容旧版面板把转发网络写进 streamSettings 的存量数据。
 	if spec.Settings != nil {
 		if n, _ := spec.Settings["network"].(string); n != "" {
 			network = n
@@ -1405,7 +1405,7 @@ func buildTunnelInbound(inb *models.Inbound, spec *contracts.InboundSpec, ctx *G
 	}
 
 	settings := map[string]any{
-		"network":        network,
+		"allowedNetwork": network,
 		"followRedirect": false,
 	}
 

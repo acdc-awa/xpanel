@@ -20,8 +20,8 @@
       "port": 10003,
       "protocol": "tunnel",
       "settings": {
-        "followRedirect": false,
-        "network": "tcp"
+        "allowedNetwork": "tcp",
+        "followRedirect": false
       },
       "streamSettings": {
         "tcpSettings": {

@@ -31,7 +31,6 @@ const genKeyLoading = ref(false)
 const { fieldError, fieldWarning, touchField } = useInboundValidation()
 
 const REALITY_PRESETS = [
-  { label: 'Cloudflare (www.cloudflare.com:443)', dest: 'www.cloudflare.com:443', sni: 'www.cloudflare.com' },
   { label: 'Amazon AWS (aws.amazon.com:443)', dest: 'aws.amazon.com:443', sni: 'aws.amazon.com' },
   { label: 'Yahoo Japan (www.yahoo.co.jp:443)', dest: 'www.yahoo.co.jp:443', sni: 'www.yahoo.co.jp' },
   { label: 'Docker Registry (registry-1.docker.io:443)', dest: 'registry-1.docker.io:443', sni: 'registry-1.docker.io' },
@@ -108,17 +107,28 @@ function copyText(txt: string, label = '内容') {
 
 <template>
   <div class="reality-box">
-    <CsContainer header="目标伪装与 TLS 模拟 (必填核心)">
+    <CsContainer header="Reality 设置">
       <template #actions>
-        <CsButtonDropdown
-          :items="presetItems"
-          text="常用目标预设"
-          aria-label="常用目标预设"
-          @select="applyPreset"
-        />
+        <div class="header-actions">
+          <CsButton
+            variant="normal"
+            icon-name="gen-ai"
+            :loading="genKeyLoading"
+            @click="fetchRealityKeys"
+          >
+            重新生成密钥对
+          </CsButton>
+          <CsButtonDropdown
+            :items="presetItems"
+            text="常用目标预设"
+            aria-label="常用目标预设"
+            align="right"
+            @select="applyPreset"
+          />
+        </div>
       </template>
       <div class="form-grid-2">
-        <CsFormItem label="借壳目标域名与端口 (Dest)" required :error="fieldError('reality.dest')">
+        <CsFormItem label="目标域名与端口 (Dest)" required :error="fieldError('reality.dest')">
           <CsInput
             :model-value="modelValue.dest"
             placeholder="如 www.cloudflare.com:443"
@@ -138,7 +148,7 @@ function copyText(txt: string, label = '内容') {
           />
         </CsFormItem>
 
-        <CsFormItem label="模拟客户端 TLS 指纹 (Fingerprint)">
+        <CsFormItem label="uTLS 指纹 (Fingerprint)">
           <CsSelect
             :model-value="fingerprint || 'chrome'"
             :options="fingerprintOptions"
@@ -147,7 +157,7 @@ function copyText(txt: string, label = '内容') {
           />
         </CsFormItem>
 
-        <CsFormItem label="Short ID (客户端认证短标识)" :warning="fieldWarning('reality.short_id')">
+        <CsFormItem label="Short ID (客户端认证标识)" :warning="fieldWarning('reality.short_id')">
           <div class="inline-row">
             <CsInput
               :model-value="modelValue.short_id"
@@ -158,21 +168,7 @@ function copyText(txt: string, label = '内容') {
             <CsIconButton icon-name="refresh" label="随机生成 Short ID" @click="genShortId" />
           </div>
         </CsFormItem>
-      </div>
-    </CsContainer>
 
-    <CsContainer header="Xray x25519 密钥对认证" class="section-gap">
-      <template #actions>
-        <CsButton
-          variant="normal"
-          icon-name="gen-ai"
-          :loading="genKeyLoading"
-          @click="fetchRealityKeys"
-        >
-          重新生成密钥对
-        </CsButton>
-      </template>
-      <div class="form-grid-2">
         <CsFormItem label="服务端私钥 (Private Key)" required :error="fieldError('reality.private_key')">
           <div class="inline-row">
             <CsInput
@@ -191,7 +187,7 @@ function copyText(txt: string, label = '内容') {
           </div>
         </CsFormItem>
 
-        <CsFormItem label="客户端公钥 (Public Key - 自动下发)">
+        <CsFormItem label="客户端公钥 (Public Key)">
           <div class="inline-row">
             <CsInput
               :model-value="modelValue.public_key"
@@ -213,7 +209,7 @@ function copyText(txt: string, label = '内容') {
     <!-- 折叠区必须自带容器：ExpandableSection 的 default 变体没有左右内边距，
          直接放在面板上会让内容贴到页签边缘（与上方卡片对不齐）。 -->
     <CsContainer class="section-gap" :disable-content-paddings="true">
-      <CsExpandableSection header="客户端版本与时间漂移容差 (选填微调)" variant="container">
+      <CsExpandableSection header="客户端版本与时间漂移容差" variant="container">
         <div class="form-grid-3">
           <CsFormItem label="最低版本限制 (minClientVer)">
             <CsInput
@@ -255,6 +251,13 @@ function copyText(txt: string, label = '内容') {
 
 .section-gap {
   margin-top: 12px;
+}
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .inline-row {

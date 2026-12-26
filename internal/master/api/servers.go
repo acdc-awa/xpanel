@@ -200,11 +200,10 @@ func pushStateOf(configDrift bool, hasPend bool, configStatus, pushError string,
 	}
 }
 
-// parseExpireDate 归一 VPS 到期日为纯日历日 YYYY-MM-DD（返回空串表示未设置）。
+// parseExpireDate 归一 VPS 到期时间为业务时区 YYYY-MM-DD HH:MM（精确到分钟；兼容历史纯日期 YYYY-MM-DD）。
 //
-// 到期日是"哪一天"而不是某一瞬，故全程不存时刻、不做时区换算——一旦存成时刻，
-// 同一日期在不同展示时区会漂成前后一天。接受 YYYY-MM-DD（含未补零写法与 / 分隔），
-// 也兼容旧客户端发来的完整时间戳（取其 UTC 日期部分）；非法日期（如 2 月 30 日）报错。
+// 返回空串表示未设置；接受 YYYY-MM-DD HH:mm(:ss)?、RFC3339/T 分隔及纯日期 YYYY-MM-DD（含未补零写法与 / 分隔），
+// 非法日期或时间（如 2 月 30 日、25:00）报错。
 func parseExpireDate(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return "", nil
@@ -212,6 +211,36 @@ func parseExpireDate(raw json.RawMessage) (string, error) {
 	var s string
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return "", err
+	}
+	return parseExpireDateTime(s)
+}
+
+// parseExpireDateTime 归一到期时间：带时刻时保留到分钟（YYYY-MM-DD HH:mm），纯日期保留 YYYY-MM-DD。
+func parseExpireDateTime(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	s = strings.ReplaceAll(s, "/", "-")
+	if strings.ContainsAny(s, "T ") {
+		sNorm := strings.ReplaceAll(s, "T", " ")
+		if strings.HasSuffix(sNorm, "Z") || strings.HasSuffix(sNorm, "z") {
+			sNorm = strings.TrimSuffix(strings.TrimSuffix(sNorm, "Z"), "z")
+		}
+		for _, layout := range []string{
+			"2006-01-02 15:04:05",
+			"2006-01-02 15:04",
+			"2006-1-2 15:04:05",
+			"2006-1-2 15:04",
+		} {
+			if t, err := time.Parse(layout, sNorm); err == nil {
+				return t.Format("2006-01-02 15:04"), nil
+			}
+		}
+		if t, err := time.Parse(time.RFC3339, strings.ReplaceAll(s, " ", "T")); err == nil {
+			return t.Format("2006-01-02 15:04"), nil
+		}
+		return "", fmt.Errorf("无法解析到期时间: %s", s)
 	}
 	return parseCalendarDay(s)
 }
@@ -262,7 +291,7 @@ func (d *Deps) AdminCreateServer(c *gin.Context) {
 	}
 	expireDate, err := parseExpireDate(req.ExpireAt)
 	if err != nil {
-		util.BadRequest(c, "到期日期格式错误（需 YYYY-MM-DD）")
+		util.BadRequest(c, "到期时间格式错误（需 YYYY-MM-DD 或 YYYY-MM-DD HH:mm）")
 		return
 	}
 	loc := services.BusinessLocation(d.DB)
@@ -454,7 +483,7 @@ func (d *Deps) AdminUpdateServer(c *gin.Context) {
 		// null / 空串都归一为 ""（清空），非空则为 YYYY-MM-DD
 		exp, err := parseExpireDate(req.ExpireAt)
 		if err != nil {
-			util.BadRequest(c, "到期日期格式错误（需 YYYY-MM-DD）")
+			util.BadRequest(c, "到期时间格式错误（需 YYYY-MM-DD 或 YYYY-MM-DD HH:mm）")
 			return
 		}
 		updates["expire_at"] = exp

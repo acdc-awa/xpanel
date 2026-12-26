@@ -23,7 +23,7 @@ type Server struct {
 	Location   string `gorm:"size:64" json:"location"`
 	Remark     string `gorm:"size:255" json:"remark"`
 	// VPS 到期日（纯日历日 YYYY-MM-DD，空=未设置）。只管资产到期提醒，不再驱动流量重置周期。
-	ExpireAt   string `gorm:"size:10" json:"expire_at"`
+	ExpireAt   string `gorm:"size:16" json:"expire_at"`
 	Price      string `gorm:"size:64" json:"price"`                           // 价格 / 续费备注（如 年付 ¥120 / $5.99/月）
 	IDCAddress string `gorm:"column:idc_address;size:255" json:"idc_address"` // IDC 地址 / 服务商控制台链接
 	// 网卡周期流量统计（2026-12-23 schema v11 解耦重构）：

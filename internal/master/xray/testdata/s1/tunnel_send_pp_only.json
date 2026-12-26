@@ -20,8 +20,8 @@
       "port": 10002,
       "protocol": "tunnel",
       "settings": {
-        "followRedirect": false,
-        "network": "tcp"
+        "allowedNetwork": "tcp",
+        "followRedirect": false
       },
       "tag": "tunnel-send-pp"
     },

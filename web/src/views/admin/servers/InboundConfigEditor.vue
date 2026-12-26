@@ -350,16 +350,7 @@ const tlsForm = ref<TlsConfig>({
 
 // 底层 Socket 优化状态
 const sockoptForm = ref<SockoptConfig>({
-  enabled: false,
-  tcp_fast_open: false,
-  tcp_fast_open_qlen: undefined,
   tcp_congestion: '',
-  tcp_mptcp: false,
-  tcp_keep_alive_idle: undefined,
-  tcp_keep_alive_interval: undefined,
-  tcp_user_timeout: undefined,
-  mark: undefined,
-  tproxy: 'off',
   v6only: false,
   extra: {},
 })
@@ -514,6 +505,9 @@ const allValidationIssues = computed<FieldIssue[]>(() => {
       }
     }
   } else {
+    if (!localListen.value.trim()) {
+      addError('listen', 'settings', '请填写监听地址 (listen)', 'required')
+    }
     const portVal = Number(localPort.value)
     if (localPort.value === null || localPort.value === undefined || !portVal) {
       addError('port', 'settings', '请填写监听端口', 'required')
@@ -665,7 +659,7 @@ defineExpose({
 const protocolOptions = [
   { label: 'VLESS', value: 'vless' },
   { label: 'Hysteria 2', value: 'hysteria' },
-  { label: 'Tunnel (端口转发)', value: 'tunnel' },
+  { label: 'Tunnel', value: 'tunnel' },
 ]
 
 const trafficResetOptions = [
@@ -685,7 +679,7 @@ const sniffingTargetOptions: CheckboxGroupOption[] = [
 const networkOptions = computed<SegmentedOption[]>(() =>
   allowedNetworks.value.map((network) => ({
     id: network,
-    text: network === 'tcp' ? 'TCP (RAW 推荐)' : 'xhttp (SplitHTTP)',
+    text: network === 'tcp' ? 'TCP RAW' : 'XHTTP',
   }))
 )
 
@@ -697,7 +691,7 @@ const securityOptions = computed<SegmentedOption[]>(() =>
         ? '无加密 (none)'
         : security === 'tls'
           ? '标准 TLS'
-          : 'REALITY 伪装',
+          : 'REALITY',
   }))
 )
 
@@ -909,6 +903,8 @@ function buildTlsSettingsObject(defaultAlpn?: string[]): Record<string, any> {
 // sockopt 里有表单入口的键：回显时从 original 里剔除，剩下的进 extra 原样回写。
 // acceptProxyProtocol 有意列入「已知」——它统一写在 tcpSettings（xray 运行时对两者取 OR，
 // 双开关会出现「关不掉」的假象），保存时由传输层那条路径负责，不在 sockopt 里复活。
+// tcpFastOpen / tcpMptcp / tcpKeepAlive* / tcpUserTimeout / mark / tproxy 已从表单移除：
+// 列入已知键以便存量配置重新保存时自动剥离，不回写进 extra。
 const SOCKOPT_FORM_KEYS = new Set([
   'tcpFastOpen',
   'tcpCongestion',
@@ -927,32 +923,10 @@ function buildSockoptObject(): Record<string, any> | undefined {
   // Hysteria 走 UDP/QUIC：sockopt 没有有效消费方（TCP 项全部无意义），
   // 表单已隐藏，生成侧也不写，避免把上一次 VLESS 的 TCP 调优带进配置。
   if (localProtocol.value === 'hysteria') return undefined
-  if (!sockoptForm.value.enabled) return undefined
   // 未知子键先铺底，表单字段覆盖其上——手改过的 tcpMaxSeg / interface 等不再保存即丢。
   const so: Record<string, any> = { ...(sockoptForm.value.extra || {}) }
-  if (sockoptForm.value.tcp_fast_open) {
-    so.tcpFastOpen = sockoptForm.value.tcp_fast_open_qlen ? Number(sockoptForm.value.tcp_fast_open_qlen) : true
-  }
   if (sockoptForm.value.tcp_congestion) {
     so.tcpCongestion = sockoptForm.value.tcp_congestion
-  }
-  if (sockoptForm.value.tcp_mptcp) {
-    so.tcpMptcp = true
-  }
-  if (sockoptForm.value.tcp_keep_alive_idle !== undefined && sockoptForm.value.tcp_keep_alive_idle !== null) {
-    so.tcpKeepAliveIdle = Number(sockoptForm.value.tcp_keep_alive_idle)
-  }
-  if (sockoptForm.value.tcp_keep_alive_interval !== undefined && sockoptForm.value.tcp_keep_alive_interval !== null) {
-    so.tcpKeepAliveInterval = Number(sockoptForm.value.tcp_keep_alive_interval)
-  }
-  if (sockoptForm.value.tcp_user_timeout !== undefined && sockoptForm.value.tcp_user_timeout !== null) {
-    so.tcpUserTimeout = Number(sockoptForm.value.tcp_user_timeout)
-  }
-  if (sockoptForm.value.mark !== undefined && sockoptForm.value.mark !== null) {
-    so.mark = Number(sockoptForm.value.mark)
-  }
-  if (sockoptForm.value.tproxy && sockoptForm.value.tproxy !== 'off') {
-    so.tproxy = sockoptForm.value.tproxy
   }
   if (sockoptForm.value.v6only) {
     so.v6only = true
@@ -1418,7 +1392,7 @@ function emitChange(settingsJson?: string, streamJson?: string, sniffJson?: stri
     protocol: localProtocol.value,
     port: isUds ? 0 : localPort.value,
     tag: localTag.value,
-    listen: isUds ? localListen.value.trim() : (localListen.value || '0.0.0.0'),
+    listen: isUds ? localListen.value.trim() : localListen.value.trim(),
     remark: localRemark.value,
     traffic_reset: localTrafficReset.value,
     type: localInboundType.value,
@@ -1891,37 +1865,18 @@ function parseJsonToForm(str: string) {
     // Sockopt 回显
     const sockoptSettings: any = streamObj.sockopt
     if (sockoptSettings && typeof sockoptSettings === 'object') {
-      const isTfoNumber = typeof sockoptSettings.tcpFastOpen === 'number'
       const sockoptExtra: Record<string, any> = {}
       for (const [k, v] of Object.entries(sockoptSettings)) {
         if (!SOCKOPT_FORM_KEYS.has(k)) sockoptExtra[k] = v
       }
       sockoptForm.value = {
-        enabled: true,
-        tcp_fast_open: !!sockoptSettings.tcpFastOpen,
-        tcp_fast_open_qlen: isTfoNumber ? sockoptSettings.tcpFastOpen : undefined,
         tcp_congestion: sockoptSettings.tcpCongestion || sockoptSettings.tcpcongestion || '',
-        tcp_mptcp: !!sockoptSettings.tcpMptcp,
-        tcp_keep_alive_idle: typeof sockoptSettings.tcpKeepAliveIdle === 'number' ? sockoptSettings.tcpKeepAliveIdle : undefined,
-        tcp_keep_alive_interval: typeof sockoptSettings.tcpKeepAliveInterval === 'number' ? sockoptSettings.tcpKeepAliveInterval : undefined,
-        tcp_user_timeout: typeof sockoptSettings.tcpUserTimeout === 'number' ? sockoptSettings.tcpUserTimeout : undefined,
-        mark: typeof sockoptSettings.mark === 'number' ? sockoptSettings.mark : undefined,
-        tproxy: sockoptSettings.tproxy || 'off',
         v6only: sockoptSettings.v6only === true,
         extra: sockoptExtra,
       }
     } else {
       sockoptForm.value = {
-        enabled: false,
-        tcp_fast_open: false,
-        tcp_fast_open_qlen: undefined,
         tcp_congestion: '',
-        tcp_mptcp: false,
-        tcp_keep_alive_idle: undefined,
-        tcp_keep_alive_interval: undefined,
-        tcp_user_timeout: undefined,
-        mark: undefined,
-        tproxy: 'off',
         v6only: false,
         extra: {},
       }
@@ -2151,7 +2106,7 @@ watch(
                 </CsFormItem>
               </template>
               <template v-else>
-                <CsFormItem label="监听地址 (listen)" :error="fieldError('listen')">
+                <CsFormItem label="监听地址 (listen)" required :error="fieldError('listen')">
                   <CsInput v-model="localListen" placeholder="默认 0.0.0.0" class="mono" />
                 </CsFormItem>
 
@@ -2188,7 +2143,7 @@ watch(
 
           <CsContainer header="备注与计费策略">
             <div class="form-grid-2">
-              <CsFormItem label="备注 (Remark)" style="grid-column: 1 / -1">
+              <CsFormItem label="备注" style="grid-column: 1 / -1">
                 <CsInput v-model="localRemark" placeholder="备注（选填）" />
               </CsFormItem>
 
@@ -2244,15 +2199,12 @@ watch(
         <!-- ==================== 2. 协议专属字段：settings 里各协议独有的键 ==================== -->
         <div v-show="activeTab === 'protocol'" class="tab-pane">
           <VlessSettings v-if="localProtocol === 'vless'" v-model="vlessForm" />
-          <div class="card-note">
-            认证用户由绑定的接入点注入（settings.users），本页只维护协议级参数。
-          </div>
         </div>
 
         <!-- ==================== 3. 传输层 Tab：streamSettings 非 security 部分 ==================== -->
         <div v-show="activeTab === 'transport'" class="tab-pane">
           <template v-if="localProtocol !== 'tunnel'">
-            <CsContainer v-if="localProtocol === 'vless'" header="传输方式 (streamSettings.network)">
+            <CsContainer v-if="localProtocol === 'vless'" header="传输协议">
               <template #info>
                 <TipIcon content="层级顺序（由内向外）：协议 settings → 传输 network → 安全 security → finalmask → sockopt。" />
               </template>
@@ -2276,7 +2228,7 @@ watch(
 
             <CsContainer
               v-if="localProtocol === 'vless' && localNetwork === 'tcp'"
-              header="流控 (settings.flow)"
+              header="流控算法 (Flow)"
             >
               <template #info>
                 <TipIcon
@@ -2285,7 +2237,7 @@ watch(
               </template>
               <CsFormItem
                 label="流控算法 (Flow)"
-                :constraint-text="allowVisionFlow ? '' : '当前安全层不支持 Vision：仅 TCP + TLS / REALITY 可用（VLESS Encryption 下只能穿透 Encryption）。'"
+                :constraint-text="allowVisionFlow ? '' : '当前安全层不支持流控算法：仅 TLS / REALITY 可用'"
               >
                 <CsSelect
                   v-model="vlessForm.flow"
@@ -2311,14 +2263,13 @@ watch(
 
         <!-- ==================== 4. 安全层 Tab：streamSettings.security ==================== -->
         <div v-show="activeTab === 'security'" class="tab-pane">
-          <CsContainer header="安全加密协议 (streamSettings.security)">
+          <CsContainer header="加密协议">
             <CsFormItem
-              label="安全协议类型"
               :constraint-text="
                 localProtocol === 'hysteria'
                   ? 'Hysteria 2 强制启用 TLS/QUIC，不支持明文传输。'
                   : localTlsType === 'none'
-                    ? '未启用传输层加密 (none)，仅适用于前置反代或受信任局域网。'
+                    ? '无加密，仅适用于前置反代或受信任局域网。'
                     : ''
               "
             >
