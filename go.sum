@@ -1,7 +1,7 @@
 filippo.io/edwards25519 v1.1.0 h1:FNf4tywRC1HmFuKW5xopWpigGjJKiJSV0Cqo0cJWDaA=
 filippo.io/edwards25519 v1.1.0/go.mod h1:BxyFTGdWcka3PhytdK4V28tE5sGfRvvvRV7EaN4VDT4=
-github.com/acdc-awa/xpanel-node v0.4.1 h1:YoHh1R8qWcipX7ufpVm5OrS9JWRCrB2nvLVIsB8NkYo=
-github.com/acdc-awa/xpanel-node v0.4.1/go.mod h1:DLAzOHNV2J/C7cGHYkJaErvvSUbM8RrzbmNl5CLbLLs=
+github.com/acdc-awa/xpanel-node v0.4.3 h1:rXqoCv/mIj6CLEddXog73WK3HmnsqwSmRFyD2En/RC8=
+github.com/acdc-awa/xpanel-node v0.4.3/go.mod h1:DLAzOHNV2J/C7cGHYkJaErvvSUbM8RrzbmNl5CLbLLs=
 github.com/alexedwards/argon2id v1.0.0 h1:wJzDx66hqWX7siL/SRUmgz3F8YMrd/nfX/xHHcQQP0w=
 github.com/alexedwards/argon2id v1.0.0/go.mod h1:tYKkqIjzXvZdzPvADMWOEZ+l6+BD6CtBXMj5fnJppiw=
 github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc h1:biVzkmvwrH8WK8raXaxBx6fRVTlJILwEwQGL1I/ByEI=
