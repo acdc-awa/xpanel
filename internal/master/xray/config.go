@@ -124,11 +124,6 @@ func CountDistinctOnlineUsers(users []protocol.OnlineUserIPs) int {
 	return n
 }
 
-// RelayEmail relay 入站在 Xray 中的 email（不入用户体系，仅 stats 标识）。
-func RelayEmail(tag string) string {
-	return fmt.Sprintf("relay-%s@panel.local", tag)
-}
-
 // certDomainFor 返回入站绑定证书的域名（ctx 为 nil / 未绑定 / 域名非法时返回 false）。
 func certDomainFor(inb *models.Inbound, ctx *GenerateContext) (string, bool) {
 	if inb.CertID == nil || ctx == nil || ctx.CertDomains == nil {
@@ -334,28 +329,9 @@ func ValidateTLSCertSource(streamSettings string, certID *uint64, protocol strin
 	return fmt.Errorf("TLS 入站必须绑定托管证书，或填写成对的证书/私钥文件路径")
 }
 
-// InboundUsesTLS 判断入站当前配置是否实际启用 TLS（用于托管证书引用统计、写入归一与目录 GC）。
-// - tunnel 四层直通无安全层，恒为 false；
-// - hysteria 强制 TLS（即使 streamSettings 为空），恒为 true；
-// - 其余协议解析 streamSettings.security == "tls"；JSON 非法时保守返回 true，避免误清/误删。
+// InboundUsesTLS 判断入站当前配置是否实际启用 TLS（委托给 models.InboundUsesTLS 同源判定）。
 func InboundUsesTLS(protocol, inboundType, streamSettings string) bool {
-	if protocol == models.ProtocolTunnel || inboundType == models.InboundTypeTunnel {
-		return false
-	}
-	if protocol == models.ProtocolHysteria {
-		return true
-	}
-	raw := strings.TrimSpace(streamSettings)
-	if raw == "" {
-		return false
-	}
-	var s struct {
-		Security string `json:"security"`
-	}
-	if err := json.Unmarshal([]byte(raw), &s); err != nil {
-		return true
-	}
-	return strings.EqualFold(strings.TrimSpace(s.Security), "tls")
+	return models.InboundUsesTLS(protocol, inboundType, streamSettings)
 }
 
 // ValidateRealityStream 校验 streamSettings 中 REALITY 密钥格式：x25519 密钥须为

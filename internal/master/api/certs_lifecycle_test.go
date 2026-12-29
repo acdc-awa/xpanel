@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/acdc-awa/xpanel/internal/master/nodegate"
 	"github.com/acdc-awa/xpanel/internal/master/xray"
 	"github.com/acdc-awa/xpanel/internal/models"
 )
@@ -252,5 +253,87 @@ func TestUpdateInbound_ClearsCertIDOnNonTLSAndNull(t *testing.T) {
 	r.ServeHTTP(wBad, reqBad)
 	if wBad.Code != http.StatusBadRequest {
 		t.Fatalf("非法 cert_id 应返回 400, got %d body=%s", wBad.Code, wBad.Body.String())
+	}
+}
+
+func TestServerCAIDsIgnoresNonTLSInboundAndPushConfigCommandSyncsCerts(t *testing.T) {
+	deps, db := setupTestDeps(t)
+	gin.SetMode(gin.TestMode)
+
+	srvEdge := models.Server{Name: "edge", Host: "10.0.0.1", NodeID: "n-edge", Secret: "s1"}
+	srvExit := models.Server{Name: "exit", Host: "10.0.0.2", NodeID: "n-exit", Secret: "s2"}
+	db.Create(&srvEdge)
+	db.Create(&srvExit)
+
+	caStale := models.CACert{Name: "ca-stale", CACertPEM: "pem1", NotAfter: time.Now().Add(24 * time.Hour)}
+	caActive := models.CACert{Name: "ca-active", CACertPEM: "pem2", NotAfter: time.Now().Add(24 * time.Hour)}
+	db.Create(&caStale)
+	db.Create(&caActive)
+
+	certStale := models.Cert{Domain: "stale.ca.local", CAID: &caStale.ID, NotAfter: time.Now().Add(24 * time.Hour)}
+	certActive := models.Cert{Domain: "active.ca.local", CAID: &caActive.ID, NotAfter: time.Now().Add(24 * time.Hour)}
+	db.Create(&certStale)
+	db.Create(&certActive)
+
+	// 历史脏入站：reality 却残留 certStale；正常入站：tls 绑定 certActive
+	inbReality := models.Inbound{
+		ServerID: srvExit.ID, Tag: "exit-reality", Protocol: "vless", Port: 4431,
+		Type: models.InboundTypeUser, Enabled: true, CertID: &certStale.ID,
+		StreamSettings: `{"network":"tcp","security":"reality"}`,
+	}
+	inbTLS := models.Inbound{
+		ServerID: srvExit.ID, Tag: "exit-tls", Protocol: "vless", Port: 4432,
+		Type: models.InboundTypeUser, Enabled: true, CertID: &certActive.ID,
+		StreamSettings: `{"network":"tcp","security":"tls"}`,
+	}
+	db.Create(&inbReality)
+	db.Create(&inbTLS)
+
+	db.Create(&models.ServerOutbound{
+		ServerID: srvEdge.ID, Tag: "to-reality", Protocol: "vless", Enabled: true,
+		InboundRef: &inbReality.ID, InternalUUID: "11111111-1111-1111-1111-111111111111",
+	})
+	db.Create(&models.ServerOutbound{
+		ServerID: srvEdge.ID, Tag: "to-tls", Protocol: "vless", Enabled: true,
+		InboundRef: &inbTLS.ID, InternalUUID: "22222222-2222-2222-2222-222222222222",
+	})
+
+	gotCAIDs := deps.serverCAIDs(srvEdge.ID)
+	wantCAIDs := []uint64{caActive.ID}
+	if !reflect.DeepEqual(gotCAIDs, wantCAIDs) {
+		t.Fatalf("serverCAIDs = %v, want %v（不得包含非 TLS 残留 cert 的 CA）", gotCAIDs, wantCAIDs)
+	}
+
+	// 验证 AdminServerCommand push_config：显式传入引用不存在托管证书的 config_json 时，
+	// 必须在 EnsureConfigCerts 阶段拦截返回 ok=false，不得越过证书校验直接下发配置。
+	deps.Hub = nodegate.NewHub(db, nil, deps.Config)
+	t.Cleanup(deps.Hub.Shutdown)
+	r := gin.New()
+	r.POST("/api/v1/admin/servers/command", deps.AdminServerCommand)
+	deps.Hub.SetOnlineForTest(srvExit.ID, time.Now())
+
+	cmdBody, _ := json.Marshal(map[string]any{
+		"ids":         []uint64{srvExit.ID},
+		"type":        "push_config",
+		"config_json": `{"inbounds":[{"streamSettings":{"tlsSettings":{"certificates":[{"certificateFile":"/etc/xray/certs/cert-999999/fullchain.pem"}]}}}]}`,
+	})
+	wCmd := httptest.NewRecorder()
+	reqCmd := httptest.NewRequest(http.MethodPost, "/api/v1/admin/servers/command", bytes.NewReader(cmdBody))
+	reqCmd.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wCmd, reqCmd)
+	if wCmd.Code != http.StatusOK {
+		t.Fatalf("push_config status=%d body=%s", wCmd.Code, wCmd.Body.String())
+	}
+	var cmdResp struct {
+		Data struct {
+			OK    bool   `json:"ok"`
+			Error string `json:"error"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(wCmd.Body.Bytes(), &cmdResp); err != nil {
+		t.Fatal(err)
+	}
+	if cmdResp.Data.OK || cmdResp.Data.Error == "" {
+		t.Fatalf("引用缺失证书的 push_config 应被 EnsureConfigCerts 拦截 (ok=false)，got %+v", cmdResp.Data)
 	}
 }

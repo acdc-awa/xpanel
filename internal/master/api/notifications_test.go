@@ -521,12 +521,23 @@ func TestCertExpiryItems(t *testing.T) {
 	certLater := mkCert("later.local", now.Add(20*24*time.Hour))
 	certFar := mkCert("far.local", now.Add(90*24*time.Hour))
 	certUnused := mkCert("unused.local", now.Add(-48*time.Hour))
+	certStaleNonTLS := mkCert("stale-reality.local", now.Add(-48*time.Hour))
 
 	for i, c := range []models.Cert{certExpired, certSoon, certLater, certFar} {
-		inb := models.Inbound{ServerID: srv.ID, Tag: "in-" + strconv.Itoa(i), Protocol: "vless", Port: 443, CertID: &c.ID}
+		inb := models.Inbound{
+			ServerID: srv.ID, Tag: "in-" + strconv.Itoa(i), Protocol: "vless", Port: 443 + i,
+			CertID: &c.ID, StreamSettings: `{"network":"tcp","security":"tls"}`,
+		}
 		if err := db.Create(&inb).Error; err != nil {
 			t.Fatalf("create inbound: %v", err)
 		}
+	}
+	// 非 TLS 入站残留 cert_id 不应触发证书过期告警
+	if err := db.Create(&models.Inbound{
+		ServerID: srv.ID, Tag: "in-reality-stale", Protocol: "vless", Port: 8443,
+		CertID: &certStaleNonTLS.ID, StreamSettings: `{"network":"tcp","security":"reality"}`,
+	}).Error; err != nil {
+		t.Fatalf("create stale non-tls inbound: %v", err)
 	}
 
 	caExpired := models.CACert{Name: "ca-expired", CACertPEM: "x", NotAfter: now.Add(-time.Hour), HasKey: true}
@@ -568,6 +579,9 @@ func TestCertExpiryItems(t *testing.T) {
 	}
 	if _, ok := byKey[fmt.Sprintf("cert-expired:%d", certUnused.ID)]; ok {
 		t.Error("未被引用的证书不应提醒")
+	}
+	if _, ok := byKey[fmt.Sprintf("cert-expired:%d", certStaleNonTLS.ID)]; ok {
+		t.Error("仅被非 TLS 入站残留引用的过期证书不应提醒")
 	}
 	if _, ok := byKey[fmt.Sprintf("ca-expired:%d", caUnused.ID)]; ok {
 		t.Error("未签发过证书的 CA 不应提醒")

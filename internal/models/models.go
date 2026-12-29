@@ -182,6 +182,9 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := migrateTunnelInboundType(db); err != nil {
 		return err
 	}
+	if err := cleanNonTLSInboundCertRefs(db); err != nil {
+		return err
+	}
 	if err := migrateRelayOutboundCredentials(db); err != nil {
 		return err
 	}
@@ -406,6 +409,55 @@ func migrateRelayOutboundCredentials(db *gorm.DB) error {
 	// 存量 relay 入站归正为 user（previous_type 已于 v7 删除，internal_uuid 已于 v12 删除）
 	_ = db.Model(&Inbound{}).Where("type = ?", "relay").Update("type", InboundTypeUser).Error
 
+	return nil
+}
+
+// cleanNonTLSInboundCertRefs 幂等清洗存量非 TLS 入站（如从 TLS 切到 REALITY/none/tunnel 的历史行）
+// 上残留的 cert_id，并同步清理已无有效 TLS 入站引用的 pending_certs，避免残留脏外键影响证书删除与 CA 下发。
+func cleanNonTLSInboundCertRefs(db *gorm.DB) error {
+	var inbounds []Inbound
+	if err := db.Select("id", "server_id", "cert_id", "protocol", "type", "stream_settings").
+		Where("cert_id IS NOT NULL AND cert_id > 0").
+		Find(&inbounds).Error; err != nil {
+		return err
+	}
+	if len(inbounds) == 0 {
+		return nil
+	}
+	type serverCert struct {
+		serverID uint64
+		certID   uint64
+	}
+	activePairs := make(map[serverCert]bool, len(inbounds))
+	staleIDs := make([]uint64, 0)
+	stalePairs := make(map[serverCert]bool)
+	for i := range inbounds {
+		inb := &inbounds[i]
+		if inb.CertID == nil || *inb.CertID == 0 {
+			continue
+		}
+		pair := serverCert{serverID: inb.ServerID, certID: *inb.CertID}
+		if inb.UsesTLS() {
+			activePairs[pair] = true
+			continue
+		}
+		staleIDs = append(staleIDs, inb.ID)
+		stalePairs[pair] = true
+	}
+	if len(staleIDs) == 0 {
+		return nil
+	}
+	if err := db.Model(&Inbound{}).Where("id IN ?", staleIDs).Update("cert_id", nil).Error; err != nil {
+		return fmt.Errorf("清理非 TLS 入站残留 cert_id 失败: %w", err)
+	}
+	if db.Migrator().HasTable("pending_certs") {
+		for pair := range stalePairs {
+			if activePairs[pair] {
+				continue
+			}
+			_ = db.Where("server_id = ? AND cert_id = ?", pair.serverID, pair.certID).Delete(&PendingCert{}).Error
+		}
+	}
 	return nil
 }
 

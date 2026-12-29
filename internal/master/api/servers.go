@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"regexp"
 	"sort"
@@ -972,8 +973,47 @@ func (d *Deps) runCommandSync(c *gin.Context, id uint64, msgType, configJSON str
 	var payload any
 	switch msgType {
 	case protocol.MsgPushConfig:
-		if configJSON == "" {
-			util.BadRequest(c, "push_config 需要 config_json")
+		// 未显式传 config_json 时（管理端服务器详情页「推送配置」），按当前配置生成并经标准冷推链路
+		// （CAPusher → CertSyncer → MsgPushConfig → MarkApplied → SyncUsers / CertGC）同步下发；
+		// 显式传 config_json 时，同样先同步推齐托管 CA 与服务端证书，拒绝在缺证书时直接冷推。
+		if strings.TrimSpace(configJSON) == "" {
+			if d.Config == nil {
+				util.ServerError(c, "配置服务未初始化")
+				return
+			}
+			var srv models.Server
+			if err := d.DB.Select("id").First(&srv, id).Error; err != nil {
+				util.Fail(c, 404, "服务器不存在")
+				return
+			}
+			cfg, err := d.Config.Generate(id)
+			if err != nil {
+				log.Printf("servers: 生成服务器 %d 配置失败: %v", id, err)
+				util.BadRequest(c, "生成配置失败")
+				return
+			}
+			if err := d.Config.SavePending(id, cfg); err != nil {
+				log.Printf("servers: 保存服务器 %d 待推送配置失败: %v", id, err)
+				util.ServerError(c, "保存待推送配置失败")
+				return
+			}
+			d.Hub.PushPending(id)
+			p, perr := d.Config.GetPending(id)
+			if perr == nil && p != nil && p.Status == "pushed" {
+				util.OK(c, gin.H{"ok": true})
+				return
+			}
+			errText := "配置推送失败"
+			if p != nil && p.LastError != "" {
+				errText = p.LastError
+			}
+			util.OK(c, gin.H{"ok": false, "error": errText})
+			return
+		}
+		d.PushPendingCAs(id)
+		if err := d.EnsureConfigCerts(id, configJSON); err != nil {
+			log.Printf("servers: 指令推送配置前下发证书失败 (server=%d): %v", id, err)
+			util.OK(c, gin.H{"ok": false, "error": "证书下发失败，暂缓推送配置"})
 			return
 		}
 		payload = protocol.PushConfigPayload{ConfigJSON: configJSON}
@@ -1415,8 +1455,9 @@ func (d *Deps) AdminServerOnlineIPs(c *gin.Context) {
 			continue
 		}
 		entry := onlineIPEntry{Email: e.Email, Kind: "other", IPs: e.IPs}
-		if strings.HasPrefix(e.Email, "relay-") && strings.HasSuffix(e.Email, "@panel.local") {
-			entry.Kind = "relay" // 中转内部账户（xray.RelayEmail），非面板用户
+		if _, _, isRelay := xray.ParseRelayEmail(e.Email); isRelay ||
+			(strings.HasPrefix(e.Email, "relay-") && strings.HasSuffix(e.Email, "@panel.local")) {
+			entry.Kind = "relay" // 机间中继内部账户（relay.in_X.out_Y@panel.local 等），非面板用户
 		}
 		entries = append(entries, entry)
 	}

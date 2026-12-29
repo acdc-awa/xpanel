@@ -479,8 +479,9 @@ func (d *Deps) pushCertToUsers(cert *models.Cert) {
 	}
 }
 
-// ReconcileServerCerts 节点上线对账：把该服务器所有启用 TLS 入站引用的证书全量推一遍，再清理过期 pending；
-// 仅当该服务器当前无待推送配置时才立即 GC 旧证书目录（否则留待 PushPending 应用新配置后再由 CertGC 回收）。
+// ReconcileServerCerts 节点上线对账：把该服务器所有启用 TLS 入站引用的证书全量推一遍，再清理过期 pending。
+// 注意：此处不执行旧证书目录 GC——上线时节点可能仍有 pending 待推送配置或 auth 检出的磁盘偏离（needRepair），
+// 目录 GC 统一由 nodegate.ServeWS / PushPending 在配置同步与偏离修复落定后通过 CertGC 触发，防止提前删掉现役/回滚证书。
 func (d *Deps) ReconcileServerCerts(serverID uint64) {
 	if d.Hub == nil {
 		return
@@ -505,8 +506,6 @@ func (d *Deps) ReconcileServerCerts(serverID uint64) {
 			}
 		}
 	}
-	// 仅在无待推送配置时立即 GC，避免在换证/解绑配置生效前提前删掉旧证书目录。
-	d.SyncServerCertsIfSynced(serverID)
 }
 
 // serverEffectiveCertIDs 返回该服务器所有启用 TLS 的入站引用的证书 ID（去重，含禁用入站：文件保留，启用时无需再推）。
@@ -591,12 +590,21 @@ func (d *Deps) serverCAIDs(serverID uint64) []uint64 {
 		Pluck("inbound_ref", &refInboundIDs).Error; err != nil || len(refInboundIDs) == 0 {
 		return nil
 	}
-	var certIDs []uint64
 	// 与 services.buildGenerateContext 对齐：目标入站不看 enabled（出站仍可能引用它），
-	// 只有「出站生效」这一层过滤，避免生成侧要文件但这里不推。
-	if err := d.DB.Model(&models.Inbound{}).
-		Where("id IN ? AND cert_id IS NOT NULL", refInboundIDs).
-		Pluck("cert_id", &certIDs).Error; err != nil || len(certIDs) == 0 {
+	// 但仅限实际启用 TLS 的入站，忽略非 TLS 入站上可能残留的历史 cert_id。
+	var refInbounds []models.Inbound
+	if err := d.DB.Select("cert_id", "protocol", "type", "stream_settings").
+		Where("id IN ? AND cert_id IS NOT NULL AND cert_id > 0", refInboundIDs).
+		Find(&refInbounds).Error; err != nil || len(refInbounds) == 0 {
+		return nil
+	}
+	certIDs := make([]uint64, 0, len(refInbounds))
+	for i := range refInbounds {
+		if refInbounds[i].CertID != nil && *refInbounds[i].CertID != 0 && refInbounds[i].UsesTLS() {
+			certIDs = append(certIDs, *refInbounds[i].CertID)
+		}
+	}
+	if len(certIDs) == 0 {
 		return nil
 	}
 	var caIDs []uint64

@@ -145,6 +145,38 @@ func (inb *Inbound) IsTunnel() bool {
 	return inb.Protocol == ProtocolTunnel || inb.Type == InboundTypeTunnel
 }
 
+// InboundUsesTLS 判断入站配置是否实际启用 TLS（用于托管证书引用统计、写入归一、启动清洗与目录 GC）。
+// - tunnel 四层直通无安全层，恒为 false；
+// - hysteria 强制 TLS（即使 streamSettings 为空），恒为 true；
+// - 其余协议解析 streamSettings.security == "tls"；JSON 非法时保守返回 true，避免误清/误删。
+func InboundUsesTLS(protocol, inboundType, streamSettings string) bool {
+	if protocol == ProtocolTunnel || inboundType == InboundTypeTunnel {
+		return false
+	}
+	if protocol == ProtocolHysteria {
+		return true
+	}
+	raw := strings.TrimSpace(streamSettings)
+	if raw == "" {
+		return false
+	}
+	var s struct {
+		Security string `json:"security"`
+	}
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(s.Security), "tls")
+}
+
+// UsesTLS 判断当前入站实例是否实际启用 TLS。
+func (inb *Inbound) UsesTLS() bool {
+	if inb == nil {
+		return false
+	}
+	return InboundUsesTLS(inb.Protocol, inb.Type, inb.StreamSettings)
+}
+
 // quotaBytesPerGB 入站配额的单位换算基数（GiB，与前端 total_gb 展示同口径）。
 const quotaBytesPerGB int64 = 1024 * 1024 * 1024
 

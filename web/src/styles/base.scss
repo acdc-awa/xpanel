@@ -12,18 +12,17 @@ body {
 }
 a { color: inherit; text-decoration: none; }
 
-// Cloudscape TopNavigation 渲染的站点 Logo <img> 未输出 width/height 属性：
-// 显式预留方框尺寸与宽高比，避免图片解码前后引发顶栏布局偏移（CLS）。
-// 仅按前缀匹配哈希类名，使用与 vendor 一致的令牌值。
+// Cloudscape TopNavigation 渲染的站点 Logo <img> 未输出 width/height 属性，且 vendor 规则带 :not(#\9) 提升权重：
+// 显式固定 1:1 方框尺寸（站点品牌图标统一按 1:1 裁剪存储），避免图片解码前后引发顶栏布局偏移（CLS）。
 img[class*='awsui_logo_k5dlb'] {
-  inline-size: var(--space-xxl-xj5vu7, 32px);
-  block-size: var(--space-xxl-xj5vu7, 32px);
+  inline-size: var(--space-xxl-xj5vu7, 32px) !important;
+  block-size: var(--space-xxl-xj5vu7, 32px) !important;
   aspect-ratio: 1 / 1;
   object-fit: contain;
 }
 img[class*='awsui_logo_k5dlb'][class*='awsui_narrow_k5dlb'] {
-  inline-size: var(--space-xl-6jh0ay, 24px);
-  block-size: var(--space-xl-6jh0ay, 24px);
+  inline-size: var(--space-xl-6jh0ay, 24px) !important;
+  block-size: var(--space-xl-6jh0ay, 24px) !important;
 }
 
 // 等宽字体与数字表格类

@@ -34,7 +34,7 @@ func TestBuildGenerateContextCAFileByAgentCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := models.Inbound{ID: 201, ServerID: dst.ID, Tag: "land", Protocol: models.ProtocolVless,
-		Port: 443, CertID: &cert.ID, Enabled: true}
+		Port: 443, CertID: &cert.ID, StreamSettings: `{"network":"tcp","security":"tls"}`, Enabled: true}
 	if err := db.Create(&target).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -76,5 +76,18 @@ func TestBuildGenerateContextCAFileByAgentCap(t *testing.T) {
 	}
 	if rt2.CACert != "" {
 		t.Errorf("新 agent 不应内联 CA PEM，got %q", rt2.CACert)
+	}
+
+	// 3. 反向验证：若目标入站切为非 TLS（如 REALITY）却残留历史 cert_id，不得注入 CA 验签材料
+	if err := db.Model(&target).Update("stream_settings", `{"network":"tcp","security":"reality"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	topo3, err := buildGenerateContext(db, &src, nil, []models.ServerOutbound{ob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt3 := topo3.RefTargets[target.ID]
+	if rt3.CACertID != 0 || rt3.CACertFile != "" || rt3.CACert != "" || rt3.CertPin != "" {
+		t.Errorf("非 TLS 目标入站不应派生旧证书 CA/Pin 材料: %+v", rt3)
 	}
 }

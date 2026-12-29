@@ -382,15 +382,25 @@ func (h *Hub) ServeWS(c *gin.Context) {
 	// 发起的指令能立即发出，不阻塞 WS 收发循环。
 	go h.writePump(conn)
 
-	// 节点上线：先补推证书/同步 GC，再补推待推送配置（避免配置引用本地证书但文件尚未落盘导致 -test 失败）；
+	// 节点上线：先补推证书，再补推待推送配置（避免配置引用本地证书但文件尚未落盘导致 -test 失败）；
 	// 若 auth 首帧检出磁盘哈希偏离，则在证书与待推送就位后串行执行 repairDisk 冷推修复。
+	// 旧证书目录 GC 严格放到最后：有待推送或有磁盘偏离时均由冷推成功后的 PushPending -> CertGC 负责，
+	// 仅在既无待推送又无磁盘偏离时在此直接触发一次 CertGC，杜绝修复/换证生效前误删现役或回滚证书。
 	go func(id uint64, repair bool) {
 		if h.CertPusher != nil {
 			h.CertPusher(id)
 		}
+		hadPending := false
+		if h.Config != nil {
+			if p, err := h.Config.GetPending(id); err == nil && p != nil && p.Status != "pushed" {
+				hadPending = true
+			}
+		}
 		h.PushPending(id)
 		if repair {
 			h.repairDisk(id)
+		} else if !hadPending && h.CertGC != nil {
+			h.CertGC(id)
 		}
 	}(server.ID, needRepair)
 	// 重连即对齐最新有效用户名单：离线期间发生的用户超额/到期/禁用，PushPending 推的
@@ -539,7 +549,7 @@ func (h *Hub) SetMetricsForTest(serverID uint64, m *NodeMetricsSnapshot) {
 // SetOnlineForTest 供测试注册模拟在线连接。
 func (h *Hub) SetOnlineForTest(serverID uint64, lastSeen time.Time) {
 	h.mu.Lock()
-	conn := &Conn{ServerID: serverID}
+	conn := &Conn{ServerID: serverID, done: make(chan struct{})}
 	conn.LastSeen.Store(lastSeen.Unix())
 	h.conns[serverID] = conn
 	h.mu.Unlock()

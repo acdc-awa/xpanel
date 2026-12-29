@@ -162,3 +162,71 @@ func TestFreshDBHasNoV12LegacyColumns(t *testing.T) {
 		}
 	}
 }
+
+// TestAutoMigrateCleansNonTLSStaleCertRefs 验证启动迁移幂等清空非 TLS 入站上残留的 cert_id 与孤儿 pending_certs，
+// 同时完整保留 TLS / Hysteria 入站的有效证书绑定。
+func TestAutoMigrateCleansNonTLSStaleCertRefs(t *testing.T) {
+	db := openTestV12DB(t)
+	if err := DeclareSchemaMinCompatible(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := AutoMigrate(db); err != nil {
+		t.Fatal(err)
+	}
+
+	certStale := uint64(101)
+	certKeep := uint64(102)
+	staleReality := Inbound{
+		ServerID: 1, Tag: "reality-dirty", Protocol: ProtocolVless, Port: 4431,
+		Type: InboundTypeUser, CertID: &certStale,
+		StreamSettings: `{"network":"tcp","security":"reality"}`,
+	}
+	validTLS := Inbound{
+		ServerID: 1, Tag: "tls-valid", Protocol: ProtocolVless, Port: 4432,
+		Type: InboundTypeUser, CertID: &certKeep,
+		StreamSettings: `{"network":"tcp","security":"tls"}`,
+	}
+	validHy2 := Inbound{
+		ServerID: 1, Tag: "hy2-valid", Protocol: ProtocolHysteria, Port: 8443,
+		Type: InboundTypeUser, CertID: &certKeep,
+	}
+	if err := db.Create(&staleReality).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&validTLS).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&validHy2).Error; err != nil {
+		t.Fatal(err)
+	}
+	db.Create(&PendingCert{ServerID: 1, CertID: certStale, Status: "pending"})
+	db.Create(&PendingCert{ServerID: 1, CertID: certKeep, Status: "pending"})
+
+	if err := AutoMigrate(db); err != nil {
+		t.Fatalf("AutoMigrate 二次执行失败: %v", err)
+	}
+
+	var gotReality, gotTLS, gotHy2 Inbound
+	db.First(&gotReality, staleReality.ID)
+	db.First(&gotTLS, validTLS.ID)
+	db.First(&gotHy2, validHy2.ID)
+	if gotReality.CertID != nil {
+		t.Fatalf("非 TLS 入站残留 cert_id 应被启动迁移清空，实际 %v", *gotReality.CertID)
+	}
+	if gotTLS.CertID == nil || *gotTLS.CertID != certKeep {
+		t.Fatalf("TLS 入站 cert_id 应保留 %d，实际 %v", certKeep, gotTLS.CertID)
+	}
+	if gotHy2.CertID == nil || *gotHy2.CertID != certKeep {
+		t.Fatalf("Hysteria 入站 cert_id 应保留 %d，实际 %v", certKeep, gotHy2.CertID)
+	}
+
+	var stalePC, keepPC int64
+	db.Model(&PendingCert{}).Where("server_id = 1 AND cert_id = ?", certStale).Count(&stalePC)
+	db.Model(&PendingCert{}).Where("server_id = 1 AND cert_id = ?", certKeep).Count(&keepPC)
+	if stalePC != 0 {
+		t.Fatalf("已无 TLS 入站引用的 pending_certs 应被清理，实际 %d", stalePC)
+	}
+	if keepPC != 1 {
+		t.Fatalf("仍在引用的 pending_certs 应保留 1 条，实际 %d", keepPC)
+	}
+}

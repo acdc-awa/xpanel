@@ -64,15 +64,15 @@ func buildGenerateContext(db *gorm.DB, source *models.Server, inbounds []models.
 			return nil, err
 		}
 	}
-	// 证书映射（CertID → 域名 + pin），覆盖本地入站与引用目标入站
+	// 证书映射（CertID → 域名 + pin），仅覆盖实际启用 TLS 的本地入站与引用目标入站
 	certIDs := make([]uint64, 0, len(inbounds)+len(targets))
 	for i := range inbounds {
-		if inbounds[i].CertID != nil {
+		if inbounds[i].CertID != nil && inbounds[i].UsesTLS() {
 			certIDs = append(certIDs, *inbounds[i].CertID)
 		}
 	}
 	for _, t := range targets {
-		if t.CertID != nil {
+		if t.CertID != nil && t.UsesTLS() {
 			certIDs = append(certIDs, *t.CertID)
 		}
 	}
@@ -120,33 +120,35 @@ func buildGenerateContext(db *gorm.DB, source *models.Server, inbounds []models.
 				continue // 目标服务器缺失：Generate 预检会报引用不存在
 			}
 			rt := contracts.RefTarget{Inbound: t, ServerHost: srv.Host}
-			if t.CertID != nil {
-				rt.CertPin = certPins[*t.CertID]
-				targetDomain := certDomains[*t.CertID]
-				// 机间 TLS SNI 不能发送裸通配符 *.example.com（RFC 6066 禁止），派生具体子域用于握手校验。
-				if suffix, ok := strings.CutPrefix(targetDomain, "*."); ok && suffix != "" {
-					targetDomain = "relay." + suffix
-				}
-				rt.TargetCertDomain = targetDomain
-				caID := certCAIDs[*t.CertID]
-				caPEM := certCAs[*t.CertID]
-				if caID != 0 && caPEM != "" {
-					rt.CACertID = caID
-					if useCAFile {
-						// 新 agent：CA 由 push_ca 落到 <certs_dir>/ca/<id>.crt，配置只引用路径
-						rt.CACertFile = contracts.CACertPath(caID)
-					} else {
-						// 旧 agent 兜底：内联 PEM，不依赖节点磁盘
-						rt.CACert = caPEM
+			if t.UsesTLS() {
+				if t.CertID != nil {
+					rt.CertPin = certPins[*t.CertID]
+					targetDomain := certDomains[*t.CertID]
+					// 机间 TLS SNI 不能发送裸通配符 *.example.com（RFC 6066 禁止），派生具体子域用于握手校验。
+					if suffix, ok := strings.CutPrefix(targetDomain, "*."); ok && suffix != "" {
+						targetDomain = "relay." + suffix
 					}
-				}
-			} else {
-				// 本地路径证书：若入站显式开启并填写了手动 Pin，机间出站一并复用防 MITM
-				tCopy := t
-				spec := contracts.DecodeInbound(&tCopy)
-				if spec.TLS != nil {
-					if pin := strings.TrimSpace(spec.TLS.PinnedPeerCertSha256); pin != "" && (spec.TLS.ClientPin == nil || *spec.TLS.ClientPin) {
-						rt.CertPin = pin
+					rt.TargetCertDomain = targetDomain
+					caID := certCAIDs[*t.CertID]
+					caPEM := certCAs[*t.CertID]
+					if caID != 0 && caPEM != "" {
+						rt.CACertID = caID
+						if useCAFile {
+							// 新 agent：CA 由 push_ca 落到 <certs_dir>/ca/<id>.crt，配置只引用路径
+							rt.CACertFile = contracts.CACertPath(caID)
+						} else {
+							// 旧 agent 兜底：内联 PEM，不依赖节点磁盘
+							rt.CACert = caPEM
+						}
+					}
+				} else {
+					// 本地路径证书：若入站显式开启并填写了手动 Pin，机间出站一并复用防 MITM
+					tCopy := t
+					spec := contracts.DecodeInbound(&tCopy)
+					if spec.TLS != nil {
+						if pin := strings.TrimSpace(spec.TLS.PinnedPeerCertSha256); pin != "" && (spec.TLS.ClientPin == nil || *spec.TLS.ClientPin) {
+							rt.CertPin = pin
+						}
 					}
 				}
 			}

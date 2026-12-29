@@ -234,9 +234,13 @@ async function handleAction(detail: ButtonDropdownItemClickDetail) {
 
   if (detail.id === 'push_config') {
     try {
-      const { data } = await runServerCommand({ ids: [s.id], type: 'push_config' })
+      const { data } = await runServerCommand<CommandResult>({ ids: [s.id], type: 'push_config' })
       if (data.code === 0) {
-        toast.success('配置推送指令已下发')
+        if (data.data?.ok === false) {
+          toast.error(data.data.error || '配置推送失败')
+        } else {
+          toast.success('配置已推送至服务器')
+        }
         void loadServer()
       } else {
         toast.error(data.message)
