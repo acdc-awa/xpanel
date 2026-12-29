@@ -1036,8 +1036,8 @@ async function save() {
                   <TipIcon content="用于管理端侧栏、用户端顶栏及登录页。支持 png/jpg/ico/svg/webp 等格式，内置 1:1 智能裁剪与平滑缩放，并转为轻量 Base64 存储。" />
                 </template>
                 <div class="upload-row">
-                  <span v-if="form.site.logo" class="upload-thumb">
-                    <img :src="form.site.logo" alt="站点 LOGO 预览" />
+                  <span class="upload-thumb" :class="{ 'is-empty': !form.site.logo }" aria-hidden="true">
+                    <img v-if="form.site.logo" :src="form.site.logo" width="32" height="32" alt="站点 LOGO 预览" />
                   </span>
                   <CsInput
                     v-model="logoUrl"
@@ -1067,8 +1067,8 @@ async function save() {
                   <TipIcon content="浏览器标签页左侧展示的小图标，建议尺寸 32x32 或 48x48。" />
                 </template>
                 <div class="upload-row">
-                  <span v-if="form.site.favicon" class="upload-thumb is-small">
-                    <img :src="form.site.favicon" alt="Favicon 预览" />
+                  <span class="upload-thumb is-small" :class="{ 'is-empty': !form.site.favicon }" aria-hidden="true">
+                    <img v-if="form.site.favicon" :src="form.site.favicon" width="24" height="24" alt="Favicon 预览" />
                   </span>
                   <CsInput
                     v-model="faviconUrl"
@@ -2035,9 +2035,16 @@ async function save() {
       border-radius: 8px;
     }
 
+    &.is-empty {
+      border-style: dashed;
+      background: var(--color-background-cell-shaded-twxsbz, #f7f8fa);
+    }
+
     img {
       max-width: 100%;
       max-height: 100%;
+      width: auto;
+      height: auto;
       object-fit: contain;
     }
   }

@@ -378,6 +378,8 @@ onBeforeUnmount(() => {
             <img
               :src="item.url"
               :alt="item.name || item.filename"
+              :width="item.width || undefined"
+              :height="item.height || undefined"
               class="table-thumb"
               loading="lazy"
             />
@@ -468,6 +470,8 @@ onBeforeUnmount(() => {
           <img
             :src="renameTarget.url"
             :alt="renameTarget.name || renameTarget.filename"
+            :width="renameTarget.width || undefined"
+            :height="renameTarget.height || undefined"
             class="dialog-thumb"
           />
           <div class="dialog-url">{{ renameTarget.url }}</div>
@@ -496,7 +500,13 @@ onBeforeUnmount(() => {
           删除后无法恢复，已引用该链接的页面将无法显示图片。
         </CsAlert>
         <div class="dialog-preview">
-          <img :src="deleteTarget.url" :alt="deleteTarget.filename" class="dialog-thumb" />
+          <img
+            :src="deleteTarget.url"
+            :alt="deleteTarget.filename"
+            :width="deleteTarget.width || undefined"
+            :height="deleteTarget.height || undefined"
+            class="dialog-thumb"
+          />
           <div class="dialog-url">{{ deleteTarget.url }}</div>
         </div>
       </CsSpaceBetween>
@@ -553,6 +563,8 @@ onBeforeUnmount(() => {
 .quota-text {
   font-size: 13px;
   color: var(--color-text-body-secondary-66ygbb);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .upload-dropzone {

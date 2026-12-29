@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
+import { computed, inject } from 'vue'
 import { useRouter } from 'vue-router'
 import { CsLink } from '@acdc-awa/cloudscape-vue'
-import { useSettleMeasure } from '@/composables/useSettleMeasure'
 import { formatMoney, formatMoneyNumber } from '@/utils/format'
 import DashboardBoardItem from '../DashboardBoardItem.vue'
 import type { DashboardContext } from '../types'
@@ -43,51 +42,6 @@ function goRoute(path: string, event: Event) {
   event.preventDefault()
   void router.push(path)
 }
-
-/**
- * 依据卡片实际可用宽度在 4 列（1×4）与 1 列（4×1）间切换：
- * 不再使用 2×2，避免窄屏十字/横线分割复杂化。
- */
-const wrapRef = ref<HTMLElement | null>(null)
-const columnCount = ref<4 | 1>(4)
-const wrapWidth = ref(0)
-let wrapObserver: ResizeObserver | null = null
-
-const dense = computed(() => columnCount.value === 4 && wrapWidth.value > 0 && wrapWidth.value < 820)
-
-const FOUR_COLUMN_MIN_WIDTH = 620
-
-function resolveColumnCount(width: number): 4 | 1 {
-  return width >= FOUR_COLUMN_MIN_WIDTH ? 4 : 1
-}
-
-function syncColumnCount() {
-  const el = wrapRef.value
-  if (!el) return
-  const width = el.clientWidth
-  if (width > 0) {
-    wrapWidth.value = width
-    columnCount.value = resolveColumnCount(width)
-  }
-}
-
-const settle = useSettleMeasure(syncColumnCount)
-
-onMounted(() => {
-  syncColumnCount()
-  if (wrapRef.value && typeof ResizeObserver !== 'undefined') {
-    wrapObserver = new ResizeObserver(syncColumnCount)
-    wrapObserver.observe(wrapRef.value)
-  }
-  settle.start()
-  window.addEventListener('resize', settle.start)
-})
-
-onUnmounted(() => {
-  wrapObserver?.disconnect()
-  wrapObserver = null
-  window.removeEventListener('resize', settle.start)
-})
 </script>
 
 <template>
@@ -98,12 +52,8 @@ onUnmounted(() => {
     @refresh="ctx.refreshDashboard"
     @remove="emit('remove')"
   >
-    <div ref="wrapRef" class="kpi-wrap" :class="{ 'kpi-dense': dense }">
-      <div
-        class="kpi-grid"
-        :class="`is-cols-${columnCount}`"
-        :style="{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }"
-      >
+    <div class="kpi-wrap">
+      <div class="kpi-grid">
         <div class="kpi-item">
           <div class="kpi-label">
             <CsLink href="/admin/orders" font-size="body-s" @follow="(_, e) => goRoute('/admin/orders', e)">
@@ -175,19 +125,23 @@ onUnmounted(() => {
 <style scoped lang="scss">
 .kpi-wrap {
   width: 100%;
+  min-width: 0;
   flex: 1 0 auto;
   height: auto;
   min-height: 100%;
   display: flex;
   align-items: center;
+  // 纯 CSS 容器查询替代 ResizeObserver + rAF 轮询测量，消除看板挂载与缩放时的强制同步重排
+  container-type: inline-size;
 }
 
 .kpi-grid {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
   align-content: start;
   box-sizing: border-box;
-  row-gap: 16px;
+  row-gap: 12px;
 }
 
 .kpi-item {
@@ -197,31 +151,8 @@ onUnmounted(() => {
   min-width: 0;
   color: var(--color-text-body-default-b2us04, #0f141a);
   box-sizing: border-box;
-}
 
-/* 类似 Cloudscape ColumnLayout text-grid：列间使用细垂直分割线，不套内层底色卡片 */
-.kpi-grid.is-cols-4 {
-  .kpi-item {
-    padding-inline: 20px;
-
-    &:first-child {
-      padding-inline-start: 0;
-    }
-
-    &:last-child {
-      padding-inline-end: 0;
-    }
-
-    &:not(:first-child) {
-      border-inline-start: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
-    }
-  }
-}
-
-.kpi-grid.is-cols-1 {
-  row-gap: 12px;
-
-  .kpi-item:not(:first-child) {
+  &:not(:first-child) {
     padding-block-start: 12px;
     border-block-start: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
   }
@@ -274,8 +205,34 @@ onUnmounted(() => {
   user-select: none;
 }
 
-.kpi-dense {
-  .kpi-grid.is-cols-4 .kpi-item {
+/* 类似 Cloudscape ColumnLayout text-grid：宽卡片 4 列并用细垂直分割线分隔 */
+@container (min-width: 620px) {
+  .kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    row-gap: 16px;
+  }
+
+  .kpi-item {
+    padding-inline: 20px;
+
+    &:first-child {
+      padding-inline-start: 0;
+    }
+
+    &:last-child {
+      padding-inline-end: 0;
+    }
+
+    &:not(:first-child) {
+      padding-block-start: 0;
+      border-block-start: 0;
+      border-inline-start: 1px solid var(--color-border-divider-default-diwd4w, #e9ebed);
+    }
+  }
+}
+
+@container (min-width: 620px) and (max-width: 819.98px) {
+  .kpi-item {
     padding-inline: 12px;
 
     &:first-child {

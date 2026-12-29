@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, useSlots } from 'vue'
+import { onMounted, onUnmounted, ref, useSlots } from 'vue'
 import { CsButtonDropdown, CsHeader, type ButtonDropdownItem } from '@acdc-awa/cloudscape-vue'
 import { CsBoardItem } from '@acdc-awa/cloudscape-vue/board'
-import { useSettleMeasure } from '@/composables/useSettleMeasure'
 import { BOARD_ITEM_I18N_STRINGS } from './board-layout'
 
 const props = withDefaults(
@@ -52,6 +51,11 @@ const TITLE_MIN_WIDTH = 80
 const HEADER_INLINE_GAPS = 20
 
 let headerObserver: ResizeObserver | null = null
+let observedHeader: HTMLElement | null = null
+let observedHandle: Element | null = null
+let headerBoxWidth = 0
+let headerContentWidth = 0
+const partWidths = new WeakMap<Element, number>()
 
 function findHeaderRow(): HTMLElement | null {
   return (
@@ -61,37 +65,22 @@ function findHeaderRow(): HTMLElement | null {
   )
 }
 
-function syncNarrowHeader() {
-  const header = findHeaderRow()
-  if (!header) return
-  const width = header.clientWidth
-  if (width <= 0) return
-  const nextNarrow = width < NARROW_HEADER_WIDTH
-  const narrowChanged = nextNarrow !== narrowHeader.value
+// 仅消费 ResizeObserver 提供的异步几何数据，避免 clientWidth / offsetWidth / scrollWidth /
+// getComputedStyle 及 rAF 轮询带来的强制同步重排（forced reflow）。
+function recomputeHeaderLayout() {
+  if (headerBoxWidth <= 0) return
+  const nextNarrow = headerBoxWidth < NARROW_HEADER_WIDTH
   narrowHeader.value = nextNarrow
-  if (!narrowHeader.value) {
+  if (!nextNarrow) {
     settingsInline.value = true
     return
   }
-  if (narrowChanged) {
-    void nextTick(syncNarrowHeader)
-  }
-  const style = getComputedStyle(header)
-  const contentWidth =
-    header.clientWidth -
-    (Number.parseFloat(style.paddingLeft) || 0) -
-    (Number.parseFloat(style.paddingRight) || 0)
-  const handleEl = header.firstElementChild as HTMLElement | null
-  const actionsEl = actionsRef.value
-  const actionsWidth = actionsEl ? Math.max(actionsEl.offsetWidth, actionsEl.scrollWidth) : 0
   const chromeWidth =
-    (handleEl?.offsetWidth ?? 0) +
-    actionsWidth +
-    (menuRef.value?.offsetWidth ?? 0)
-  settingsInline.value = contentWidth - chromeWidth >= TITLE_MIN_WIDTH + HEADER_INLINE_GAPS
+    (observedHandle ? (partWidths.get(observedHandle) ?? 0) : 0) +
+    (actionsRef.value ? (partWidths.get(actionsRef.value) ?? 0) : 0) +
+    (menuRef.value ? (partWidths.get(menuRef.value) ?? 0) : 0)
+  settingsInline.value = headerContentWidth - chromeWidth >= TITLE_MIN_WIDTH + HEADER_INLINE_GAPS
 }
-
-const settle = useSettleMeasure(syncNarrowHeader)
 
 function handleCommand(cmd: string | number) {
   if (cmd === 'remove') {
@@ -107,20 +96,34 @@ const menuItems: ButtonDropdownItem[] = [
 ]
 
 onMounted(() => {
-  const header = findHeaderRow()
-  syncNarrowHeader()
-  if (header && typeof ResizeObserver !== 'undefined') {
-    headerObserver = new ResizeObserver(syncNarrowHeader)
-    headerObserver.observe(header)
-  }
-  settle.start()
-  window.addEventListener('resize', settle.start)
+  if (typeof ResizeObserver === 'undefined') return
+  observedHeader = findHeaderRow()
+  if (!observedHeader) return
+  observedHandle = observedHeader.firstElementChild
+  headerObserver = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const boxInline = entry.borderBoxSize?.[0]?.inlineSize
+      const contentInline = entry.contentRect.width
+      if (entry.target === observedHeader) {
+        headerContentWidth = contentInline
+        headerBoxWidth = boxInline ?? contentInline
+      } else {
+        partWidths.set(entry.target, boxInline ?? contentInline)
+      }
+    }
+    recomputeHeaderLayout()
+  })
+  headerObserver.observe(observedHeader)
+  if (observedHandle) headerObserver.observe(observedHandle)
+  if (actionsRef.value) headerObserver.observe(actionsRef.value)
+  if (menuRef.value) headerObserver.observe(menuRef.value)
 })
 
 onUnmounted(() => {
   headerObserver?.disconnect()
   headerObserver = null
-  window.removeEventListener('resize', settle.start)
+  observedHeader = null
+  observedHandle = null
 })
 </script>
 

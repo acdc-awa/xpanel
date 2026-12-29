@@ -10,7 +10,6 @@ import {
   CsTextFilter,
   type TableColumn,
 } from '@acdc-awa/cloudscape-vue'
-import { useSettleMeasure } from '@/composables/useSettleMeasure'
 import { formatDateTime } from '@/utils/timezone'
 import type { ServerMatrixItem } from '@/api/types'
 import DashboardBoardItem from '../DashboardBoardItem.vue'
@@ -55,30 +54,22 @@ const compactLayout = ref(false)
 const COMPACT_LAYOUT_WIDTH = 480
 let bodyObserver: ResizeObserver | null = null
 
-function syncCompactLayout() {
-  const width = bodyRef.value?.clientWidth ?? 0
-  if (width > 0) {
-    compactLayout.value = width < COMPACT_LAYOUT_WIDTH
-  }
-}
-
-const settle = useSettleMeasure(syncCompactLayout)
-
+// 直接使用 ResizeObserver 回调提供的 contentRect.width，避免 clientWidth 与 rAF 轮询引发强制同步重排
 onMounted(() => {
-  syncCompactLayout()
   if (bodyRef.value && typeof ResizeObserver !== 'undefined') {
-    bodyObserver = new ResizeObserver(syncCompactLayout)
+    bodyObserver = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? 0
+      if (width > 0) {
+        compactLayout.value = width < COMPACT_LAYOUT_WIDTH
+      }
+    })
     bodyObserver.observe(bodyRef.value)
   }
-  // 外壳定宽与看板排版可能晚于挂载，ResizeObserver 在部分切换路径里只回调第一次
-  settle.start()
-  window.addEventListener('resize', settle.start)
 })
 
 onUnmounted(() => {
   bodyObserver?.disconnect()
   bodyObserver = null
-  window.removeEventListener('resize', settle.start)
 })
 
 function cpuPercent(row: ServerMatrixItem): number {

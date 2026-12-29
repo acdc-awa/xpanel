@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import {
   toast,
   messageBox,
@@ -28,7 +28,7 @@ import {
   type ServerRoutingRule,
 } from '@/api/admin'
 import { errMsg } from '@/api/http'
-import CodeEditor from '@/components/CodeEditor.vue'
+const CodeEditor = defineAsyncComponent(() => import('@/components/CodeEditor.vue'))
 
 // 自定义 Rule JSON 的占位示例（含双引号，用常量避免在模板表达式里写字面量对象）
 const RULE_JSON_PLACEHOLDER = '{"type":"field","inboundTag":["api"],"outboundTag":"direct"}'
@@ -72,6 +72,9 @@ const form = reactive<RoutingRuleForm>({
 })
 
 const jsonError = ref('')
+// 高级 JSON 编辑器按需展开并延迟挂载，避免进入路由页或打开常规规则抽屉时立即加载 CodeMirror
+const advancedExpanded = ref(false)
+const jsonEditorMounted = ref(false)
 
 // 协议嗅探多选 → 逗号分隔字符串
 const selectedProtocols = ref<Array<string | number>>([])
@@ -198,7 +201,14 @@ function resetFromProps() {
     form.remark = ''
     selectedProtocols.value = []
   }
+  const hasRuleJson = Boolean(form.rule_json.trim())
+  advancedExpanded.value = hasRuleJson
+  jsonEditorMounted.value = hasRuleJson
 }
+
+watch(advancedExpanded, (expanded) => {
+  if (expanded) jsonEditorMounted.value = true
+})
 
 watch(
   () => [props.visible, props.rule, props.serverId] as const,
@@ -417,16 +427,19 @@ function closeEditor() {
 
           <!-- ===== 高级：自定义 Rule JSON ===== -->
           <CsExpandableSection
+            v-model:expanded="advancedExpanded"
             variant="container"
             header="高级自定义：原始 Rule JSON（填写后直接透传覆盖上方表单）"
           >
             <CsSpaceBetween size="xs">
               <CodeEditor
+                v-if="jsonEditorMounted"
                 v-model="form.rule_json"
                 language="json"
                 height="150px"
                 :placeholder="RULE_JSON_PLACEHOLDER"
               />
+              <div v-else class="json-editor-placeholder" aria-hidden="true" />
               <span class="cs-text-secondary json-hint">
                 填写后配置生成器将直接透传此 JSON 对象（自动补全 <code>type:"field"</code> 与 outboundTag）。
               </span>
@@ -486,6 +499,9 @@ function closeEditor() {
   display: block;
   margin-top: 4px;
   font-size: 12px;
+}
+.json-editor-placeholder {
+  min-height: 150px;
 }
 .json-hint {
   display: block;

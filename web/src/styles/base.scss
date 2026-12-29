@@ -12,6 +12,20 @@ body {
 }
 a { color: inherit; text-decoration: none; }
 
+// Cloudscape TopNavigation 渲染的站点 Logo <img> 未输出 width/height 属性：
+// 显式预留方框尺寸与宽高比，避免图片解码前后引发顶栏布局偏移（CLS）。
+// 仅按前缀匹配哈希类名，使用与 vendor 一致的令牌值。
+img[class*='awsui_logo_k5dlb'] {
+  inline-size: var(--space-xxl-xj5vu7, 32px);
+  block-size: var(--space-xxl-xj5vu7, 32px);
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+}
+img[class*='awsui_logo_k5dlb'][class*='awsui_narrow_k5dlb'] {
+  inline-size: var(--space-xl-6jh0ay, 24px);
+  block-size: var(--space-xl-6jh0ay, 24px);
+}
+
 // 等宽字体与数字表格类
 .cell-mono, code {
   font-family: var(--x-font-mono);
