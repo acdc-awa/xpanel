@@ -21,8 +21,7 @@ const testValidDecryption = "mlkem768x25519plus.native.600s.AAAAAAAAAAAAAAAAAAAA
 func TestGenerateConfig_VlessEncRelayHasNoFlow(t *testing.T) {
 	landing := models.Inbound{
 		ID: 77, ServerID: 2, Tag: "landing-enc", Protocol: models.ProtocolVless, Port: 443,
-		Type:           models.InboundTypeRelay,
-		InternalUUID:   "77777777-7777-7777-7777-777777777777",
+		Type:           models.InboundTypeUser,
 		SettingsJSON:   `{"decryption":"` + testValidDecryption + `"}`,
 		StreamSettings: `{"network":"tcp","security":"none"}`,
 		Enabled:        true,

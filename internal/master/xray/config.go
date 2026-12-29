@@ -467,8 +467,8 @@ func Generate(inbounds []models.Inbound, outbounds []models.ServerOutbound, rout
 			return nil, fmt.Errorf("出站 %s 引用的入站 %d 不存在", ob.Tag, *ob.InboundRef)
 		}
 		if (target.Inbound.Protocol == "vless" || target.Inbound.Protocol == "hysteria") &&
-			target.Inbound.InternalUUID == "" && ob.InternalUUID == "" {
-			return nil, fmt.Errorf("出站 %s 引用的落地入站 %s 未完成内部账户 setup（InternalUUID 为空）", ob.Tag, target.Inbound.Tag)
+			ob.InternalUUID == "" {
+			return nil, fmt.Errorf("出站 %s 缺少机间认证凭据（InternalUUID 为空）", ob.Tag)
 		}
 	}
 
@@ -1096,31 +1096,13 @@ func buildInbound(inb *models.Inbound, usersByTag map[string][]protocol.User, ct
 		// 2. 机间中继凭据（来自所有连入该入站的前置 ServerOutbound）
 		if ctx != nil && ctx.ReferencingOutbounds != nil {
 			for _, refOut := range ctx.ReferencingOutbounds[inb.ID] {
-				refUUID := refOut.InternalUUID
-				if refUUID == "" && inb.InternalUUID != "" {
-					refUUID = inb.InternalUUID
-				}
-				if refUUID != "" {
+				if refOut.InternalUUID != "" {
 					aggregatedUsers = append(aggregatedUsers, protocol.User{
-						UUID:  refUUID,
+						UUID:  refOut.InternalUUID,
 						Email: fmt.Sprintf("relay.in_%d.out_%d@panel.local", inb.ID, refOut.ID),
 						Flow:  protocols.ResolveRelayFlow(inb.Protocol, spec, inb.Flow),
 					})
 				}
-			}
-		}
-
-		// 兼容存量单测与遗留数据：若显式标为 relay
-		if inb.Type == models.InboundTypeRelay {
-			if inb.InternalUUID == "" {
-				return nil, fmt.Errorf("relay 入站 %s 缺少内部 UUID（请先执行 setup-internal）", inb.Tag)
-			}
-			if len(aggregatedUsers) == 0 {
-				aggregatedUsers = append(aggregatedUsers, protocol.User{
-					UUID:  inb.InternalUUID,
-					Email: RelayEmail(inb.Tag),
-					Flow:  protocols.ResolveRelayFlow(inb.Protocol, spec, inb.Flow),
-				})
 			}
 		}
 

@@ -88,7 +88,6 @@ func TestResolveAPSubscriptionCertVerifyModes(t *testing.T) {
 		return &models.UserAccessPoint{
 			ID:              100 + inbID,
 			Name:            "TestNode",
-			TargetType:      "inbound",
 			TargetInboundID: &id,
 			ClientTLSJSON:   models.EncodeClientTLS(tls),
 			Enabled:         true,

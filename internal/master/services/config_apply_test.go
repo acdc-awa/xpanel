@@ -53,7 +53,7 @@ func TestGetValidUsersFiltersUnavailableInbounds(t *testing.T) {
 	}
 	for _, inb := range []*models.Inbound{&full, &expired, &ok} {
 		id := inb.ID
-		ap := models.UserAccessPoint{Name: "ap-" + inb.Tag, Enabled: true, TargetType: "inbound", TargetInboundID: &id}
+		ap := models.UserAccessPoint{Name: "ap-" + inb.Tag, Enabled: true, TargetInboundID: &id}
 		if err := db.Create(&ap).Error; err != nil {
 			t.Fatal(err)
 		}

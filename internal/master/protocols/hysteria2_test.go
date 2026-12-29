@@ -207,7 +207,6 @@ func TestHysteria_ConfigGenerate_And_XrayTest(t *testing.T) {
 		Protocol:       models.ProtocolHysteria,
 		Port:           44322,
 		Type:           models.InboundTypeUser,
-		InternalUUID:   "internal-peer-uuid-5555",
 		CertID:         &certID,
 		Enabled:        true,
 		StreamSettings: `{"network":"hysteria","security":"tls","tlsSettings":{"serverName":"hy.test.com"}}`,
@@ -275,13 +274,13 @@ func TestHysteria_ConfigGenerate_And_XrayTest(t *testing.T) {
 
 	// 2. 节点互联出站配置生成（InboundRef 引用该入站）
 	peerTargetInbound := hyInbound
-	peerTargetInbound.Type = models.InboundTypeRelay
 	refID := peerTargetInbound.ID
 	peerOutbound := models.ServerOutbound{
-		Tag:        "relay-to-hy2",
-		Protocol:   models.ProtocolHysteria,
-		Enabled:    true,
-		InboundRef: &refID,
+		Tag:          "relay-to-hy2",
+		Protocol:     models.ProtocolHysteria,
+		Enabled:      true,
+		InboundRef:   &refID,
+		InternalUUID: "internal-peer-uuid-5555",
 	}
 
 	peerCtx := &xray.GenerateContext{

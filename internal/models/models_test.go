@@ -38,31 +38,25 @@ func TestT1MigrateInboundExtensions(t *testing.T) {
 	if got.Type != InboundTypeUser {
 		t.Errorf("旧数据默认 type = %q, want %q", got.Type, InboundTypeUser)
 	}
-	if got.InternalUUID != "" {
-		t.Errorf("InternalUUID 默认应为空, got %q", got.InternalUUID)
-	}
 	if got.CertID != nil {
 		t.Errorf("CertID 默认应为 nil, got %v", *got.CertID)
 	}
 
-	// 2. 显式 relay + 覆盖字段
+	// 2. 显式绑定证书
 	cert := Cert{Domain: "example.com", CertPEM: "cert-pem", KeyPEM: "key-pem", NotAfter: time.Now().Add(24 * time.Hour)}
 	if err := db.Create(&cert).Error; err != nil {
 		t.Fatalf("create cert: %v", err)
 	}
 	relay := Inbound{
 		ServerID: 1, Tag: "relay-in", Protocol: "vless", Port: 8443,
-		Type: InboundTypeRelay, InternalUUID: "11111111-2222-3333-4444-555555555555", CertID: &cert.ID,
+		Type: InboundTypeUser, CertID: &cert.ID,
 	}
 	if err := db.Create(&relay).Error; err != nil {
-		t.Fatalf("create relay inbound: %v", err)
+		t.Fatalf("create inbound with cert: %v", err)
 	}
 	var got2 Inbound
 	if err := db.First(&got2, relay.ID).Error; err != nil {
 		t.Fatal(err)
-	}
-	if got2.Type != InboundTypeRelay || got2.InternalUUID != relay.InternalUUID {
-		t.Errorf("relay 字段读写不一致: %+v", got2)
 	}
 	if got2.CertID == nil || *got2.CertID != cert.ID {
 		t.Errorf("CertID = %v, want %d", got2.CertID, cert.ID)

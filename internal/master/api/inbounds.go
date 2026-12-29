@@ -735,7 +735,7 @@ func (d *Deps) AdminDeleteInbound(c *gin.Context) {
 	}
 	// 接入点引用保护：被用户接入点直连引用的入站禁止删除（订阅管道断裂）
 	var apCnt int64
-	d.DB.Model(&models.UserAccessPoint{}).Where("target_type = 'inbound' AND target_inbound_id = ?", id).Count(&apCnt)
+	d.DB.Model(&models.UserAccessPoint{}).Where("target_inbound_id = ?", id).Count(&apCnt)
 	if apCnt > 0 {
 		util.BadRequest(c, "该入站被 "+strconv.FormatInt(apCnt, 10)+" 个用户接入点直连引用，无法删除，请先解除接入点连线")
 		return

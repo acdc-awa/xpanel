@@ -46,6 +46,7 @@ func TestMigrateV10AccessLayerAndShareToAP(t *testing.T) {
 		t.Fatalf("create legacy access_layers: %v", err)
 	}
 	for _, ddl := range []string{
+		"ALTER TABLE `user_access_points` ADD COLUMN `target_type` varchar(32) NOT NULL DEFAULT ''",
 		"ALTER TABLE `inbounds` ADD COLUMN `layer_id` integer",
 		"ALTER TABLE `inbounds` ADD COLUMN `share_addr_strategy` varchar(16) DEFAULT 'node'",
 		"ALTER TABLE `inbounds` ADD COLUMN `share_addr` varchar(255) DEFAULT ''",
@@ -60,8 +61,8 @@ func TestMigrateV10AccessLayerAndShareToAP(t *testing.T) {
 	}
 
 	// 造服务器
-	hkSrv := Server{ServerType: ServerTypeXray, Name: "HK01", Host: "hk.origin.example.com", NodeID: "n-hk", Secret: "s1"}
-	relaySrv := Server{ServerType: ServerTypeXray, Name: "GZ01", Host: "gz.entry.example.com", NodeID: "n-gz", Secret: "s2"}
+	hkSrv := Server{Name: "HK01", Host: "hk.origin.example.com", NodeID: "n-hk", Secret: "s1"}
+	relaySrv := Server{Name: "GZ01", Host: "gz.entry.example.com", NodeID: "n-gz", Secret: "s2"}
 	if err := db.Create(&hkSrv).Error; err != nil {
 		t.Fatal(err)
 	}

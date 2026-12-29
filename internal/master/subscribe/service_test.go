@@ -188,7 +188,6 @@ func TestResolveAPSubscription_TunnelPipeline(t *testing.T) {
 	apTunnel := models.UserAccessPoint{
 		ID:              1,
 		Name:            "🇯🇵 日本 01 [专线中转]",
-		TargetType:      "inbound",
 		TargetInboundID: &tunnelInb.ID,
 		Enabled:         true,
 	}
@@ -244,7 +243,6 @@ func TestResolveAPSubscription_TunnelPipeline(t *testing.T) {
 	apDraft := models.UserAccessPoint{
 		ID:              2,
 		Name:            "草稿节点",
-		TargetType:      "inbound",
 		TargetInboundID: &tunnelDraft.ID,
 		Enabled:         true,
 	}

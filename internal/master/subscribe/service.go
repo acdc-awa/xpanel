@@ -681,7 +681,7 @@ func BuildNodeDTO(srv *models.Server, inb *models.Inbound, userUUID string, clie
 // certMaps 为可选的证书映射（certID → models.Cert）；未传时仅退化为无法自动派生入站证书 Pin。
 // 目标缺失 / 权限组过滤由调用方负责；此处仅解析，解析失败返回 nil。
 func ResolveAPSubscription(ap *models.UserAccessPoint, srvMap map[uint64]models.Server, inbMap map[uint64]models.Inbound, userUUID string, certMaps ...map[uint64]models.Cert) *contracts.ProxyNodeDTO {
-	if ap == nil || ap.TargetType != "inbound" || ap.TargetInboundID == nil {
+	if ap == nil || ap.TargetInboundID == nil || *ap.TargetInboundID == 0 {
 		return nil
 	}
 	targetInb, ok := inbMap[*ap.TargetInboundID]

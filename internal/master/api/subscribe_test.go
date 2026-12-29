@@ -138,7 +138,6 @@ func TestUDSInboundGuardrailsAndAccessPointClientTLS(t *testing.T) {
 		"name":              "HK-UDS-无端口",
 		"custom_host":       "hk.example.com",
 		"custom_port":       0,
-		"target_type":       "inbound",
 		"target_inbound_id": udsInbID,
 	})
 	require.Equal(t, http.StatusBadRequest, w.Code, "绑定 UDS 入站且 custom_port=0 应被拒")
@@ -148,7 +147,6 @@ func TestUDSInboundGuardrailsAndAccessPointClientTLS(t *testing.T) {
 		"name":              "HK-直连-H3",
 		"custom_host":       "hk.example.com",
 		"custom_port":       443,
-		"target_type":       "inbound",
 		"target_inbound_id": udsInbID,
 		"client_tls": map[string]any{
 			"security":    "tls",
@@ -180,7 +178,6 @@ func TestUDSInboundGuardrailsAndAccessPointClientTLS(t *testing.T) {
 		"enabled":           false,
 		"custom_host":       "hk.example.com",
 		"custom_port":       443,
-		"target_type":       "inbound",
 		"target_inbound_id": udsInbID,
 	})
 	require.Equal(t, http.StatusOK, w.Code, "省略 client_tls 的更新应成功: %s", w.Body.String())
@@ -198,7 +195,6 @@ func TestUDSInboundGuardrailsAndAccessPointClientTLS(t *testing.T) {
 	draftAP := models.UserAccessPoint{Name: "草稿AP", Enabled: true}
 	require.NoError(t, db.Create(&draftAP).Error)
 	w = doJSONReq(t, r, http.MethodPut, fmt.Sprintf("/api/v1/admin/access-points/%d/target", draftAP.ID), map[string]any{
-		"target_type":       "inbound",
 		"target_inbound_id": udsInbID,
 	})
 	require.Equal(t, http.StatusBadRequest, w.Code, "无 custom_port 的 AP 拖拽连线到 UDS 入站应被拒")
@@ -212,7 +208,6 @@ func TestUDSInboundGuardrailsAndAccessPointClientTLS(t *testing.T) {
 	require.NoError(t, db.Create(&realityInb).Error)
 	w = doJSONReq(t, r, http.MethodPost, "/api/v1/admin/access-points", map[string]any{
 		"name":              "AP-REALITY-非法覆写",
-		"target_type":       "inbound",
 		"target_inbound_id": realityInb.ID,
 		"client_tls":        map[string]any{"security": "tls"},
 	})
@@ -226,7 +221,6 @@ func TestUDSInboundGuardrailsAndAccessPointClientTLS(t *testing.T) {
 	require.NoError(t, db.Create(&hy2Inb).Error)
 	w = doJSONReq(t, r, http.MethodPost, "/api/v1/admin/access-points", map[string]any{
 		"name":              "AP-Hy2-非法none",
-		"target_type":       "inbound",
 		"target_inbound_id": hy2Inb.ID,
 		"client_tls":        map[string]any{"security": "none"},
 	})
@@ -234,7 +228,6 @@ func TestUDSInboundGuardrailsAndAccessPointClientTLS(t *testing.T) {
 
 	w = doJSONReq(t, r, http.MethodPost, "/api/v1/admin/access-points", map[string]any{
 		"name":              "AP-Hy2-正常",
-		"target_type":       "inbound",
 		"target_inbound_id": hy2Inb.ID,
 		"client_tls": map[string]any{
 			"sni":            "hy2.example.com",

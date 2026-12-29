@@ -431,8 +431,7 @@ export interface UserAccessPoint {
   custom_port?: number
   ip_version?: AccessPointIPVersion
   client_tls?: AccessPointClientTLS | null
-  target_type: 'inbound' | ''
-  target_inbound_id?: number
+  target_inbound_id?: number | null
   resolved_host?: string
   resolved_port?: number
   resolved_protocol?: string

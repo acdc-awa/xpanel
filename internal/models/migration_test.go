@@ -237,8 +237,16 @@ func TestL4RuleAccessPointMigration(t *testing.T) {
 		t.Fatalf("create l4_port_rules: %v", err)
 	}
 
+	// 模拟老库结构：补回已于 v12 移除的 servers.server_type 与 user_access_points.target_type
+	if err := db.Exec("ALTER TABLE servers ADD COLUMN server_type text DEFAULT 'xray'").Error; err != nil {
+		t.Fatalf("add legacy server_type column: %v", err)
+	}
+	if err := db.Exec("ALTER TABLE user_access_points ADD COLUMN target_type varchar(32) NOT NULL DEFAULT ''").Error; err != nil {
+		t.Fatalf("add legacy target_type column: %v", err)
+	}
+
 	// 旧数据：落地机 + 挂层入站 + l4_relay 中转机 + L4 规则 + l4_rule 型接入点
-	hkSrv := Server{ServerType: ServerTypeXray, Name: "香港01", Host: "hk.node.com", NodeID: "node-hk", Secret: "s"}
+	hkSrv := Server{Name: "香港01", Host: "hk.node.com", NodeID: "node-hk", Secret: "s"}
 	if err := db.Create(&hkSrv).Error; err != nil {
 		t.Fatalf("create hk server: %v", err)
 	}
@@ -252,9 +260,12 @@ func TestL4RuleAccessPointMigration(t *testing.T) {
 	if err := db.Exec("UPDATE inbounds SET layer_id = 7 WHERE id = ?", inb.ID).Error; err != nil {
 		t.Fatalf("seed legacy layer_id: %v", err)
 	}
-	relay := Server{ServerType: "l4_relay", Name: "广州中转", Host: "gz.relay.com", NodeID: "node-l4", Secret: "s"}
+	relay := Server{Name: "广州中转", Host: "gz.relay.com", NodeID: "node-l4", Secret: "s"}
 	if err := db.Create(&relay).Error; err != nil {
 		t.Fatalf("create l4 relay server: %v", err)
+	}
+	if err := db.Exec("UPDATE servers SET server_type = 'l4_relay' WHERE id = ?", relay.ID).Error; err != nil {
+		t.Fatalf("seed l4_relay server_type: %v", err)
 	}
 	l4 := legacyL4Rule{ServerID: relay.ID, ListenPort: 30001, TargetInboundID: inb.ID}
 	if err := db.Table("l4_port_rules").Create(&l4).Error; err != nil {
@@ -279,13 +290,13 @@ func TestL4RuleAccessPointMigration(t *testing.T) {
 		t.Fatalf("AutoMigrate from L4 legacy schema: %v", err)
 	}
 
-	// 1. 折转：target_type=inbound + 指向规则目标入站，target_l4_rule_id 清空
+	// 1. 折转：指向规则目标入站，target_l4_rule_id 清空（target_type 随后由 v12 删除）
 	var after UserAccessPoint
 	if err := db.First(&after, 1).Error; err != nil {
 		t.Fatalf("load migrated ap: %v", err)
 	}
-	if after.TargetType != "inbound" || after.TargetInboundID == nil || *after.TargetInboundID != inb.ID {
-		t.Fatalf("AP 应折转为直连入站 %d, got type=%q inbound=%v", inb.ID, after.TargetType, after.TargetInboundID)
+	if after.TargetInboundID == nil || *after.TargetInboundID != inb.ID {
+		t.Fatalf("AP 应折转为直连入站 %d, got inbound=%v", inb.ID, after.TargetInboundID)
 	}
 	var afterRaw legacyL4RuleAP
 	if err := db.Table("user_access_points").First(&afterRaw, 1).Error; err != nil {
@@ -357,7 +368,7 @@ func TestDefaultOutboundDSIntoOutboundsMigration(t *testing.T) {
 	}
 
 	// 服务器 A：存量 UseIP，direct 出站自有 AsIs → 应被写入 UseIP
-	a := Server{ServerType: ServerTypeXray, Name: "香港01", Host: "hk.node.com", NodeID: "node-hk", Secret: "s", DefaultOutboundTag: "direct"}
+	a := Server{Name: "香港01", Host: "hk.node.com", NodeID: "node-hk", Secret: "s", DefaultOutboundTag: "direct"}
 	if err := db.Create(&a).Error; err != nil {
 		t.Fatalf("create server A: %v", err)
 	}
@@ -370,7 +381,7 @@ func TestDefaultOutboundDSIntoOutboundsMigration(t *testing.T) {
 	}
 
 	// 服务器 B：存量 UseIP，direct 出站自有 UseIPv4（非 AsIs）→ 出站自有值优先，不被覆盖
-	b := Server{ServerType: ServerTypeXray, Name: "日本01", Host: "jp.node.com", NodeID: "node-jp", Secret: "s", DefaultOutboundTag: "direct"}
+	b := Server{Name: "日本01", Host: "jp.node.com", NodeID: "node-jp", Secret: "s", DefaultOutboundTag: "direct"}
 	if err := db.Create(&b).Error; err != nil {
 		t.Fatalf("create server B: %v", err)
 	}
@@ -383,7 +394,7 @@ func TestDefaultOutboundDSIntoOutboundsMigration(t *testing.T) {
 	}
 
 	// 服务器 C：存量 UseIP，默认出口指向 vless 中转出站（非 freedom）→ 旧注入同样不生效，不动数据
-	c := Server{ServerType: ServerTypeXray, Name: "美国01", Host: "us.node.com", NodeID: "node-us", Secret: "s", DefaultOutboundTag: "relay"}
+	c := Server{Name: "美国01", Host: "us.node.com", NodeID: "node-us", Secret: "s", DefaultOutboundTag: "relay"}
 	if err := db.Create(&c).Error; err != nil {
 		t.Fatalf("create server C: %v", err)
 	}
@@ -396,7 +407,7 @@ func TestDefaultOutboundDSIntoOutboundsMigration(t *testing.T) {
 	}
 
 	// 服务器 D：存量为 AsIs（默认）→ 不注入，出站保持原样
-	d := Server{ServerType: ServerTypeXray, Name: "新加坡01", Host: "sg.node.com", NodeID: "node-sg", Secret: "s", DefaultOutboundTag: "direct"}
+	d := Server{Name: "新加坡01", Host: "sg.node.com", NodeID: "node-sg", Secret: "s", DefaultOutboundTag: "direct"}
 	if err := db.Create(&d).Error; err != nil {
 		t.Fatalf("create server D: %v", err)
 	}
@@ -685,7 +696,7 @@ func TestPlanSnapshotBackfill(t *testing.T) {
 		t.Fatalf("create tables: %v", err)
 	}
 
-	plan := Plan{Name: "p1", PriceCents: 1000, TrafficGB: 100, DurationDays: 30, DeviceLimit: 3, PermissionGroupID: 5, Purchasable: true, Renewable: true}
+	plan := Plan{Name: "p1", PriceCents: 1000, TrafficGB: 100, DurationDays: 30, PermissionGroupID: 5, Purchasable: true, Renewable: true}
 	if err := db.Create(&plan).Error; err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
@@ -707,14 +718,14 @@ func TestPlanSnapshotBackfill(t *testing.T) {
 		t.Fatalf("load user with plan: %v", err)
 	}
 	wantBytes := int64(100) * 1024 * 1024 * 1024
-	if gotWith.PlanTrafficBytes != wantBytes || gotWith.PlanDeviceLimit != 3 || gotWith.PlanGroupID != 5 {
-		t.Fatalf("快照未按套餐回填: traffic=%d device=%d group=%d", gotWith.PlanTrafficBytes, gotWith.PlanDeviceLimit, gotWith.PlanGroupID)
+	if gotWith.PlanTrafficBytes != wantBytes || gotWith.PlanGroupID != 5 {
+		t.Fatalf("快照未按套餐回填: traffic=%d group=%d", gotWith.PlanTrafficBytes, gotWith.PlanGroupID)
 	}
 	var gotNo User
 	if err := db.First(&gotNo, noPlan.ID).Error; err != nil {
 		t.Fatalf("load user without plan: %v", err)
 	}
-	if gotNo.PlanTrafficBytes != 0 || gotNo.PlanDeviceLimit != 0 || gotNo.PlanGroupID != 0 {
+	if gotNo.PlanTrafficBytes != 0 || gotNo.PlanGroupID != 0 {
 		t.Fatal("无套餐用户快照应保持零值")
 	}
 
@@ -850,18 +861,23 @@ func TestMigrateRelayOutboundCredentials(t *testing.T) {
 		t.Fatalf("auto migrate: %v", err)
 	}
 
-	// 模拟存量数据：具有 relay 入站及其引用的出站
+	// 模拟存量老库（v12 删列前）：补回 inbounds.internal_uuid 列并写入旧 relay 入站及其引用的出站
+	if err := db.Exec("ALTER TABLE inbounds ADD COLUMN internal_uuid text DEFAULT ''").Error; err != nil {
+		t.Fatalf("add legacy internal_uuid column: %v", err)
+	}
 	inb := Inbound{
-		ServerID:     2,
-		Tag:          "relay-node",
-		Protocol:     ProtocolVless,
-		Port:         443,
-		Type:         InboundTypeRelay,
-		InternalUUID: "legacy-relay-uuid-999",
-		Enabled:      true,
+		ServerID: 2,
+		Tag:      "relay-node",
+		Protocol: ProtocolVless,
+		Port:     443,
+		Type:     InboundTypeRelay,
+		Enabled:  true,
 	}
 	if err := db.Create(&inb).Error; err != nil {
 		t.Fatalf("create relay inbound: %v", err)
+	}
+	if err := db.Exec("UPDATE inbounds SET internal_uuid = ? WHERE id = ?", "legacy-relay-uuid-999", inb.ID).Error; err != nil {
+		t.Fatalf("seed legacy internal_uuid: %v", err)
 	}
 
 	ob := ServerOutbound{

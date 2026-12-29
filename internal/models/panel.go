@@ -9,14 +9,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// ServerTypeXray 托管 Xray-core 计算节点（默认服务器类型；l4_relay 已于 2026-08-24 退役）。
-const ServerTypeXray = "xray"
-
-// Server 节点服务器（对应 §5 servers）。
+// Server 节点服务器（对应 §5 servers；托管 Xray-core 计算节点）。
 type Server struct {
-	ID         uint64 `gorm:"primaryKey" json:"id"`
-	ServerType string `gorm:"size:32;default:xray" json:"server_type"` // xray（托管节点；l4_relay 已于 2026-08-24 退役）
-	Name       string `gorm:"size:64;not null" json:"name"`
+	ID       uint64 `gorm:"primaryKey" json:"id"`
+	Name     string `gorm:"size:64;not null" json:"name"`
 	Host       string `gorm:"size:255;not null" json:"host"`
 	NodeID     string `gorm:"size:32;uniqueIndex;not null" json:"node_id"`
 	Secret     string `gorm:"size:64;not null" json:"-"`
@@ -128,8 +124,7 @@ type Inbound struct {
 	ExpiryTime    *time.Time `json:"expiry_time,omitempty"`                      // 入站自身到期时间
 	// 入站物理类型形态：user / tunnel（relay / forward 均已退役，仅存量数据保留）。
 	// v10 起入站只表达 Xray 物理监听，订阅对外连接地址与客户端 TLS 全部收口到 UserAccessPoint。
-	Type            string  `gorm:"size:16;default:user" json:"type"`         // user（用户入站）/ tunnel（四层直通管道）；relay 仅存量
-	InternalUUID    string  `gorm:"size:36" json:"internal_uuid,omitempty"`   // 历史列（relay 模型已退役），仅老库兜底
+	Type            string  `gorm:"size:16;default:user" json:"type"`         // user（用户入站）/ tunnel（四层直通管道）
 	TargetInboundID *uint64 `gorm:"index" json:"target_inbound_id,omitempty"` // 四层直通目标落地入站 ID（空=待拓扑连线）
 	TargetAddress   string  `gorm:"size:255" json:"target_address,omitempty"` // 手动指定的外部目标地址
 	TargetPort      int     `gorm:"default:0" json:"target_port,omitempty"`   // 手动指定的外部目标端口
@@ -193,9 +188,6 @@ type Plan struct {
 	PriceCents   int64  `gorm:"not null" json:"price_cents"`  // 价格（分）
 	TrafficGB    int64  `gorm:"not null" json:"traffic_gb"`
 	DurationDays int    `gorm:"not null" json:"duration_days"`
-	// DeviceLimit 已下线（2026-10-27）：Xray 无设备数限制能力，字段不再对外暴露、
-	// 不参与订阅/配置生成。列与快照写入保留，仅为数据可回滚（业务只写不读）。
-	DeviceLimit       int    `gorm:"default:0" json:"-"`
 	// CapacityLimit 套餐总库存上限（0=不限）。已占用人数 = 当前未过期订阅该套餐的用户
 	// ∪ 未超时待支付该套餐订单的用户（同用户去重计 1）；续费不受库存限制。
 	CapacityLimit     int    `gorm:"column:capacity_limit;default:0" json:"capacity_limit"`

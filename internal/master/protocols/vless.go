@@ -337,9 +337,6 @@ func (p VLESSPlugin) projectPeer(in *contracts.ClientProjectionInput) (*contract
 	}
 
 	peerUUID := in.OutboundUUID
-	if peerUUID == "" {
-		peerUUID = inb.InternalUUID
-	}
 
 	dto.Auth = &contracts.ClientCredentialDTO{
 		UUID:       peerUUID,

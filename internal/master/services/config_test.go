@@ -199,8 +199,8 @@ func TestGetValidUsers_GroupFilterAndFlow(t *testing.T) {
 	}
 	// 入站授权由「用户接入点白名单」单点派生：inb1←ap1(组1)；inb2←ap2(组2)；inb3 无接入点指向
 	u64 := func(v uint64) *uint64 { return &v }
-	ap1 := models.UserAccessPoint{Name: "ap1", Enabled: true, TargetType: "inbound", TargetInboundID: u64(inb1.ID)}
-	ap2 := models.UserAccessPoint{Name: "ap2", Enabled: true, TargetType: "inbound", TargetInboundID: u64(inb2.ID)}
+	ap1 := models.UserAccessPoint{Name: "ap1", Enabled: true, TargetInboundID: u64(inb1.ID)}
+	ap2 := models.UserAccessPoint{Name: "ap2", Enabled: true, TargetInboundID: u64(inb2.ID)}
 	if err := db.Create(&ap1).Error; err != nil {
 		t.Fatal(err)
 	}

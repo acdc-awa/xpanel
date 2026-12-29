@@ -663,7 +663,7 @@ function ensurePositions(data: TopologyData): string[] {
     const legacy = migrating ? snapPoint({ x: 40, y: 24 + idx * (AP_EST_H + CARD_GAP_Y) }) : null
     // 已指定目标的接入点优先贴到目标服务器左侧，符合「入口 → 管道」的阅读方向
     let apAnchor = anchor
-    if (ap.target_type === 'inbound' && ap.target_inbound_id) {
+    if (ap.target_inbound_id) {
       const inb = data.inbounds.find((i) => i.id === ap.target_inbound_id)
       const sp = inb ? boxPositions.get(`server-${inb.server_id}`) : null
       if (sp) apAnchor = { x: sp.x - AP_W - CARD_GAP_X, y: sp.y }
@@ -837,7 +837,7 @@ function buildGraph(data: TopologyData): string | null {
   if (data.access_points) {
     for (const ap of data.access_points) {
       if (!ap.enabled) continue
-      if (ap.target_type === 'inbound' && ap.target_inbound_id && inbNode.has(ap.target_inbound_id)) {
+      if (ap.target_inbound_id && inbNode.has(ap.target_inbound_id)) {
         es.push({
           id: `ap-${ap.id}`,
           source: `ap-${ap.id}`,
@@ -995,7 +995,7 @@ async function handleConnect(conn: Connection) {
     if (inbTgt) {
       const inbId = Number(inbTgt[1])
       try {
-        const { data } = await setAccessPointTarget(apId, { target_type: 'inbound', target_inbound_id: inbId })
+        const { data } = await setAccessPointTarget(apId, { target_inbound_id: inbId })
         if (data.code === 0) {
           toast.success('已连接接入点至入站/管道')
           emit('changed')
@@ -1445,7 +1445,7 @@ async function handleEdgeClick(evt: EdgeMouseEvent) {
       return
     }
     try {
-      const { data } = await setAccessPointTarget(apId, { target_type: '', target_inbound_id: null })
+      const { data } = await setAccessPointTarget(apId, { target_inbound_id: null })
       if (data.code === 0) {
         toast.success('已解除接入点连接')
         emit('changed')

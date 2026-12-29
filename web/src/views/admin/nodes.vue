@@ -394,7 +394,7 @@ function apGroupTitle(ap: UserAccessPoint): string {
 }
 
 function apTargetDesc(ap: any): string {
-  if (ap.target_type === 'inbound' && ap.target_inbound_tag) {
+  if (ap.target_inbound_id && ap.target_inbound_tag) {
     if (ap.is_tunnel) {
       const landing = ap.tunnel_landing_desc ? ` → ${ap.tunnel_landing_desc}` : ''
       return `Tunnel → ${ap.target_inbound_tag}${landing}`
@@ -487,8 +487,7 @@ async function toggleAccessPoint(ap: any) {
       custom_port: ap.custom_port || 0,
       client_tls: ap.client_tls ?? null,
       remark: ap.remark || '',
-      target_type: ap.target_type,
-      target_inbound_id: ap.target_inbound_id,
+      target_inbound_id: ap.target_inbound_id ?? null,
     })
     if (data.code === 0) {
       toast.success(ap.enabled ? '接入点已停用' : '接入点已启用')

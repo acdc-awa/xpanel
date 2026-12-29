@@ -58,7 +58,7 @@ func seedEquiv(t *testing.T, db *gorm.DB) uint64 {
 
 	landing := models.Inbound{
 		ID: 201, ServerID: 2, Tag: "vless-land", Protocol: models.ProtocolVless, Port: 443,
-		Type: models.InboundTypeUser, Enabled: true, InternalUUID: "11111111-2222-3333-4444-555555555555",
+		Type: models.InboundTypeUser, Enabled: true,
 	}
 	if err := db.Create(&landing).Error; err != nil {
 		t.Fatal(err)

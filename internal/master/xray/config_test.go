@@ -328,14 +328,20 @@ func TestValidateOutbound(t *testing.T) {
 }
 
 func TestGenerateConfig_RelayInbound(t *testing.T) {
-	// Phase T：relay 入站 clients 固定为 InternalUUID，tcp+reality 自动 vision
+	// 机间中继：落地入站由 ReferencingOutbounds 注入出站专属 InternalUUID，tcp+reality 自动 vision
+	const relayUUID = "22222222-2222-2222-2222-222222222222"
 	inb := models.Inbound{
 		ID: 1, ServerID: 1, Tag: "in-relay", Protocol: "vless", Port: 8443,
-		Type: models.InboundTypeRelay, InternalUUID: "22222222-2222-2222-2222-222222222222",
+		Type:           models.InboundTypeUser,
 		StreamSettings: `{"network":"tcp","security":"reality","realitySettings":{"dest":"1.2.3.4:443","serverNames":["r.example.com"],"privateKey":"sk","shortIds":["abcd"],"publicKey":"pk"}}`,
 		Enabled:        true,
 	}
-	raw, err := xray.Generate([]models.Inbound{inb}, nil, nil, nil, nil, "", "")
+	ctx := &xray.GenerateContext{
+		ReferencingOutbounds: map[uint64][]models.ServerOutbound{
+			inb.ID: {{ID: 10, ServerID: 2, Tag: "to-relay", Protocol: "vless", InternalUUID: relayUUID, Enabled: true}},
+		},
+	}
+	raw, err := xray.Generate([]models.Inbound{inb}, nil, nil, nil, ctx, "", "")
 	if err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}
@@ -349,26 +355,14 @@ func TestGenerateConfig_RelayInbound(t *testing.T) {
 		t.Fatalf("relay clients = %d, want 1", len(clients))
 	}
 	c0 := asObject(t, clients[0], "clients[0]")
-	if c0["id"] != inb.InternalUUID {
+	if c0["id"] != relayUUID {
 		t.Errorf("client id = %v", c0["id"])
 	}
 	if c0["flow"] != "xtls-rprx-vision" {
 		t.Errorf("tcp+reality relay 应自动 vision: %v", c0["flow"])
 	}
-	if c0["email"] != "relay-in-relay@panel.local" {
+	if c0["email"] != "relay.in_1.out_10@panel.local" {
 		t.Errorf("relay email = %v", c0["email"])
-	}
-}
-
-func TestGenerateConfig_RelayMissingUUID(t *testing.T) {
-	inb := models.Inbound{
-		ID: 1, ServerID: 1, Tag: "in-relay", Protocol: "vless", Port: 8443,
-		Type:    models.InboundTypeRelay, // InternalUUID 空
-		Enabled: true,
-	}
-	_, err := xray.Generate([]models.Inbound{inb}, nil, nil, nil, nil, "", "")
-	if err == nil {
-		t.Error("relay 入站缺 InternalUUID 应报错（等 setup）")
 	}
 }
 
@@ -396,10 +390,11 @@ func TestGenerateConfig_DisabledInboundSkipped(t *testing.T) {
 }
 
 func TestGenerateConfig_InboundRefOutbound(t *testing.T) {
-	// 中转出站：InboundRef 引用落地入站 → vnext/realitySettings 自动构造
+	// 中转出站：InboundRef 引用落地入站 → 扁平 settings / realitySettings 自动构造
+	const relayUUID = "33333333-3333-3333-3333-333333333333"
 	target := models.Inbound{
 		ID: 99, ServerID: 2, Tag: "landing", Protocol: "vless", Port: 443,
-		Type: models.InboundTypeRelay, InternalUUID: "33333333-3333-3333-3333-333333333333",
+		Type:           models.InboundTypeUser,
 		StreamSettings: `{"network":"tcp","security":"reality","realitySettings":{"dest":"1.2.3.4:443","serverNames":["land.example.com"],"privateKey":"sk","shortIds":["abcd"],"publicKey":"pk-123"}}`,
 		Enabled:        true,
 	}
@@ -410,7 +405,7 @@ func TestGenerateConfig_InboundRefOutbound(t *testing.T) {
 		},
 	}
 	outbounds := []models.ServerOutbound{
-		{ID: 1, ServerID: 1, Tag: "to-landing", Protocol: "vless", InboundRef: &ref, Enabled: true,
+		{ID: 1, ServerID: 1, Tag: "to-landing", Protocol: "vless", InboundRef: &ref, InternalUUID: relayUUID, Enabled: true,
 			SettingsJSON: `{"vnext":[{"address":"手填应被忽略","port":1,"users":[{"id":"x"}]}]}`},
 	}
 	raw, err := xray.Generate([]models.Inbound{{ID: 1, Tag: "in", Protocol: "vless", Port: 443, Type: models.InboundTypeUser, Enabled: true}},
@@ -440,7 +435,7 @@ func TestGenerateConfig_InboundRefOutbound(t *testing.T) {
 	if settings["address"] != "10.0.0.5" || settings["port"] != float64(443) {
 		t.Errorf("扁平 address/port 自动构造失败: %v", settings)
 	}
-	if settings["id"] != target.InternalUUID || settings["encryption"] != "none" || settings["flow"] != "xtls-rprx-vision" {
+	if settings["id"] != relayUUID || settings["encryption"] != "none" || settings["flow"] != "xtls-rprx-vision" {
 		t.Errorf("扁平 id/encryption/flow 自动构造失败: %v", settings)
 	}
 	stream := asObject(t, ob["streamSettings"], "streamSettings")
@@ -451,10 +446,10 @@ func TestGenerateConfig_InboundRefOutbound(t *testing.T) {
 }
 
 func TestGenerateConfig_InboundRefUnsetupFails(t *testing.T) {
-	// 引用落地入站未 setup（InternalUUID 空）→ 预检报错
+	// 引用型协议出站缺少机间认证凭据（ServerOutbound.InternalUUID 为空）→ 预检报错
 	target := models.Inbound{
 		ID: 99, ServerID: 2, Tag: "landing", Protocol: "vless", Port: 443,
-		Type: models.InboundTypeRelay, // InternalUUID 空
+		Type: models.InboundTypeUser,
 	}
 	ref := target.ID
 	ctx := &xray.GenerateContext{
@@ -1008,12 +1003,17 @@ func TestGenerateConfig_VLESSInboundVlessEnc(t *testing.T) {
 	dec := "mlkem768x25519plus.native.600s." + goldenMlkemSeed
 	inb := models.Inbound{
 		ID: 1, ServerID: 1, Tag: "in-relay-ve", Protocol: "vless", Port: 8443,
-		Type: models.InboundTypeRelay, InternalUUID: "22222222-2222-2222-2222-222222222222",
+		Type:           models.InboundTypeUser,
 		SettingsJSON:   `{"decryption":"` + dec + `"}`,
 		StreamSettings: `{"network":"tcp","security":"none"}`,
 		Enabled:        true,
 	}
-	raw, err := xray.Generate([]models.Inbound{inb}, nil, nil, nil, nil, "", "")
+	ctx := &xray.GenerateContext{
+		ReferencingOutbounds: map[uint64][]models.ServerOutbound{
+			inb.ID: {{ID: 10, ServerID: 2, Tag: "to-ve", Protocol: "vless", InternalUUID: "22222222-2222-2222-2222-222222222222", Enabled: true}},
+		},
+	}
+	raw, err := xray.Generate([]models.Inbound{inb}, nil, nil, nil, ctx, "", "")
 	if err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}
@@ -1036,7 +1036,7 @@ func TestGenerateConfig_VLESSInboundVlessEncInvalid(t *testing.T) {
 	// 裸密钥写法（v26.6.27 infra/conf 拒绝）→ 生成期报错，不让坏配置推送后 agent 端才暴露
 	inb := models.Inbound{
 		ID: 1, ServerID: 1, Tag: "in-relay-bad", Protocol: "vless", Port: 8443,
-		Type: models.InboundTypeRelay, InternalUUID: "22222222-2222-2222-2222-222222222222",
+		Type:           models.InboundTypeUser,
 		SettingsJSON:   `{"decryption":"cNUvTuN33QybBBHanFzy8LFC0wyvAsa__HSc0-KRRWo"}`,
 		StreamSettings: `{"network":"tcp","security":"none"}`,
 		Enabled:        true,
@@ -1049,11 +1049,11 @@ func TestGenerateConfig_VLESSInboundVlessEncInvalid(t *testing.T) {
 
 func TestGenerateConfig_InboundRefVlessEnc(t *testing.T) {
 	// 中转出站按目标入站 decryption 自动派生 encryption（0rtt + 公钥），
-	// stream 层保持目标 security（none），flow 自动 vision。
+	// stream 层保持目标 security（none），不带 flow。
 	dec := "mlkem768x25519plus.native.600s." + goldenMlkemSeed
 	target := models.Inbound{
 		ID: 99, ServerID: 2, Tag: "landing-ve", Protocol: "vless", Port: 443,
-		Type: models.InboundTypeRelay, InternalUUID: "33333333-3333-3333-3333-333333333333",
+		Type:           models.InboundTypeUser,
 		SettingsJSON:   `{"decryption":"` + dec + `"}`,
 		StreamSettings: `{"network":"tcp","security":"none"}`,
 		Enabled:        true,
@@ -1065,7 +1065,7 @@ func TestGenerateConfig_InboundRefVlessEnc(t *testing.T) {
 		},
 	}
 	outbounds := []models.ServerOutbound{
-		{ID: 1, ServerID: 1, Tag: "to-landing-ve", Protocol: "vless", InboundRef: &ref, Enabled: true},
+		{ID: 1, ServerID: 1, Tag: "to-landing-ve", Protocol: "vless", InboundRef: &ref, InternalUUID: "33333333-3333-3333-3333-333333333333", Enabled: true},
 	}
 	raw, err := xray.Generate([]models.Inbound{{ID: 1, Tag: "in", Protocol: "vless", Port: 443, Type: models.InboundTypeUser, Enabled: true}},
 		outbounds, nil, vlessUsers("in"), ctx, "", "")
@@ -1448,7 +1448,7 @@ func TestGenerateConfig_InboundRefPinnedCert(t *testing.T) {
 	const pin = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	target := models.Inbound{
 		ID: 99, ServerID: 2, Tag: "landing-tls", Protocol: "vless", Port: 8443,
-		Type: models.InboundTypeRelay, InternalUUID: "44444444-4444-4444-4444-444444444444",
+		Type:           models.InboundTypeUser,
 		StreamSettings: `{"network":"tcp","security":"tls","tlsSettings":{"serverName":"relay.example.com"}}`,
 		Enabled:        true,
 	}
@@ -1459,7 +1459,7 @@ func TestGenerateConfig_InboundRefPinnedCert(t *testing.T) {
 		},
 	}
 	outbounds := []models.ServerOutbound{
-		{ID: 1, ServerID: 1, Tag: "to-landing", Protocol: "vless", InboundRef: &ref, Enabled: true},
+		{ID: 1, ServerID: 1, Tag: "to-landing", Protocol: "vless", InboundRef: &ref, InternalUUID: "44444444-4444-4444-4444-444444444444", Enabled: true},
 	}
 	localIn := []models.Inbound{{ID: 1, Tag: "in", Protocol: "vless", Port: 443, Type: models.InboundTypeUser, Enabled: true}}
 

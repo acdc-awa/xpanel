@@ -585,7 +585,7 @@ function initForm() {
     form.custom_host = ap.custom_host || ''
     form.custom_port = ap.custom_port || 0
     form.ip_version = (ap.ip_version as AccessPointIPVersion) || ''
-    if (ap.target_type === 'inbound' && ap.target_inbound_id) {
+    if (ap.target_inbound_id) {
       form.target_inbound_id = ap.target_inbound_id
       const inb = effectiveInbounds.value.find((i) => i.id === ap.target_inbound_id)
       targetServerId.value = inb?.server_id || 0
@@ -651,8 +651,7 @@ async function handleSave() {
       custom_port: bound ? form.custom_port || 0 : 0,
       ip_version: bound ? form.ip_version : '',
       client_tls: bound ? buildClientTLSPayload() : null,
-      target_type: bound ? 'inbound' : '',
-      target_inbound_id: bound ? form.target_inbound_id : undefined,
+      target_inbound_id: bound ? form.target_inbound_id : null,
     }
     const { data } = props.accessPoint
       ? await updateAccessPoint(props.accessPoint.id, payload)

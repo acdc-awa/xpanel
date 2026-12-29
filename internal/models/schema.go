@@ -121,7 +121,13 @@ const (
 	//  ④ 套餐库存上限与接入点 IP 版本（2026-12-26 追加，并入本未发版步）：plans 新增 capacity_limit 列
 	//     （default 0，0=不限量）；user_access_points 新增 ip_version 列（default ''，可选 mihomo ip-version）；
 	//     同步取消路由层 BT 隐式注入并由启动迁移为存量无 BT 服务器补显式规则。
-	DBSchemaVersion = 11
+	// v12（2026-12-27，一次性移除 6 个已退役/恒定老字段）：向后不兼容，提升 Min=12——
+	//  ① 删除已下线的设备数限制三列：users.device_limit / users.plan_device_limit / plans.device_limit；
+	//  ② 删除旧 relay 模型残留列：inbounds.internal_uuid（删列前先将极老库可能残留的值回填至
+	//     引用它的 server_outbounds.internal_uuid；server_outbounds.internal_uuid 为现役凭据保留）；
+	//  ③ 删除已退役 L4 建模残留的两列：servers.server_type（恒为 xray）与 user_access_points.target_type
+	//     （仅剩 inbound/空，统一改为直接以 target_inbound_id 非空表达绑定；删列前先清空未绑定行的残留引用）。
+	DBSchemaVersion = 12
 
 	// DBMinCompatibleVersion 能安全读取当前 schema 的最老面板 schema 版本。
 	// 注意：做了不向后兼容的迁移时才与 DBSchemaVersion 同步提升。
@@ -173,7 +179,12 @@ const (
 	// servers 上 billing_cycle / nic_reset_period / nic_cycle_start / nic_cycle_days 四列，
 	// v10 面板对 servers / server_nic_traffic_daily 的读写会直接报 "no such table / no such column"。
 	// 出路：前进到 v11，或停服用升级前备份恢复。
-	DBMinCompatibleVersion = 11
+	//
+	// v12 与 DBSchemaVersion 同步提升，依据同样是**硬故障**：v12 删掉了 users(device_limit/plan_device_limit)、
+	// plans(device_limit)、inbounds(internal_uuid)、servers(server_type)、user_access_points(target_type)
+	// 六列，v11（v0.4.3）及更老面板对这 5 张表的读写均会显式引用被删列并报 "no such column"。
+	// 出路：前进到 v12，或停服用升级前备份恢复。
+	DBMinCompatibleVersion = 12
 )
 
 // settings 键（复用既有 settings 键值表，避免新表）。

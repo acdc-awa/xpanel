@@ -36,21 +36,21 @@ func TestBatchInboundAuthorizedGroupIDs_APDerived(t *testing.T) {
 	db.Create(&plan1)
 
 	// 接入点 1：直连入站 101，开放给 group1+group2
-	ap1 := models.UserAccessPoint{Name: "ap1", Enabled: true, TargetType: "inbound", TargetInboundID: u64(101)}
+	ap1 := models.UserAccessPoint{Name: "ap1", Enabled: true, TargetInboundID: u64(101)}
 	db.Create(&ap1)
 	// 接入点 2：直连入站 102，仅开放给 group2
-	ap2 := models.UserAccessPoint{Name: "ap2", Enabled: true, TargetType: "inbound", TargetInboundID: u64(102)}
+	ap2 := models.UserAccessPoint{Name: "ap2", Enabled: true, TargetInboundID: u64(102)}
 	db.Create(&ap2)
 	// 接入点 3：直连入站 103 + 端点覆写（L4 退役后的中转表达），开放给 group1
-	ap3 := models.UserAccessPoint{Name: "ap3", Enabled: true, TargetType: "inbound", TargetInboundID: u64(103), CustomHost: "gz.relay.com", CustomPort: 30001}
+	ap3 := models.UserAccessPoint{Name: "ap3", Enabled: true, TargetInboundID: u64(103), CustomHost: "gz.relay.com", CustomPort: 30001}
 	db.Create(&ap3)
 	// 接入点 4：禁用状态，即使绑定 group1 也不生效（指向入站 104）
 	// （GORM default:true 陷阱：零值 false 入库会被默认值覆盖，需创建后显式禁用）
-	ap4 := models.UserAccessPoint{Name: "ap4", Enabled: true, TargetType: "inbound", TargetInboundID: u64(104)}
+	ap4 := models.UserAccessPoint{Name: "ap4", Enabled: true, TargetInboundID: u64(104)}
 	db.Create(&ap4)
 	db.Model(&ap4).Update("enabled", false)
 	// 接入点 5：启用但未绑定权限组 = 全员不可见（零信任，指向入站 105）
-	ap5 := models.UserAccessPoint{Name: "ap5", Enabled: true, TargetType: "inbound", TargetInboundID: u64(105)}
+	ap5 := models.UserAccessPoint{Name: "ap5", Enabled: true, TargetInboundID: u64(105)}
 	db.Create(&ap5)
 
 	if err := SyncAccessPointPermissionGroups(db, ap1.ID, []uint64{group1.ID, group2.ID}); err != nil {
@@ -97,10 +97,10 @@ func TestAuthorizedEntryServerIDs_APDerived(t *testing.T) {
 	// 目标入站：服务器 2
 	db.Create(&models.Inbound{ID: 201, ServerID: 2, Tag: "in-201", Type: models.InboundTypeUser, Enabled: true})
 
-	apDirect := models.UserAccessPoint{Name: "d", Enabled: true, TargetType: "inbound", TargetInboundID: u64(201)}
+	apDirect := models.UserAccessPoint{Name: "d", Enabled: true, TargetInboundID: u64(201)}
 	db.Create(&apDirect)
 	// 覆写端点（原 L4 中转表达）同样归属目标入站所在服务器
-	apOverride := models.UserAccessPoint{Name: "o", Enabled: true, TargetType: "inbound", TargetInboundID: u64(201), CustomHost: "gz.relay.com", CustomPort: 30001}
+	apOverride := models.UserAccessPoint{Name: "o", Enabled: true, TargetInboundID: u64(201), CustomHost: "gz.relay.com", CustomPort: 30001}
 	db.Create(&apOverride)
 	_ = SyncAccessPointPermissionGroups(db, apDirect.ID, []uint64{group.ID})
 	_ = SyncAccessPointPermissionGroups(db, apOverride.ID, []uint64{group.ID})
@@ -147,7 +147,7 @@ func TestProtoUsersFor_APDerived(t *testing.T) {
 	}
 
 	// 2. 建立指向该入站且绑定 group 的启用接入点后，命中用户注入
-	ap := models.UserAccessPoint{Name: "ap", Enabled: true, TargetType: "inbound", TargetInboundID: u64(inb.ID)}
+	ap := models.UserAccessPoint{Name: "ap", Enabled: true, TargetInboundID: u64(inb.ID)}
 	db.Create(&ap)
 	if err := SyncAccessPointPermissionGroups(db, ap.ID, []uint64{group.ID}); err != nil {
 		t.Fatal(err)
@@ -268,7 +268,6 @@ func TestBatchInboundAuthorizedGroupIDs_DokodemoProtocolTunnel(t *testing.T) {
 	ap := models.UserAccessPoint{
 		Name:            "ap-tunnel",
 		Enabled:         true,
-		TargetType:      "inbound",
 		TargetInboundID: &tunnelInb.ID,
 	}
 	db.Create(&ap)

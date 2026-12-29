@@ -25,7 +25,7 @@ func ppTestServer(t *testing.T, db *gorm.DB) (*Deps, *gin.Engine, models.Inbound
 	db.Create(&models.Server{ID: 2, Name: "n2", Host: "10.0.0.2", NodeID: "n2", Secret: "x"})
 	landing := models.Inbound{
 		ServerID: 2, Tag: "landing", Protocol: models.ProtocolVless, Port: 443,
-		Type: models.InboundTypeRelay, InternalUUID: "33333333-3333-3333-3333-333333333333",
+		Type:           models.InboundTypeUser,
 		StreamSettings: `{"network":"tcp","security":"none"}`, Enabled: true,
 	}
 	db.Create(&landing)
@@ -168,7 +168,7 @@ func TestOutboundProxyProtocol_RejectsInvalidSwitchTargets(t *testing.T) {
 
 	hys := models.Inbound{
 		ServerID: 2, Tag: "hy-landing", Protocol: models.ProtocolHysteria, Port: 8443,
-		Type: models.InboundTypeRelay, InternalUUID: "44444444-4444-4444-4444-444444444444",
+		Type:           models.InboundTypeUser,
 		StreamSettings: `{"network":"hysteria"}`, Enabled: true,
 	}
 	d.DB.Create(&hys)

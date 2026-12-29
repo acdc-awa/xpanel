@@ -310,7 +310,7 @@ func TestAdminDashboardRelayInboundBreakdown(t *testing.T) {
 	}
 	relayInb := models.Inbound{
 		ServerID: srv1.ID, Tag: "in-relay-1", Protocol: "vless", Port: 20086,
-		Type: models.InboundTypeRelay, InternalUUID: "relay-uuid-xyz", Enabled: true,
+		Type: models.InboundTypeRelay, Enabled: true,
 	}
 	if err := db.Create(&relayInb).Error; err != nil {
 		t.Fatal(err)

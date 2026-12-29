@@ -172,11 +172,10 @@ func TestVLESSProjectClientSubscription(t *testing.T) {
 func TestVLESSProjectPeer(t *testing.T) {
 	p := VLESSPlugin{}
 	inb := models.Inbound{
-		ID:           101,
-		Tag:          "relay-land",
-		Protocol:     "vless",
-		Port:         8443,
-		InternalUUID: "internal-uuid-peer",
+		ID:       101,
+		Tag:      "relay-land",
+		Protocol: "vless",
+		Port:     8443,
 		StreamSettings: `{"network":"tcp","security":"reality","fingerprint":"chrome","realitySettings":{
 			"serverNames":["peer.example.com"],"publicKey":"peer-pbk","shortIds":["cd34"],"privateKey":"priv"}}`,
 	}
@@ -187,8 +186,9 @@ func TestVLESSProjectPeer(t *testing.T) {
 	}
 
 	dto, err := p.ProjectClient(&contracts.ClientProjectionInput{
-		Role:      contracts.RolePeer,
-		RefTarget: target,
+		Role:         contracts.RolePeer,
+		RefTarget:    target,
+		OutboundUUID: "internal-uuid-peer",
 	})
 	if err != nil {
 		t.Fatalf("ProjectClient(peer) 失败: %v", err)
@@ -221,13 +221,13 @@ func TestVLESSProjectPeer_VlessEncNoFlow(t *testing.T) {
 		Tag:            "relay-enc",
 		Protocol:       "vless",
 		Port:           8443,
-		InternalUUID:   "internal-uuid-enc",
 		SettingsJSON:   `{"decryption":"` + validDec + `"}`,
 		StreamSettings: `{"network":"tcp","security":"none"}`,
 	}
 	dto, err := p.ProjectClient(&contracts.ClientProjectionInput{
-		Role:      contracts.RolePeer,
-		RefTarget: &contracts.RefTarget{Inbound: inb, ServerHost: "peer-exit.example.com"},
+		Role:         contracts.RolePeer,
+		RefTarget:    &contracts.RefTarget{Inbound: inb, ServerHost: "peer-exit.example.com"},
+		OutboundUUID: "internal-uuid-enc",
 	})
 	if err != nil {
 		t.Fatalf("ProjectClient(peer) 失败: %v", err)

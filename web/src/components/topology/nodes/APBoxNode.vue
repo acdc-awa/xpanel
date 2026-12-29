@@ -39,7 +39,7 @@ const protoBadge = computed(() => {
   <div
     ref="boxEl"
     class="ap-node"
-    :class="{ unlinked: !data.ap.target_type, disabled: !data.ap.enabled }"
+    :class="{ unlinked: !data.ap.target_inbound_id, disabled: !data.ap.enabled }"
     @click.stop="emit('edit', data.ap)"
   >
     <!-- 右侧源端点：拖线至目标入站（inb-tgt） -->

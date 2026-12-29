@@ -55,16 +55,15 @@ func TestProtocolContracts_FailClosed(t *testing.T) {
 func TestProtocolContracts_VLESSEquivalence(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. 落地入站 (Relay)
+	// 1. 落地入站
 	landInb := models.Inbound{
-		ID:           201,
-		ServerID:     2,
-		Tag:          "vless-land",
-		Protocol:     models.ProtocolVless,
-		Port:         443,
-		Enabled:      true,
-		Type:         models.InboundTypeRelay,
-		InternalUUID: "b8045e7f-71ad-4674-8b65-66778899aabb",
+		ID:       201,
+		ServerID: 2,
+		Tag:      "vless-land",
+		Protocol: models.ProtocolVless,
+		Port:     443,
+		Enabled:  true,
+		Type:     models.InboundTypeUser,
 		StreamSettings: `{"network":"tcp","security":"reality","fingerprint":"chrome","realitySettings":{
 			"serverNames":["land.example.com"],"publicKey":"land-pubkey","shortIds":["1234abcd"],"privateKey":"priv"}}`,
 	}
@@ -84,12 +83,13 @@ func TestProtocolContracts_VLESSEquivalence(t *testing.T) {
 	// 3. 中转出站 (引用落地入站 201)
 	targetRef := uint64(201)
 	relayOut := models.ServerOutbound{
-		ID:         301,
-		ServerID:   1,
-		Tag:        "out-relay",
-		Protocol:   models.ProtocolVless,
-		Enabled:    true,
-		InboundRef: &targetRef,
+		ID:           301,
+		ServerID:     1,
+		Tag:          "out-relay",
+		Protocol:     models.ProtocolVless,
+		Enabled:      true,
+		InboundRef:   &targetRef,
+		InternalUUID: "b8045e7f-71ad-4674-8b65-66778899aabb",
 	}
 
 	topo := &contracts.TopologyContext{

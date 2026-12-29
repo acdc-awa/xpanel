@@ -425,7 +425,7 @@ func TestSaveBillingRatioAppliesInboundRatio(t *testing.T) {
 		return inb
 	}
 	mkAP := func(inbID uint64, groups ...uint64) {
-		ap := models.UserAccessPoint{Name: "ap", TargetType: "inbound", TargetInboundID: &inbID, Enabled: true}
+		ap := models.UserAccessPoint{Name: "ap", TargetInboundID: &inbID, Enabled: true}
 		if err := db.Create(&ap).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -580,7 +580,7 @@ func TestSaveStatsKeyInboundAttribution(t *testing.T) {
 		return inb
 	}
 	mkAP := func(inbID uint64, groups ...uint64) {
-		ap := models.UserAccessPoint{Name: "ap", TargetType: "inbound", TargetInboundID: &inbID, Enabled: true}
+		ap := models.UserAccessPoint{Name: "ap", TargetInboundID: &inbID, Enabled: true}
 		if err := db.Create(&ap).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -940,7 +940,7 @@ func TestSaveAbortsOnRateQueryFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		inbID := inb.ID
-		ap := models.UserAccessPoint{Name: "ap", TargetType: "inbound", TargetInboundID: &inbID, Enabled: true}
+		ap := models.UserAccessPoint{Name: "ap", TargetInboundID: &inbID, Enabled: true}
 		if err := db.Create(&ap).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -1023,7 +1023,7 @@ func TestRelayInboundTrafficTracking(t *testing.T) {
 
 	relayInb := models.Inbound{
 		ServerID: 1, Tag: "in-relay", Protocol: "vless", Port: 10086,
-		Type: models.InboundTypeRelay, InternalUUID: "relay-uuid-1", Enabled: true,
+		Type: models.InboundTypeRelay, Enabled: true,
 	}
 	if err := db.Create(&relayInb).Error; err != nil {
 		t.Fatal(err)

@@ -20,8 +20,7 @@ func ppRefFixture(t *testing.T, targetNetwork string) (models.Inbound, *xray.Gen
 	t.Helper()
 	target := models.Inbound{
 		ID: 99, ServerID: 2, Tag: "landing", Protocol: models.ProtocolVless, Port: 443,
-		Type:           models.InboundTypeRelay,
-		InternalUUID:   "33333333-3333-3333-3333-333333333333",
+		Type:           models.InboundTypeUser,
 		StreamSettings: `{"network":"` + targetNetwork + `","security":"none"}`,
 		Enabled:        true,
 	}
@@ -33,7 +32,8 @@ func ppRefFixture(t *testing.T, targetNetwork string) (models.Inbound, *xray.Gen
 	}
 	outs := []models.ServerOutbound{{
 		ID: 1, ServerID: 1, Tag: "to-landing", Protocol: "vless", InboundRef: &ref,
-		Enabled: true, SendProxyProtocol: true,
+		InternalUUID: "33333333-3333-3333-3333-333333333333",
+		Enabled:      true, SendProxyProtocol: true,
 	}}
 	return target, ctx, outs, ref
 }

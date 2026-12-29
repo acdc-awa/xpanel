@@ -198,8 +198,12 @@ func backfillAccessLayerAndShareToAP(db *gorm.DB, hasLayersTable bool) error {
 	}
 
 	var apRows []legacyV10APRow
+	apWhere := "`target_inbound_id` IS NOT NULL"
+	if m.HasColumn("user_access_points", "target_type") {
+		apWhere = "`target_type` = 'inbound' AND " + apWhere
+	}
 	if err := db.Raw(
-		"SELECT `id`, `custom_host`, `custom_port`, `client_tls_json`, `target_inbound_id` FROM `user_access_points` WHERE `target_type` = 'inbound' AND `target_inbound_id` IS NOT NULL",
+		"SELECT `id`, `custom_host`, `custom_port`, `client_tls_json`, `target_inbound_id` FROM `user_access_points` WHERE " + apWhere,
 	).Scan(&apRows).Error; err != nil {
 		return fmt.Errorf("v10 迁移读取 user_access_points 失败: %w", err)
 	}

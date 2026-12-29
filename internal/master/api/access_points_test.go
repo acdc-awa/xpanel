@@ -50,12 +50,11 @@ func TestUserAccessPoints_CRUD_And_Subscribe(t *testing.T) {
 
 	// 2. 准备落地 Xray 节点与入站
 	nodeSrv := models.Server{
-		ServerType: models.ServerTypeXray,
-		Name:       "日本落地",
-		Host:       "jp.node.com",
-		NodeID:     "node-jp",
-		Secret:     util.HashSecret("secret-jp"),
-		Status:     1,
+		Name:   "日本落地",
+		Host:   "jp.node.com",
+		NodeID: "node-jp",
+		Secret: util.HashSecret("secret-jp"),
+		Status: 1,
 	}
 	require.NoError(t, deps.DB.Create(&nodeSrv).Error)
 
@@ -73,7 +72,6 @@ func TestUserAccessPoints_CRUD_And_Subscribe(t *testing.T) {
 	// 3. 准备落地 Xray 节点与入站
 	apPayload := map[string]any{
 		"name":                 "香港直连接入",
-		"target_type":          "inbound",
 		"target_inbound_id":    inb.ID,
 		"permission_group_ids": []uint64{vipGroup.ID},
 		"remark":               "仅 VIP 可见",
@@ -103,7 +101,6 @@ func TestUserAccessPoints_CRUD_And_Subscribe(t *testing.T) {
 	// 直连目标入站 + CustomHost/CustomPort 覆写为转发端点，视图解析为覆写值）
 	apL4Payload := map[string]any{
 		"name":                 "广州 BGP 接入点",
-		"target_type":          "inbound",
 		"target_inbound_id":    inb.ID,
 		"custom_host":          "gz.relay.com",
 		"custom_port":          30001,
@@ -205,10 +202,10 @@ func TestUserAccessPoints_TunnelTarget_And_Subscribe(t *testing.T) {
 	require.NoError(t, deps.DB.Create(&user).Error)
 
 	// 2. 准备入口服务器与落地服务器
-	edgeSrv := models.Server{ServerType: models.ServerTypeXray, Name: "入口中转", Host: "edge.node.com", NodeID: "n-edge", Secret: util.HashSecret("sec1"), Status: 1}
+	edgeSrv := models.Server{Name: "入口中转", Host: "edge.node.com", NodeID: "n-edge", Secret: util.HashSecret("sec1"), Status: 1}
 	require.NoError(t, deps.DB.Create(&edgeSrv).Error)
 
-	exitSrv := models.Server{ServerType: models.ServerTypeXray, Name: "香港落地", Host: "hk.node.com", NodeID: "n-exit", Secret: util.HashSecret("sec2"), Status: 1}
+	exitSrv := models.Server{Name: "香港落地", Host: "hk.node.com", NodeID: "n-exit", Secret: util.HashSecret("sec2"), Status: 1}
 	require.NoError(t, deps.DB.Create(&exitSrv).Error)
 
 	// 3. 落地入站 (VLESS)
@@ -238,7 +235,6 @@ func TestUserAccessPoints_TunnelTarget_And_Subscribe(t *testing.T) {
 	bodyDraft := map[string]any{
 		"name":                 "草稿管道节点",
 		"enabled":              true,
-		"target_type":          "inbound",
 		"target_inbound_id":    draftTunnel.ID,
 		"permission_group_ids": []uint64{grp.ID},
 	}
@@ -265,7 +261,6 @@ func TestUserAccessPoints_TunnelTarget_And_Subscribe(t *testing.T) {
 	bodyConn := map[string]any{
 		"name":                 "香港直通节点",
 		"enabled":              true,
-		"target_type":          "inbound",
 		"target_inbound_id":    connectedTunnel.ID,
 		"permission_group_ids": []uint64{grp.ID},
 	}
@@ -297,7 +292,7 @@ func TestAccessPoint_ConnectForwardAndRelayInbounds(t *testing.T) {
 	r := gin.New()
 	r.POST("/api/v1/admin/access-points", deps.AdminCreateAccessPoint)
 
-	srv := models.Server{ServerType: models.ServerTypeXray, Name: "测试节点", Host: "node.test.com", NodeID: "n-test", Secret: util.HashSecret("sec")}
+	srv := models.Server{Name: "测试节点", Host: "node.test.com", NodeID: "n-test", Secret: util.HashSecret("sec")}
 	require.NoError(t, deps.DB.Create(&srv).Error)
 
 	socksInb := models.Inbound{
@@ -321,20 +316,18 @@ func TestAccessPoint_ConnectForwardAndRelayInbounds(t *testing.T) {
 	require.NoError(t, deps.DB.Create(&httpInb).Error)
 
 	relayInb := models.Inbound{
-		ServerID:     srv.ID,
-		Tag:          "relay-in",
-		Protocol:     "vless",
-		Port:         20000,
-		Type:         models.InboundTypeRelay,
-		InternalUUID: "relay-uuid-test",
-		Enabled:      true,
+		ServerID: srv.ID,
+		Tag:      "relay-in",
+		Protocol: "vless",
+		Port:     20000,
+		Type:     models.InboundTypeRelay,
+		Enabled:  true,
 	}
 	require.NoError(t, deps.DB.Create(&relayInb).Error)
 
 	// 1. 连接 SOCKS5 入站 -> 200 OK
 	bSocks, _ := json.Marshal(map[string]any{
 		"name":              "SOCKS5 接入点",
-		"target_type":       "inbound",
 		"target_inbound_id": socksInb.ID,
 	})
 	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/admin/access-points", bytes.NewReader(bSocks))
@@ -346,7 +339,6 @@ func TestAccessPoint_ConnectForwardAndRelayInbounds(t *testing.T) {
 	// 2. 连接 HTTP 入站 -> 200 OK
 	bHTTP, _ := json.Marshal(map[string]any{
 		"name":              "HTTP 接入点",
-		"target_type":       "inbound",
 		"target_inbound_id": httpInb.ID,
 	})
 	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/admin/access-points", bytes.NewReader(bHTTP))
@@ -358,7 +350,6 @@ func TestAccessPoint_ConnectForwardAndRelayInbounds(t *testing.T) {
 	// 3. 连接 Relay 内部中继入站 -> 400 Bad Request
 	bRelay, _ := json.Marshal(map[string]any{
 		"name":              "Relay 接入点",
-		"target_type":       "inbound",
 		"target_inbound_id": relayInb.ID,
 	})
 	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/admin/access-points", bytes.NewReader(bRelay))

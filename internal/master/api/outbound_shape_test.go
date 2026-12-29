@@ -40,19 +40,19 @@ func TestOutboundShapeValidation(t *testing.T) {
 	if err := deps.DB.Create(&other).Error; err != nil {
 		t.Fatal(err)
 	}
-	mkInbound := func(tag, proto string, uuid string) models.Inbound {
+	mkInbound := func(tag, proto string) models.Inbound {
 		inb := models.Inbound{
 			ServerID: other.ID, Tag: tag, Protocol: proto, Port: 44300,
-			Type: models.InboundTypeUser, InternalUUID: uuid, Enabled: true,
+			Type: models.InboundTypeUser, Enabled: true,
 		}
 		if err := deps.DB.Create(&inb).Error; err != nil {
 			t.Fatal(err)
 		}
 		return inb
 	}
-	vlessIn := mkInbound("land-vless", "vless", "uuid-vless")
-	hyIn := mkInbound("land-hy2", "hysteria", "uuid-hy2")
-	socksIn := mkInbound("land-socks", "socks", "")
+	vlessIn := mkInbound("land-vless", "vless")
+	hyIn := mkInbound("land-hy2", "hysteria")
+	socksIn := mkInbound("land-socks", "socks")
 
 	// ---- custom ----
 	expectStatus(t, outboundReq(t, r, http.MethodPost, srv.ID, 0, `{"tag":"c1","protocol":"custom"}`), http.StatusBadRequest, "custom без json")

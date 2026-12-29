@@ -221,7 +221,6 @@ func TestProjectPeer_CAAndPinVerification(t *testing.T) {
 		ID:             10,
 		Protocol:       "vless",
 		Port:           443,
-		InternalUUID:   "peer-uuid-1234",
 		StreamSettings: `{"network":"tcp","security":"tls","tlsSettings":{"serverName":"peer.example.com"}}`,
 	}
 
@@ -288,7 +287,6 @@ func TestProjectPeer_CAFileWhenAgentSupports(t *testing.T) {
 		ID:             11,
 		Protocol:       "vless",
 		Port:           443,
-		InternalUUID:   "peer-uuid-5678",
 		StreamSettings: `{"network":"tcp","security":"tls","tlsSettings":{"serverName":"peer.example.com"}}`,
 	}
 	target := contracts.RefTarget{

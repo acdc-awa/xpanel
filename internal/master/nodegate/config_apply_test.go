@@ -63,7 +63,7 @@ func seedServer(t *testing.T, db *gorm.DB, nodeID, tag string) models.Server {
 		t.Fatal(err)
 	}
 	id := inb.ID
-	ap := models.UserAccessPoint{Name: "ap-" + tag, Enabled: true, TargetType: "inbound", TargetInboundID: &id}
+	ap := models.UserAccessPoint{Name: "ap-" + tag, Enabled: true, TargetInboundID: &id}
 	if err := db.Create(&ap).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func seedServerInbound(t *testing.T, db *gorm.DB, serverID uint64, tag string, p
 		t.Fatal(err)
 	}
 	id := inb.ID
-	ap := models.UserAccessPoint{Name: "ap-" + tag, Enabled: true, TargetType: "inbound", TargetInboundID: &id}
+	ap := models.UserAccessPoint{Name: "ap-" + tag, Enabled: true, TargetInboundID: &id}
 	if err := db.Create(&ap).Error; err != nil {
 		t.Fatal(err)
 	}

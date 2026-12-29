@@ -90,7 +90,6 @@ func TestResolveAPSubscription_UDSMultiAP_H3AndH2(t *testing.T) {
 		CustomHost:      "hk.example.com",
 		CustomPort:      443,
 		ClientTLSJSON:   models.EncodeClientTLS(&models.AccessPointClientTLS{Security: "tls", SNI: "hk.example.com", ALPN: []string{"h3"}}),
-		TargetType:      "inbound",
 		TargetInboundID: &inbID,
 		Enabled:         true,
 	}
@@ -100,7 +99,6 @@ func TestResolveAPSubscription_UDSMultiAP_H3AndH2(t *testing.T) {
 		CustomHost:      "cdn.example.com",
 		CustomPort:      443,
 		ClientTLSJSON:   models.EncodeClientTLS(&models.AccessPointClientTLS{Security: "tls", ALPN: []string{"h2"}}),
-		TargetType:      "inbound",
 		TargetInboundID: &inbID,
 		Enabled:         true,
 	}
@@ -110,7 +108,6 @@ func TestResolveAPSubscription_UDSMultiAP_H3AndH2(t *testing.T) {
 		CustomHost:      "bad.example.com",
 		CustomPort:      0,
 		ClientTLSJSON:   models.EncodeClientTLS(&models.AccessPointClientTLS{Security: "tls"}),
-		TargetType:      "inbound",
 		TargetInboundID: &inbID,
 		Enabled:         true,
 	}
@@ -336,7 +333,7 @@ func TestResolveAPSubscription_IPVersion(t *testing.T) {
 	uuid := "11111111-2222-3333-4444-555555555555"
 
 	// 1. 留空不输出 ip-version
-	apEmpty := models.UserAccessPoint{ID: 1, Name: "Empty", TargetType: "inbound", TargetInboundID: &vlessID, Enabled: true}
+	apEmpty := models.UserAccessPoint{ID: 1, Name: "Empty", TargetInboundID: &vlessID, Enabled: true}
 	dtoEmpty := ResolveAPSubscription(&apEmpty, srvMap, inbMap, uuid)
 	if dtoEmpty == nil {
 		t.Fatal("dtoEmpty 为 nil")
@@ -350,7 +347,7 @@ func TestResolveAPSubscription_IPVersion(t *testing.T) {
 	}
 
 	// 2. 显式 dual 也必须输出
-	apDual := models.UserAccessPoint{ID: 2, Name: "Dual", IPVersion: "dual", TargetType: "inbound", TargetInboundID: &vlessID, Enabled: true}
+	apDual := models.UserAccessPoint{ID: 2, Name: "Dual", IPVersion: "dual", TargetInboundID: &vlessID, Enabled: true}
 	dtoDual := ResolveAPSubscription(&apDual, srvMap, inbMap, uuid)
 	yamlDual := BuildClashWithTemplate([]contracts.ProxyNodeDTO{*dtoDual}, "")
 	if !strings.Contains(yamlDual, "ip-version: dual") {
@@ -358,7 +355,7 @@ func TestResolveAPSubscription_IPVersion(t *testing.T) {
 	}
 
 	// 3. Hysteria 2 + ipv6-prefer
-	apHy2 := models.UserAccessPoint{ID: 3, Name: "Hy2V6", IPVersion: "ipv6-prefer", TargetType: "inbound", TargetInboundID: &hy2ID, Enabled: true}
+	apHy2 := models.UserAccessPoint{ID: 3, Name: "Hy2V6", IPVersion: "ipv6-prefer", TargetInboundID: &hy2ID, Enabled: true}
 	dtoHy2 := ResolveAPSubscription(&apHy2, srvMap, inbMap, uuid)
 	yamlHy2 := BuildClashWithTemplate([]contracts.ProxyNodeDTO{*dtoHy2}, "")
 	if !strings.Contains(yamlHy2, "ip-version: ipv6-prefer") {

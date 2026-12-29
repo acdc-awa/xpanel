@@ -22,7 +22,6 @@ type accessPointForm struct {
 	CustomPort         int                          `json:"custom_port"`
 	IPVersion          string                       `json:"ip_version"`
 	ClientTLS          *models.AccessPointClientTLS `json:"client_tls"`
-	TargetType         string                       `json:"target_type"` // "inbound" | ""
 	TargetInboundID    *uint64                      `json:"target_inbound_id"`
 	Enabled            *bool                        `json:"enabled"`
 	Remark             string                       `json:"remark" binding:"max=255"`
@@ -120,7 +119,7 @@ func buildAccessPointView(
 		PermissionGroupIDs: gids,
 	}
 
-	if ap.TargetType == "inbound" && ap.TargetInboundID != nil && *ap.TargetInboundID > 0 {
+	if ap.TargetInboundID != nil && *ap.TargetInboundID > 0 {
 		if inb, ok := inbMap[*ap.TargetInboundID]; ok {
 			v.TargetInboundTag = inb.Tag
 			v.TargetInboundIsUDS = inb.IsUDS()
@@ -182,35 +181,27 @@ func (d *Deps) fetchTopologyContext() (map[uint64]models.Server, map[uint64]mode
 	return srvMap, inbMap
 }
 
-// validateAccessPointTarget 校验接入点目标绑定合法性（目标类型白名单 + 引用实体存在且类型正确），
-// 返回绑定的首跳入站（未绑定目标时返回 nil, true）。
-func (d *Deps) validateAccessPointTarget(c *gin.Context, targetType string, inboundID *uint64) (*models.Inbound, bool) {
-	switch targetType {
-	case "":
-		return nil, true
-	case "inbound":
-		if inboundID == nil || *inboundID == 0 {
-			util.BadRequest(c, "直连模式需指定目标入站")
-			return nil, false
-		}
-		var inb models.Inbound
-		if err := d.DB.First(&inb, *inboundID).Error; err != nil {
-			util.BadRequest(c, "目标入站不存在")
-			return nil, false
-		}
-		if !inb.CanServeAccessPoint() {
-			util.BadRequest(c, "接入点只能连接具备对外接入属性的入站（不能连接内部中转链路）")
-			return nil, false
-		}
-		if inb.IsTunnel() && (inb.TargetInboundID == nil || *inb.TargetInboundID == 0) && (inb.TargetAddress == "" || inb.TargetPort == 0) {
-			util.BadRequest(c, "该四层直通入站尚未配置落地目标，请先完成连线或填写目标地址")
-			return nil, false
-		}
-		return &inb, true
-	default:
-		util.BadRequest(c, "目标类型仅支持 inbound")
-		return nil, false
+// validateAccessPointTarget 校验接入点目标绑定合法性（目标入站存在且可对外接入），
+// 返回归一化后的目标入站 ID（未绑定时为 nil）与首跳入站。
+func (d *Deps) validateAccessPointTarget(c *gin.Context, inboundID *uint64) (*uint64, *models.Inbound, bool) {
+	if inboundID == nil || *inboundID == 0 {
+		return nil, nil, true
 	}
+	var inb models.Inbound
+	if err := d.DB.First(&inb, *inboundID).Error; err != nil {
+		util.BadRequest(c, "目标入站不存在")
+		return nil, nil, false
+	}
+	if !inb.CanServeAccessPoint() {
+		util.BadRequest(c, "接入点只能连接具备对外接入属性的入站（不能连接内部中转链路）")
+		return nil, nil, false
+	}
+	if inb.IsTunnel() && (inb.TargetInboundID == nil || *inb.TargetInboundID == 0) && (inb.TargetAddress == "" || inb.TargetPort == 0) {
+		util.BadRequest(c, "该四层直通入站尚未配置落地目标，请先完成连线或填写目标地址")
+		return nil, nil, false
+	}
+	id := *inboundID
+	return &id, &inb, true
 }
 
 // resolveLandingInboundDB 在 DB 中沿 tunnel 防环追踪到落地入站。
@@ -361,7 +352,7 @@ func (d *Deps) AdminCreateAccessPoint(c *gin.Context) {
 		util.BadRequest(c, "IP 版本取值无效，仅支持留空、dual、ipv4、ipv6、ipv4-prefer、ipv6-prefer")
 		return
 	}
-	firstHop, ok := d.validateAccessPointTarget(c, req.TargetType, req.TargetInboundID)
+	targetInboundID, firstHop, ok := d.validateAccessPointTarget(c, req.TargetInboundID)
 	if !ok {
 		return
 	}
@@ -386,8 +377,7 @@ func (d *Deps) AdminCreateAccessPoint(c *gin.Context) {
 		CustomPort:      req.CustomPort,
 		IPVersion:       normIPVersion,
 		ClientTLSJSON:   models.EncodeClientTLS(normTLS),
-		TargetType:      req.TargetType,
-		TargetInboundID: req.TargetInboundID,
+		TargetInboundID: targetInboundID,
 		Enabled:         enabled,
 		Remark:          req.Remark,
 	}
@@ -432,7 +422,6 @@ func (d *Deps) AdminUpdateAccessPoint(c *gin.Context) {
 		CustomPort         int             `json:"custom_port"`
 		IPVersion          *string         `json:"ip_version"` // 缺省=保留原值 / ""=清空 / 合法枚举=覆盖
 		ClientTLS          json.RawMessage `json:"client_tls"` // 三态：缺省=保留原值 / null或{}=清空 / 对象=覆盖
-		TargetType         string          `json:"target_type"`
 		TargetInboundID    *uint64         `json:"target_inbound_id"`
 		Enabled            *bool           `json:"enabled"`
 		Remark             string          `json:"remark" binding:"max=255"`
@@ -445,7 +434,7 @@ func (d *Deps) AdminUpdateAccessPoint(c *gin.Context) {
 		util.BadRequest(c, "自定义连接端口需在 0-65535 之间")
 		return
 	}
-	firstHop, ok := d.validateAccessPointTarget(c, req.TargetType, req.TargetInboundID)
+	targetInboundID, firstHop, ok := d.validateAccessPointTarget(c, req.TargetInboundID)
 	if !ok {
 		return
 	}
@@ -472,7 +461,6 @@ func (d *Deps) AdminUpdateAccessPoint(c *gin.Context) {
 	}
 
 	origEnabled := ap.Enabled
-	origTargetType := ap.TargetType
 	var origTargetInboundID uint64
 	if ap.TargetInboundID != nil {
 		origTargetInboundID = *ap.TargetInboundID
@@ -497,8 +485,7 @@ func (d *Deps) AdminUpdateAccessPoint(c *gin.Context) {
 		updates["ip_version"] = normIPVersion
 	}
 	updates["client_tls_json"] = models.EncodeClientTLS(normTLS)
-	updates["target_type"] = req.TargetType
-	updates["target_inbound_id"] = req.TargetInboundID
+	updates["target_inbound_id"] = targetInboundID
 	if req.Enabled != nil {
 		updates["enabled"] = *req.Enabled
 	}
@@ -519,18 +506,18 @@ func (d *Deps) AdminUpdateAccessPoint(c *gin.Context) {
 		return
 	}
 
-	// 仅在影响节点用户访问范围的字段（启停/目标类型/目标入站/权限组）真正变化时才广播热更；
+	// 仅在影响节点用户访问范围的字段（启停/目标入站/权限组）真正变化时才广播热更；
 	// 只改名称、自定义连接地址/端口、client_tls 或备注仅影响用户订阅展示，不触碰服务端。
 	newEnabled := origEnabled
 	if req.Enabled != nil {
 		newEnabled = *req.Enabled
 	}
 	var newTargetInboundID uint64
-	if req.TargetInboundID != nil {
-		newTargetInboundID = *req.TargetInboundID
+	if targetInboundID != nil {
+		newTargetInboundID = *targetInboundID
 	}
 	groupsChanged := req.PermissionGroupIDs != nil && !sameUint64Set(origGroupIDs, req.PermissionGroupIDs)
-	if newEnabled != origEnabled || req.TargetType != origTargetType || newTargetInboundID != origTargetInboundID || groupsChanged {
+	if newEnabled != origEnabled || newTargetInboundID != origTargetInboundID || groupsChanged {
 		d.TriggerUserChange()
 	}
 
@@ -556,13 +543,12 @@ func (d *Deps) AdminSetAccessPointTarget(c *gin.Context) {
 	}
 
 	var req struct {
-		TargetType      string  `json:"target_type"` // "inbound" | ""
 		TargetInboundID *uint64 `json:"target_inbound_id"`
 	}
 	if !util.BindJSON(c, &req) {
 		return
 	}
-	firstHop, ok := d.validateAccessPointTarget(c, req.TargetType, req.TargetInboundID)
+	targetInboundID, firstHop, ok := d.validateAccessPointTarget(c, req.TargetInboundID)
 	if !ok {
 		return
 	}
@@ -577,8 +563,7 @@ func (d *Deps) AdminSetAccessPointTarget(c *gin.Context) {
 	}
 
 	updates := map[string]any{
-		"target_type":       req.TargetType,
-		"target_inbound_id": req.TargetInboundID,
+		"target_inbound_id": targetInboundID,
 		"client_tls_json":   models.EncodeClientTLS(normTLS),
 	}
 	if err := d.DB.Model(&ap).Updates(updates).Error; err != nil {

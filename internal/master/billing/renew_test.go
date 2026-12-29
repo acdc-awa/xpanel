@@ -37,14 +37,13 @@ func mkRenewPlan(t *testing.T, db *gorm.DB, name string, renewable bool, groupID
 	return pl
 }
 
-// mkRenewUser 建一个持有套餐的用户，并写入与套餐一致的快照三列（用于断言退订后归零）。
+// mkRenewUser 建一个持有套餐的用户，并写入与套餐一致的快照两列（用于断言退订后归零）。
 func mkRenewUser(t *testing.T, db *gorm.DB, name string, planID uint64, expire *time.Time, balance int64, expireSwitch, exhaustSwitch bool) uint64 {
 	u := models.User{
 		Email: name + "@x.com", UUID: "uuid-" + name, SubscribeToken: "tok-" + name,
 		BalanceCents: balance, PlanID: planID, ExpireAt: expire,
 		AutoRenewExpire: expireSwitch, AutoRenewExhaust: exhaustSwitch,
 		PlanTrafficBytes: 10 * 1024 * 1024 * 1024,
-		PlanDeviceLimit:  3,
 		PlanGroupID:      7,
 	}
 	if err := db.Create(&u).Error; err != nil {
@@ -110,9 +109,9 @@ func assertCleared(t *testing.T, u models.User, label string) {
 	if u.PlanID != 0 {
 		t.Fatalf("%s: 退订后 plan_id 应为 0，实际 %d", label, u.PlanID)
 	}
-	if u.PlanTrafficBytes != 0 || u.PlanDeviceLimit != 0 || u.PlanGroupID != 0 {
-		t.Fatalf("%s: 套餐快照未清空: traffic=%d device=%d group=%d",
-			label, u.PlanTrafficBytes, u.PlanDeviceLimit, u.PlanGroupID)
+	if u.PlanTrafficBytes != 0 || u.PlanGroupID != 0 {
+		t.Fatalf("%s: 套餐快照未清空: traffic=%d group=%d",
+			label, u.PlanTrafficBytes, u.PlanGroupID)
 	}
 	if u.PermissionGroupID != 0 {
 		t.Fatalf("%s: 手动权限组未清空: %d", label, u.PermissionGroupID)

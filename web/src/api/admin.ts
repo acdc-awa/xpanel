@@ -505,7 +505,6 @@ export function revokeInvitation(id: number) {
 
 export interface ServerItem {
   id: number
-  server_type?: 'xray'
   name: string
   host: string
   node_id: string
@@ -617,7 +616,6 @@ export function getServers() {
 }
 
 export function createServer(payload: {
-  server_type?: 'xray'
   name: string
   host: string
   location?: string
@@ -645,7 +643,6 @@ export function deleteServer(id: number) {
 export function updateServer(
   id: number,
   payload: {
-    server_type?: 'xray'
     name?: string
     host?: string
     location?: string
@@ -1143,7 +1140,7 @@ export function updateAccessPoint(id: number, payload: Partial<UserAccessPoint>)
   return http.put<ApiResp<{ access_point: UserAccessPoint }>>(`/admin/access-points/${id}`, payload)
 }
 
-export function setAccessPointTarget(id: number, payload: { target_type: string; target_inbound_id?: number | null }) {
+export function setAccessPointTarget(id: number, payload: { target_inbound_id?: number | null }) {
   return http.put<ApiResp<{ access_point: UserAccessPoint }>>(`/admin/access-points/${id}/target`, payload)
 }
 

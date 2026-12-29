@@ -27,9 +27,8 @@ var agentTagPattern = regexp.MustCompile(`^v?\d+(\.\d+)+(-[0-9A-Za-z.-]+)?$`)
 
 // serverView 服务器对外结构。
 type serverView struct {
-	ID           uint64 `json:"id"`
-	ServerType   string `json:"server_type"` // xray（托管 Xray-core 计算节点）
-	Name         string `json:"name"`
+	ID         uint64 `json:"id"`
+	Name       string `json:"name"`
 	Host         string `json:"host"`
 	NodeID       string `json:"node_id"`
 	Location     string `json:"location"`
@@ -82,12 +81,8 @@ type serverView struct {
 }
 
 func toServerView(s *models.Server) serverView {
-	st := s.ServerType
-	if st == "" {
-		st = models.ServerTypeXray
-	}
 	return serverView{
-		ID: s.ID, ServerType: st, Name: s.Name, Host: s.Host, NodeID: s.NodeID,
+		ID: s.ID, Name: s.Name, Host: s.Host, NodeID: s.NodeID,
 		Location: s.Location, Remark: s.Remark,
 		ExpireAt: s.ExpireAt, Price: s.Price, IDCAddress: s.IDCAddress,
 		NICResetMode:      services.NormalizeNICResetMode(s.NICResetMode),
@@ -266,7 +261,6 @@ func parseCalendarDay(raw string) (string, error) {
 
 func (d *Deps) AdminCreateServer(c *gin.Context) {
 	var req struct {
-		ServerType            string          `json:"server_type"`
 		Name                  string          `json:"name" binding:"required,max=64"`
 		Host                  string          `json:"host" binding:"required,max=255"`
 		Location              string          `json:"location" binding:"max=64"`
@@ -311,10 +305,6 @@ func (d *Deps) AdminCreateServer(c *gin.Context) {
 	if req.DefaultOutboundTag == "" {
 		req.DefaultOutboundTag = "direct"
 	}
-	st := req.ServerType
-	if st == "" {
-		st = models.ServerTypeXray
-	}
 	// 未显式指定排序时追加到末尾：启动时已把存量排序值压成 0..N-1，MAX+1 即 N。
 	sortOrder := 0
 	if req.SortOrder != nil {
@@ -329,7 +319,6 @@ func (d *Deps) AdminCreateServer(c *gin.Context) {
 		return
 	}
 	server := models.Server{
-		ServerType:            st,
 		Name:                  req.Name,
 		Host:                  req.Host,
 		NodeID:                nodeID,
@@ -412,7 +401,6 @@ func (d *Deps) AdminUpdateServer(c *gin.Context) {
 		return
 	}
 	var req struct {
-		ServerType            *string         `json:"server_type"`
 		Name                  *string         `json:"name"`
 		Host                  *string         `json:"host"`
 		Location              *string         `json:"location"`
@@ -439,9 +427,6 @@ func (d *Deps) AdminUpdateServer(c *gin.Context) {
 	hostChanged := false
 	nicResetChanged := false
 	nicInterfacesChanged := false
-	if req.ServerType != nil && *req.ServerType != "" {
-		updates["server_type"] = *req.ServerType
-	}
 	if req.Name != nil {
 		if *req.Name == "" {
 			util.BadRequest(c, "名称不能为空")
@@ -663,7 +648,7 @@ func (d *Deps) AdminDeleteServer(c *gin.Context) {
 	d.DB.Model(&models.Inbound{}).Where("server_id = ?", id).Pluck("id", &inboundIDs)
 	if len(inboundIDs) > 0 {
 		var apDirect int64
-		d.DB.Model(&models.UserAccessPoint{}).Where("target_type = 'inbound' AND target_inbound_id IN ?", inboundIDs).Count(&apDirect)
+		d.DB.Model(&models.UserAccessPoint{}).Where("target_inbound_id IN ?", inboundIDs).Count(&apDirect)
 		if apDirect > 0 {
 			util.BadRequest(c, "该服务器入站被 "+strconv.FormatInt(apDirect, 10)+" 个用户接入点直连引用，无法删除，请先解除接入点连线")
 			return

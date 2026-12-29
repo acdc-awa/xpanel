@@ -165,9 +165,8 @@ type UserAccessPoint struct {
 	CustomHost      string    `gorm:"type:varchar(255);default:''" json:"custom_host,omitempty"` // 可选自定义连接域名/IP（留空继承服务器 Host）
 	CustomPort      int       `gorm:"default:0" json:"custom_port,omitempty"`                    // 可选自定义连接端口（0=继承目标入站端口；UDS 目标必填）
 	IPVersion       string    `gorm:"column:ip_version;type:varchar(16);default:''" json:"ip_version,omitempty"` // 可选 mihomo ip-version（""=不输出 | dual/ipv4/ipv6/ipv4-prefer/ipv6-prefer）
-	ClientTLSJSON   string    `gorm:"column:client_tls_json;type:text;default:''" json:"-"`      // 客户端 TLS 覆写 JSON（对外以结构化 client_tls 暴露）
-	TargetType      string    `gorm:"type:varchar(32);not null;default:''" json:"target_type"`   // "inbound" | ""（2026-08-24 起 L4 中转建模退役，端点由 CustomHost/Port 覆写表达）
-	TargetInboundID *uint64   `gorm:"index" json:"target_inbound_id"`                            // 连线目标入站 ID
+	ClientTLSJSON   string    `gorm:"column:client_tls_json;type:text;default:''" json:"-"`                      // 客户端 TLS 覆写 JSON（对外以结构化 client_tls 暴露）
+	TargetInboundID *uint64   `gorm:"index" json:"target_inbound_id"`                                            // 连线目标入站 ID（nil = 未绑定）
 	Enabled         bool      `gorm:"not null;default:true" json:"enabled"`
 	Remark          string    `gorm:"type:varchar(255)" json:"remark"`
 	CreatedAt       time.Time `json:"created_at"`

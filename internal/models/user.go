@@ -20,10 +20,7 @@ type User struct {
 	SubscribeToken string     `gorm:"size:64;uniqueIndex" json:"-"`
 	PlanID         uint64     `gorm:"index" json:"plan_id"`
 	ExpireAt       *time.Time `json:"expire_at"`
-	BalanceCents   int64      `gorm:"default:0;not null" json:"balance_cents"` // 账户余额（分）
-	// DeviceLimit 已下线（2026-10-27）：Xray 无法按设备/连接掐断，字段不再对外暴露、
-	// 也不再参与配置生成/订阅/判定。列与快照写入保留，仅为数据可回滚（业务只写不读）。
-	DeviceLimit       int       `gorm:"default:0" json:"-"`
+	BalanceCents      int64     `gorm:"default:0;not null" json:"balance_cents"` // 账户余额（分）
 	PermissionGroupID uint64    `gorm:"index;default:0" json:"permission_group_id"` // 所属权限组（0=未分组）
 	Remark            string    `gorm:"size:255" json:"remark"`                     // 管理员备注（仅管理端可见；用户侧 userView 与节点同步均不带）
 	TrafficCycleStart time.Time `json:"traffic_cycle_start"`                        // 当前计费周期起点（流量只算此后；恒为 UTC 整点，见 TrafficCycleAlign）
@@ -32,11 +29,10 @@ type User struct {
 	// 「traffic_logs.cycle_id = 本值」归属——切换后新周期天然从 0 起算（无需清零桶），
 	// 且切换前产生的迟到增量仍留在旧账期，不会被算进新套餐。
 	TrafficCycleID uint64 `gorm:"default:1;not null" json:"traffic_cycle_id"`
-	// 套餐快照三列（2026-09-01 Xboard 式隔离）：购买/续费/管理员分配套餐时从 Plan 复制，
-	// 判定链（filterValidUsers/订阅/展示/超额处置）只读快照、不实时 join plans——
+	// 套餐快照两列（2026-09-01 Xboard 式隔离；device_limit 快照已于 v12 移除）：购买/续费/管理员分配套餐时
+	// 从 Plan 复制，判定链（filterValidUsers/订阅/展示/超额处置）只读快照、不实时 join plans——
 	// 套餐编辑默认零影响存量用户（仅新购/续费生效），勾选「同步存量用户」才批量重快照。
 	PlanTrafficBytes int64  `gorm:"default:0" json:"plan_traffic_bytes"` // 流量额度快照（字节，0=不限）
-	PlanDeviceLimit  int    `gorm:"default:0" json:"-"`                  // 设备限制快照（字段已下线；只写不读，列保留）
 	PlanGroupID      uint64 `gorm:"default:0" json:"plan_group_id"`      // 权限组快照（0=不绑定）
 	// 自动续费双开关（2026-09-04，2026-10-26 改到期语义）：触发即按当前持有套餐调用
 	// PayWithBalance（购买语义：作废重算+流量重置）。AutoRenewExpire 在到期时刻生效——
@@ -82,15 +78,13 @@ func (u *User) EffectiveGroupID() uint64 {
 func (u *User) ApplyPlanSnapshot(p *Plan) {
 	u.PlanID = p.ID
 	u.PlanTrafficBytes = p.TrafficGB * 1024 * 1024 * 1024
-	u.PlanDeviceLimit = p.DeviceLimit
 	u.PlanGroupID = p.PermissionGroupID
 }
 
-// PlanSnapshotColumns 快照三列的 UPDATE map（订单事务/批量同步共用）。
+// PlanSnapshotColumns 快照两列的 UPDATE map（订单事务/批量同步共用）。
 func PlanSnapshotColumns(p *Plan) map[string]any {
 	return map[string]any{
 		"plan_traffic_bytes": p.TrafficGB * 1024 * 1024 * 1024,
-		"plan_device_limit":  p.DeviceLimit,
 		"plan_group_id":      p.PermissionGroupID,
 	}
 }
@@ -99,7 +93,6 @@ func PlanSnapshotColumns(p *Plan) map[string]any {
 func ClearPlanSnapshotColumns() map[string]any {
 	return map[string]any{
 		"plan_traffic_bytes": 0,
-		"plan_device_limit":  0,
 		"plan_group_id":      0,
 	}
 }

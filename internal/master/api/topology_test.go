@@ -37,7 +37,7 @@ func seedRefGraph(t *testing.T, db *gorm.DB) (s1, s2, aIn, bIn uint64) {
 	db.Create(&models.Server{ID: s1, Name: "s1", Host: "10.0.0.1", NodeID: "n1", Secret: "x"})
 	db.Create(&models.Server{ID: s2, Name: "s2", Host: "10.0.0.2", NodeID: "n2", Secret: "x"})
 	a := models.Inbound{ServerID: s1, Tag: "in-a", Protocol: "vless", Port: 44301, Type: models.InboundTypeUser, Enabled: true}
-	b := models.Inbound{ServerID: s2, Tag: "in-b", Protocol: "vless", Port: 44302, Type: models.InboundTypeRelay, InternalUUID: "uuid-b", Enabled: true}
+	b := models.Inbound{ServerID: s2, Tag: "in-b", Protocol: "vless", Port: 44302, Type: models.InboundTypeUser, Enabled: true}
 	db.Create(&a)
 	db.Create(&b)
 	return s1, s2, a.ID, b.ID

@@ -126,6 +126,12 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := migrateV11ServerNICAndDropBillingCycle(db); err != nil {
 		return err
 	}
+	// v12：一次性清理 6 个已退役/恒定老字段（users.device_limit / users.plan_device_limit /
+	// plans.device_limit / inbounds.internal_uuid / servers.server_type / user_access_points.target_type），
+	// 删列前先完成 inbounds.internal_uuid 兜底回填与未绑定接入点孤儿引用清理。须早于 AutoMigrate。
+	if err := migrateV12DropLegacyColumns(db); err != nil {
+		return err
+	}
 	if err := db.AutoMigrate(All()...); err != nil {
 		return err
 	}
@@ -382,8 +388,8 @@ func backfillGiftCardOrders(db *gorm.DB) error {
 	return upsertSetting(db, doneKey, "1")
 }
 
-// migrateRelayOutboundCredentials 将存量 relay 入站的 internal_uuid 回填到引用它的 server_outbounds.internal_uuid，
-// 并将存量 relay 入站归正为普通 user 入站。幂等执行。
+// migrateRelayOutboundCredentials 为引用落地入站但缺少机间凭据的 server_outbounds 补齐 UUID，
+// 并将存量 relay 入站归正为普通 user 入站（存量 inbounds.internal_uuid 优先回填已前置到 v12 删列前）。幂等执行。
 func migrateRelayOutboundCredentials(db *gorm.DB) error {
 	var obs []ServerOutbound
 	if err := db.Where("inbound_ref IS NOT NULL AND (internal_uuid IS NULL OR internal_uuid = '')").Find(&obs).Error; err != nil {
@@ -393,16 +399,11 @@ func migrateRelayOutboundCredentials(db *gorm.DB) error {
 		if ob.InboundRef == nil {
 			continue
 		}
-		var target Inbound
-		if err := db.First(&target, *ob.InboundRef).Error; err == nil && target.InternalUUID != "" {
-			_ = db.Model(&ServerOutbound{}).Where("id = ?", ob.ID).Update("internal_uuid", target.InternalUUID).Error
-		} else {
-			uid, _ := util.NewUUID()
-			_ = db.Model(&ServerOutbound{}).Where("id = ?", ob.ID).Update("internal_uuid", uid).Error
-		}
+		uid, _ := util.NewUUID()
+		_ = db.Model(&ServerOutbound{}).Where("id = ?", ob.ID).Update("internal_uuid", uid).Error
 	}
 
-	// 存量 relay 入站归正为 user（previous_type 列已于 schema v7 删除）
+	// 存量 relay 入站归正为 user（previous_type 已于 v7 删除，internal_uuid 已于 v12 删除）
 	_ = db.Model(&Inbound{}).Where("type = ?", "relay").Update("type", InboundTypeUser).Error
 
 	return nil
@@ -821,7 +822,7 @@ func migratePlanSaleFlags(db *gorm.DB) error {
 }
 
 // backfillPlanSnapshots 套餐快照一次性回填（2026-09-01 Xboard 式隔离）：
-// 存量用户按其当前套餐写入快照三列（plan_traffic_bytes/plan_device_limit/plan_group_id），
+// 存量用户按其当前套餐写入快照两列（plan_traffic_bytes/plan_group_id；device_limit 已于 v12 移除），
 // 与新购/续费/分配路径同口径。settings 标记保证只跑一次——若每次启动都回填，
 // 「改套餐未同步 + 面板重启」会把存量快照冲掉，隔离语义失效。幂等。
 func backfillPlanSnapshots(db *gorm.DB) error {
@@ -1199,63 +1200,65 @@ func migrateL4RuleAccessPoints(db *gorm.DB) error {
 	if !db.Migrator().HasTable("l4_port_rules") {
 		return nil
 	}
-	var aps []legacyL4RuleAP
-	if err := db.Table("user_access_points").Where("target_type = ?", "l4_rule").Find(&aps).Error; err != nil {
-		return fmt.Errorf("查询 l4_rule 型接入点失败: %w", err)
-	}
-	for i := range aps {
-		ap := &aps[i]
-		updates := map[string]any{"target_l4_rule_id": nil}
-		var rule legacyL4Rule
-		if ap.TargetL4RuleID != nil {
-			err := db.Table("l4_port_rules").First(&rule, *ap.TargetL4RuleID).Error
-			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("查询 L4 规则 %d 失败: %w", *ap.TargetL4RuleID, err)
-			}
+	if db.Migrator().HasTable("user_access_points") && db.Migrator().HasColumn("user_access_points", "target_type") {
+		var aps []legacyL4RuleAP
+		if err := db.Table("user_access_points").Where("target_type = ?", "l4_rule").Find(&aps).Error; err != nil {
+			return fmt.Errorf("查询 l4_rule 型接入点失败: %w", err)
 		}
-		// 规则或目标入站缺失 → 折为「待连线」空 AP，不产出错误节点
-		if rule.TargetInboundID == 0 {
-			updates["target_type"] = ""
-			updates["target_inbound_id"] = nil
+		for i := range aps {
+			ap := &aps[i]
+			updates := map[string]any{"target_l4_rule_id": nil}
+			var rule legacyL4Rule
+			if ap.TargetL4RuleID != nil {
+				err := db.Table("l4_port_rules").First(&rule, *ap.TargetL4RuleID).Error
+				if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+					return fmt.Errorf("查询 L4 规则 %d 失败: %w", *ap.TargetL4RuleID, err)
+				}
+			}
+			// 规则或目标入站缺失 → 折为「待连线」空 AP，不产出错误节点
+			if rule.TargetInboundID == 0 {
+				updates["target_type"] = ""
+				updates["target_inbound_id"] = nil
+				if err := db.Table("user_access_points").Where("id = ?", ap.ID).Updates(updates).Error; err != nil {
+					return fmt.Errorf("折转接入点 %d 失败: %w", ap.ID, err)
+				}
+				continue
+			}
+			var inb Inbound
+			if err := db.First(&inb, rule.TargetInboundID).Error; err != nil {
+				if !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
+				updates["target_type"] = ""
+				updates["target_inbound_id"] = nil
+				if err := db.Table("user_access_points").Where("id = ?", ap.ID).Updates(updates).Error; err != nil {
+					return fmt.Errorf("折转接入点 %d 失败: %w", ap.ID, err)
+				}
+				continue
+			}
+			updates["target_type"] = "inbound"
+			updates["target_inbound_id"] = rule.TargetInboundID
+			var l4Srv Server
+			if err := db.First(&l4Srv, rule.ServerID).Error; err == nil {
+				if ap.CustomHost == "" {
+					updates["custom_host"] = l4Srv.Host
+				}
+				if ap.CustomPort == 0 {
+					updates["custom_port"] = rule.ListenPort
+				}
+				if strings.TrimSpace(ap.CustomHost) == "" && ap.CustomPort == 0 && ap.Remark == "" {
+					// 可追溯性：原带外中转信息折入备注（仅原本无覆写/备注的接入点）
+					updates["remark"] = fmt.Sprintf("原L4中转：%s（%s:%d）", l4Srv.Name, l4Srv.Host, rule.ListenPort)
+				}
+			}
 			if err := db.Table("user_access_points").Where("id = ?", ap.ID).Updates(updates).Error; err != nil {
 				return fmt.Errorf("折转接入点 %d 失败: %w", ap.ID, err)
 			}
-			continue
-		}
-		var inb Inbound
-		if err := db.First(&inb, rule.TargetInboundID).Error; err != nil {
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
-				return err
-			}
-			updates["target_type"] = ""
-			updates["target_inbound_id"] = nil
-			if err := db.Table("user_access_points").Where("id = ?", ap.ID).Updates(updates).Error; err != nil {
-				return fmt.Errorf("折转接入点 %d 失败: %w", ap.ID, err)
-			}
-			continue
-		}
-		updates["target_type"] = "inbound"
-		updates["target_inbound_id"] = rule.TargetInboundID
-		var l4Srv Server
-		if err := db.First(&l4Srv, rule.ServerID).Error; err == nil {
-			if ap.CustomHost == "" {
-				updates["custom_host"] = l4Srv.Host
-			}
-			if ap.CustomPort == 0 {
-				updates["custom_port"] = rule.ListenPort
-			}
-			if strings.TrimSpace(ap.CustomHost) == "" && ap.CustomPort == 0 && ap.Remark == "" {
-				// 可追溯性：原带外中转信息折入备注（仅原本无覆写/备注的接入点）
-				updates["remark"] = fmt.Sprintf("原L4中转：%s（%s:%d）", l4Srv.Name, l4Srv.Host, rule.ListenPort)
-			}
-		}
-		if err := db.Table("user_access_points").Where("id = ?", ap.ID).Updates(updates).Error; err != nil {
-			return fmt.Errorf("折转接入点 %d 失败: %w", ap.ID, err)
-		}
-		// 选项 A：若旧列 layer_id 仍在，解挂被 L4 指向的入站所挂接入层（v10 删列前兼容路径）
-		if db.Migrator().HasColumn("inbounds", "layer_id") {
-			if err := db.Table("inbounds").Where("id = ? AND layer_id IS NOT NULL", inb.ID).Update("layer_id", nil).Error; err != nil {
-				return fmt.Errorf("解挂入站 %d 接入层失败: %w", inb.ID, err)
+			// 选项 A：若旧列 layer_id 仍在，解挂被 L4 指向的入站所挂接入层（v10 删列前兼容路径）
+			if db.Migrator().HasColumn("inbounds", "layer_id") {
+				if err := db.Table("inbounds").Where("id = ? AND layer_id IS NOT NULL", inb.ID).Update("layer_id", nil).Error; err != nil {
+					return fmt.Errorf("解挂入站 %d 接入层失败: %w", inb.ID, err)
+				}
 			}
 		}
 	}
@@ -1269,12 +1272,14 @@ func migrateL4RuleAccessPoints(db *gorm.DB) error {
 // retireL4RelayServers 退役存量 l4_relay 服务器：清理其关联数据后删除
 // （纯四层中转机为带外设施，删除后带外转发不受影响，面板不再登记）。
 func retireL4RelayServers(db *gorm.DB) error {
-	var relays []Server
-	if err := db.Where("server_type = ?", "l4_relay").Find(&relays).Error; err != nil {
+	if !db.Migrator().HasTable("servers") || !db.Migrator().HasColumn("servers", "server_type") {
+		return nil
+	}
+	var relayIDs []uint64
+	if err := db.Table("servers").Where("server_type = ?", "l4_relay").Pluck("id", &relayIDs).Error; err != nil {
 		return err
 	}
-	for _, r := range relays {
-		id := r.ID
+	for _, id := range relayIDs {
 		if db.Migrator().HasTable("access_layers") {
 			if err := db.Exec("DELETE FROM `access_layers` WHERE `server_id` = ?", id).Error; err != nil {
 				return fmt.Errorf("清理 l4_relay 服务器 %d 旧接入层失败: %w", id, err)

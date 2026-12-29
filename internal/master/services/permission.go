@@ -125,7 +125,7 @@ func SetGroupAccessPointOrder(tx *gorm.DB, groupID uint64, orderedAPIDs []uint64
 // ResolveAccessPointInboundID 解析接入点最终落地（消费）的用户入站 ID。
 // AP 只直连入站（L4 中转建模已退役，端点由 CustomHost/Port 覆写表达）。无法解析返回 0。
 func ResolveAccessPointInboundID(ap *models.UserAccessPoint) uint64 {
-	if ap == nil || ap.TargetType != "inbound" || ap.TargetInboundID == nil {
+	if ap == nil || ap.TargetInboundID == nil || *ap.TargetInboundID == 0 {
 		return 0
 	}
 	return *ap.TargetInboundID
@@ -272,7 +272,7 @@ func AuthorizedEntryServerIDs(db *gorm.DB, user *models.User) map[uint64]bool {
 		if !groupHit(apGroupMap[ap.ID], groupID) {
 			continue
 		}
-		if ap.TargetType == "inbound" && ap.TargetInboundID != nil {
+		if ap.TargetInboundID != nil && *ap.TargetInboundID > 0 {
 			if sid, ok := inbServer[*ap.TargetInboundID]; ok {
 				set[sid] = true
 			}

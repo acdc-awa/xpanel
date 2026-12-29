@@ -213,9 +213,6 @@ func (p HysteriaPlugin) projectPeer(in *contracts.ClientProjectionInput) (*contr
 	spec := contracts.DecodeInbound(&inb)
 
 	peerAuth := in.OutboundUUID
-	if peerAuth == "" {
-		peerAuth = inb.InternalUUID
-	}
 
 	dto := p.projectBase(spec)
 	dto.Name = inb.Tag

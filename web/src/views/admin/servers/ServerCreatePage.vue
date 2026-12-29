@@ -30,7 +30,6 @@ const { goBack } = usePageBack('/admin/servers')
 useAdminBreadcrumbs([{ text: '新建服务器' }])
 
 const form = reactive({
-  server_type: 'xray' as const,
   name: '',
   host: '',
   location: '',
@@ -76,7 +75,6 @@ async function submitCreate() {
   creating.value = true
   try {
     const { data } = await createServer({
-      server_type: form.server_type,
       name: form.name.trim(),
       host: form.host.trim(),
       location: form.location.trim(),

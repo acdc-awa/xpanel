@@ -107,11 +107,16 @@ func s1Scenarios() []s1Scenario {
 			name: "vless_vlessenc_relay",
 			inbounds: []models.Inbound{{
 				ID: 105, ServerID: 1, Tag: "ve-relay", Protocol: models.ProtocolVless, Port: 9443,
-				Type: models.InboundTypeRelay, InternalUUID: "22222222-2222-2222-2222-222222222222",
+				Type:           models.InboundTypeUser,
 				SettingsJSON:   `{"decryption":"` + vlessDec + `","encryption":"should-be-removed"}`,
 				StreamSettings: `{"network":"tcp","security":"none"}`,
 				Enabled:        true,
 			}},
+			ctx: &xray.GenerateContext{
+				ReferencingOutbounds: map[uint64][]models.ServerOutbound{
+					105: {{ID: 55, Tag: "out-ve", Protocol: models.ProtocolVless, InternalUUID: "22222222-2222-2222-2222-222222222222", Enabled: true}},
+				},
+			},
 		},
 		{
 			name: "vless_encryption_stripped",
