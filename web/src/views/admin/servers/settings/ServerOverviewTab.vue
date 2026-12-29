@@ -412,7 +412,7 @@ async function save() {
     return
   }
   if (anchorDateRequired.value && !norm(form.nic_anchor_datetime).trim()) {
-    errors.anchor = '请选择基准重置时间'
+    errors.anchor = '请选择重置基准时间'
     errors.form = '请补全流量重置基准时间'
     return
   }
@@ -628,11 +628,14 @@ watch(
 
             <CsFormField
               v-if="needsAnchorDate"
-              :label="form.nic_reset_mode === 'none' ? '统计起点时间（选填）' : '基准 / 下次重置时间'"
+              :label="form.nic_reset_mode === 'none' ? '统计起点时间（选填）' : '重置基准时间'"
               :required="anchorDateRequired"
               :error-text="errors.anchor"
               stretch
             >
+              <template v-if="form.nic_reset_mode !== 'none'" #info>
+                <TipIcon content="任意一次历史或未来的重置时间均可，系统会按周期双向推算当前统计周期，无需手动滚动更新。" />
+              </template>
               <CsDatePicker
                 v-model="form.nic_anchor_datetime"
                 type="datetime"
@@ -656,7 +659,7 @@ watch(
             <CsFormField
               v-if="form.nic_reset_mode === 'fixed_days'"
               label="滚动周期天数"
-              constraint-text="从基准时刻起每 N 天重置一次（如 30 天）"
+              constraint-text="以重置基准时间为锚点，每 N 天重置一次（如 30 天）"
               stretch
             >
               <CsInputNumber

@@ -147,11 +147,11 @@ func ValidateAndNormalizeNICReset(mode, anchor string, days int, loc *time.Locat
 		return normMode, fmt.Sprintf("%02d:%02d", h, m), 0, nil
 	case NICResetModeMonthly, NICResetModeQuarterly, NICResetModeSemiAnnual, NICResetModeYearly:
 		if strings.TrimSpace(anchor) == "" {
-			return "", "", 0, fmt.Errorf("请选择基准重置时刻（YYYY-MM-DD HH:MM）")
+			return "", "", 0, fmt.Errorf("请选择重置基准时间（YYYY-MM-DD HH:MM）")
 		}
 		t, ok := ParseNICAnchorTime(anchor, loc)
 		if !ok {
-			return "", "", 0, fmt.Errorf("基准重置时刻格式错误（需 YYYY-MM-DD HH:MM）")
+			return "", "", 0, fmt.Errorf("重置基准时间格式错误（需 YYYY-MM-DD HH:MM）")
 		}
 		return normMode, t.Format("2006-01-02 15:04"), 0, nil
 	case NICResetModeFixedDays:
@@ -159,11 +159,11 @@ func ValidateAndNormalizeNICReset(mode, anchor string, days int, loc *time.Locat
 			return "", "", 0, fmt.Errorf("滚动周期天数需在 1-3650 之间")
 		}
 		if strings.TrimSpace(anchor) == "" {
-			return "", "", 0, fmt.Errorf("固定天数滚动需要填写基准重置时刻（YYYY-MM-DD HH:MM）")
+			return "", "", 0, fmt.Errorf("固定天数滚动需要填写重置基准时间（YYYY-MM-DD HH:MM）")
 		}
 		t, ok := ParseNICAnchorTime(anchor, loc)
 		if !ok {
-			return "", "", 0, fmt.Errorf("基准重置时刻格式错误（需 YYYY-MM-DD HH:MM）")
+			return "", "", 0, fmt.Errorf("重置基准时间格式错误（需 YYYY-MM-DD HH:MM）")
 		}
 		return normMode, t.Format("2006-01-02 15:04"), days, nil
 	case NICResetModeNone:
