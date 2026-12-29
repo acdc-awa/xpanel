@@ -3,19 +3,25 @@ package api
 import (
 	"fmt"
 	"log"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/acdc-awa/xpanel-node/pkg/protocol"
 	"github.com/acdc-awa/xpanel-node/pkg/tlscert"
 	"github.com/acdc-awa/xpanel/internal/contracts"
 	"github.com/acdc-awa/xpanel/internal/master/nodegate"
+	"github.com/acdc-awa/xpanel/internal/master/xray"
 	"github.com/acdc-awa/xpanel/internal/models"
 	"github.com/acdc-awa/xpanel/internal/pkg/certutil"
 	"github.com/acdc-awa/xpanel/internal/pkg/util"
 )
+
+// managedCertPathRe 匹配配置中托管服务端证书的固定落盘路径（与 xray.certFilePath / contracts.CertStorageKey 同源）。
+var managedCertPathRe = regexp.MustCompile(`/etc/xray/certs/cert-(\d+)/`)
 
 // certRefView 证书被引用位置（入站所在服务器 + 入站标签）。
 type certRefView struct {
@@ -121,14 +127,24 @@ func (d *Deps) AdminCerts(c *gin.Context) {
 		util.ServerError(c, "查询失败")
 		return
 	}
-	// 引用聚合：cert_id → 引用入站（服务器名）
+	// 引用聚合：cert_id → 实际启用 TLS 的引用入站（服务器名）
 	refMap := map[uint64][]certRefView{}
 	var inbounds []models.Inbound
-	if err := d.DB.Where("cert_id IS NOT NULL").Find(&inbounds).Error; err == nil && len(inbounds) > 0 {
-		serverIDs := make([]uint64, 0, len(inbounds))
-		seenSrv := map[uint64]bool{}
+	if err := d.DB.Where("cert_id IS NOT NULL AND cert_id > 0").Find(&inbounds).Error; err == nil && len(inbounds) > 0 {
+		active := make([]models.Inbound, 0, len(inbounds))
 		for _, inb := range inbounds {
-			if inb.CertID != nil && !seenSrv[inb.ServerID] {
+			if inb.CertID == nil || *inb.CertID == 0 {
+				continue
+			}
+			if !xray.InboundUsesTLS(inb.Protocol, inb.Type, inb.StreamSettings) {
+				continue
+			}
+			active = append(active, inb)
+		}
+		serverIDs := make([]uint64, 0, len(active))
+		seenSrv := map[uint64]bool{}
+		for _, inb := range active {
+			if !seenSrv[inb.ServerID] {
 				seenSrv[inb.ServerID] = true
 				serverIDs = append(serverIDs, inb.ServerID)
 			}
@@ -142,10 +158,7 @@ func (d *Deps) AdminCerts(c *gin.Context) {
 				}
 			}
 		}
-		for _, inb := range inbounds {
-			if inb.CertID == nil {
-				continue
-			}
+		for _, inb := range active {
 			refMap[*inb.CertID] = append(refMap[*inb.CertID], certRefView{
 				ServerID: inb.ServerID, ServerName: srvName[inb.ServerID],
 				InboundID: inb.ID, InboundTag: inb.Tag,
@@ -325,36 +338,90 @@ func (d *Deps) AdminUpdateCert(c *gin.Context) {
 	util.OK(c, gin.H{"cert": view})
 }
 
-// AdminDeleteCert DELETE /api/v1/admin/certs/:id —— 有入站引用时拒绝（仅 0 引用可删）。
+// AdminDeleteCert DELETE /api/v1/admin/certs/:id —— 有生效 TLS 入站引用时拒绝（仅 0 引用可删）。
 func (d *Deps) AdminDeleteCert(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		util.BadRequest(c, "无效的 ID")
 		return
 	}
-	var cnt int64
-	d.DB.Model(&models.Inbound{}).Where("cert_id = ?", id).Count(&cnt)
-	if cnt > 0 {
-		util.BadRequest(c, "该证书正被入站引用，请先解绑")
+	var refs []models.Inbound
+	if err := d.DB.Where("cert_id = ?", id).Find(&refs).Error; err != nil {
+		util.ServerError(c, "查询失败")
 		return
 	}
-	if err := d.DB.Delete(&models.Cert{}, id).Error; err != nil {
+	for _, inb := range refs {
+		if xray.InboundUsesTLS(inb.Protocol, inb.Type, inb.StreamSettings) {
+			util.BadRequest(c, "该证书正被入站引用，请先解绑")
+			return
+		}
+	}
+	if err := d.DB.Transaction(func(tx *gorm.DB) error {
+		// 清理历史非 TLS 入站上残留的 cert_id，避免删证后出现悬空外键。
+		if len(refs) > 0 {
+			if err := tx.Model(&models.Inbound{}).Where("cert_id = ?", id).Update("cert_id", nil).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("cert_id = ?", id).Delete(&models.PendingCert{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.Cert{}, id).Error
+	}); err != nil {
 		util.ServerError(c, "删除失败")
 		return
 	}
 	util.OK(c, gin.H{"ok": true})
 }
 
-// certServerIDs 引用某证书的服务器（去重）。
+// certServerIDs 实际使用某证书（启用 TLS）的服务器（去重）。
 func (d *Deps) certServerIDs(certID uint64) []uint64 {
-	var serverIDs []uint64
-	if err := d.DB.Model(&models.Inbound{}).
+	var inbounds []models.Inbound
+	if err := d.DB.Select("server_id", "protocol", "type", "stream_settings").
 		Where("cert_id = ?", certID).
-		Distinct("server_id").
-		Pluck("server_id", &serverIDs).Error; err != nil {
+		Find(&inbounds).Error; err != nil {
 		return nil
 	}
-	return serverIDs
+	seen := make(map[uint64]bool, len(inbounds))
+	out := make([]uint64, 0, len(inbounds))
+	for _, inb := range inbounds {
+		if seen[inb.ServerID] || !xray.InboundUsesTLS(inb.Protocol, inb.Type, inb.StreamSettings) {
+			continue
+		}
+		seen[inb.ServerID] = true
+		out = append(out, inb.ServerID)
+	}
+	return out
+}
+
+// ExtractManagedCertIDs 从生成的 Xray 配置 JSON 中提取所有被引用的托管服务端证书 ID（去重保序）。
+func ExtractManagedCertIDs(configJSON string) []uint64 {
+	matches := managedCertPathRe.FindAllStringSubmatch(configJSON, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	seen := make(map[uint64]bool, len(matches))
+	out := make([]uint64, 0, len(matches))
+	for _, m := range matches {
+		id, err := strconv.ParseUint(m[1], 10, 64)
+		if err != nil || id == 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+// EnsureConfigCerts 在发送 MsgPushConfig 前同步把目标配置引用的全部托管服务端证书推到节点并等待落盘回执。
+// 任意一张证书下发失败立即返回错误，由 nodegate.PushPending 暂缓本次配置推送。
+func (d *Deps) EnsureConfigCerts(serverID uint64, configJSON string) error {
+	for _, certID := range ExtractManagedCertIDs(configJSON) {
+		if err := d.pushCertToServer(serverID, certID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // markPendingCert 记录「该服务器还欠这张证书」；复合唯一键 (server_id, cert_id) 保证幂等。
@@ -412,26 +479,13 @@ func (d *Deps) pushCertToUsers(cert *models.Cert) {
 	}
 }
 
-// ReconcileServerCerts 节点上线对账：把该服务器所有入站引用的证书全量推一遍，再补推 pending。
-// 这一步补的是「证书早就在库里、但节点从未收到过」的场景（新建入站绑定既有证书、节点重装、
-// 证书目录被清空）——只靠 cert 端点的 push_cert 永远覆盖不到这些时序。
+// ReconcileServerCerts 节点上线对账：把该服务器所有启用 TLS 入站引用的证书全量推一遍，再清理过期 pending；
+// 仅当该服务器当前无待推送配置时才立即 GC 旧证书目录（否则留待 PushPending 应用新配置后再由 CertGC 回收）。
 func (d *Deps) ReconcileServerCerts(serverID uint64) {
 	if d.Hub == nil {
 		return
 	}
-	var certIDs []uint64
-	if err := d.DB.Model(&models.Inbound{}).
-		Where("server_id = ? AND cert_id IS NOT NULL", serverID).
-		Pluck("cert_id", &certIDs).Error; err != nil {
-		log.Printf("certs: 节点 %d 证书对账查询失败: %v", serverID, err)
-		return
-	}
-	var pending []models.PendingCert
-	if err := d.DB.Where("server_id = ? AND status = ?", serverID, "pending").Find(&pending).Error; err == nil {
-		for _, pc := range pending {
-			certIDs = append(certIDs, pc.CertID)
-		}
-	}
+	certIDs := d.serverEffectiveCertIDs(serverID)
 	seen := make(map[uint64]bool, len(certIDs))
 	for _, id := range certIDs {
 		if id == 0 || seen[id] {
@@ -442,7 +496,7 @@ func (d *Deps) ReconcileServerCerts(serverID uint64) {
 			log.Printf("certs: 节点 %d 证书对账补推 %d 失败: %v", serverID, id, err)
 		}
 	}
-	// 引用关系已消失、但仍挂着 pending 的证书（入站被删/解绑）：不必再推，直接清掉。
+	// 引用关系已消失、但仍挂着 pending 的证书（入站被删/解绑/改为非 TLS）：不必再推，直接清掉。
 	var stale []models.PendingCert
 	if err := d.DB.Where("server_id = ? AND status = ?", serverID, "pending").Find(&stale).Error; err == nil {
 		for _, pc := range stale {
@@ -451,26 +505,56 @@ func (d *Deps) ReconcileServerCerts(serverID uint64) {
 			}
 		}
 	}
-	// 推送完成后清理节点上不再被引用的托管证书目录。
-	d.SyncServerCerts(serverID)
+	// 仅在无待推送配置时立即 GC，避免在换证/解绑配置生效前提前删掉旧证书目录。
+	d.SyncServerCertsIfSynced(serverID)
+}
+
+// serverEffectiveCertIDs 返回该服务器所有启用 TLS 的入站引用的证书 ID（去重，含禁用入站：文件保留，启用时无需再推）。
+func (d *Deps) serverEffectiveCertIDs(serverID uint64) []uint64 {
+	var inbounds []models.Inbound
+	if err := d.DB.Select("cert_id", "protocol", "type", "stream_settings").
+		Where("server_id = ? AND cert_id IS NOT NULL AND cert_id > 0", serverID).
+		Find(&inbounds).Error; err != nil {
+		log.Printf("certs: 节点 %d 证书引用查询失败: %v", serverID, err)
+		return nil
+	}
+	seen := make(map[uint64]bool, len(inbounds))
+	out := make([]uint64, 0, len(inbounds))
+	for _, inb := range inbounds {
+		if inb.CertID == nil || *inb.CertID == 0 || seen[*inb.CertID] {
+			continue
+		}
+		if !xray.InboundUsesTLS(inb.Protocol, inb.Type, inb.StreamSettings) {
+			continue
+		}
+		seen[*inb.CertID] = true
+		out = append(out, *inb.CertID)
+	}
+	return out
 }
 
 // serverCertDomains 该服务器入站引用的证书落盘目录键全集（含禁用入站：文件保留，重新启用时无需再推）。
 func (d *Deps) serverCertDomains(serverID uint64) []string {
-	var certIDs []uint64
-	if err := d.DB.Model(&models.Inbound{}).
-		Where("server_id = ? AND cert_id IS NOT NULL", serverID).
-		Distinct("cert_id").
-		Pluck("cert_id", &certIDs).Error; err != nil || len(certIDs) == 0 {
+	certIDs := d.serverEffectiveCertIDs(serverID)
+	if len(certIDs) == 0 {
 		return nil
 	}
 	keys := make([]string, 0, len(certIDs))
 	for _, id := range certIDs {
-		if id != 0 {
-			keys = append(keys, contracts.CertStorageKey(id))
-		}
+		keys = append(keys, contracts.CertStorageKey(id))
 	}
 	return keys
+}
+
+// SyncServerCertsIfSynced 仅在节点当前无 pending 待推送配置时执行证书目录 GC，
+// 防止在「换证/解绑」新配置尚未成功应用前提前删掉旧证书目录（导致运行中或回滚失败）。
+func (d *Deps) SyncServerCertsIfSynced(serverID uint64) {
+	if d.Config != nil {
+		if p, err := d.Config.GetPending(serverID); err == nil && p != nil && p.Status != "pushed" {
+			return
+		}
+	}
+	d.SyncServerCerts(serverID)
 }
 
 // SyncServerCerts 让节点上的托管证书目录与当前引用集合对齐（GC 解绑/删除后的遗留目录）。

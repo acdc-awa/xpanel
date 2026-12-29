@@ -239,6 +239,8 @@ func main() {
 	subServer := api.NewSubscribeServer(deps)
 	deps.SubServer = subServer
 	hub.CertPusher = deps.ReconcileServerCerts
+	hub.CertSyncer = deps.EnsureConfigCerts
+	hub.CertGC = deps.SyncServerCertsIfSynced
 	hub.CAPusher = deps.PushPendingCAs
 
 	// 三端口模型（2026-08-25 拍板）：面板（SPA+API 合并）/ 节点 WS 网关 / 订阅 各自独立监听，

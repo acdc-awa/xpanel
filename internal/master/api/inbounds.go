@@ -212,7 +212,9 @@ func (d *Deps) AdminCreateInbound(c *gin.Context) {
 		util.BadRequest(c, "流量上限不能为负数（0=不限）")
 		return
 	}
-	if req.CertID != nil && *req.CertID != 0 {
+	if !xray.InboundUsesTLS(req.Protocol, req.Type, req.StreamSettings) {
+		req.CertID = nil // 非 TLS 入站不持久化托管证书引用，防止证书显示被占用
+	} else if req.CertID != nil && *req.CertID != 0 {
 		var cert models.Cert
 		if err := d.DB.First(&cert, *req.CertID).Error; err != nil {
 			util.BadRequest(c, "绑定证书不存在")
@@ -289,14 +291,8 @@ func (d *Deps) AdminCreateInbound(c *gin.Context) {
 		}
 		inb.Ratio = 0
 	}
-	// 绑定证书即推送：证书端点只在「证书记录变化」时推送，覆盖不到
-	// 「证书先建、入站后绑」与「新节点首次引用既有证书」这两种时序。
-	// 推送失败不阻断创建（配置推送会失败并提示；节点重连时 ReconcileServerCerts 兜底）。
-	if inb.CertID != nil && *inb.CertID != 0 {
-		if err := d.pushCertToServer(inb.ServerID, *inb.CertID); err != nil {
-			log.Printf("inbounds: 创建入站 %s 时推送证书 %d 失败: %v", inb.Tag, *inb.CertID, err)
-		}
-	}
+	// 托管证书由 nodegate.PushPending 在发送 MsgPushConfig 前经 CertSyncer 同步推齐并等待回执；
+	// 推送失败会暂缓下发配置，不再在证书未落盘时强行重启 xray。
 	if err := d.enqueueConfig(req.ServerID); err != nil {
 		pushFail(c, req.ServerID, err)
 		return
@@ -342,8 +338,8 @@ func (d *Deps) AdminUpdateInbound(c *gin.Context) {
 		TargetInboundID    *uint64         `json:"target_inbound_id"` // nil 不更新；显式传 0 解绑
 		TargetAddress      *string         `json:"target_address"`
 		TargetPort         *int            `json:"target_port"`
-		CertID          *uint64 `json:"cert_id"` // nil 不更新；显式传 0 解绑
-		Flow            *string `json:"flow"`    // 入站级流控（nil 不更新；空串=无流控）
+		CertID          json.RawMessage `json:"cert_id"` // 三元：缺省=不动 / null 或 0=解绑 / 正整数=绑定
+		Flow            *string         `json:"flow"`    // 入站级流控（nil 不更新；空串=无流控）
 	}
 	if !util.BindJSON(c, &req) {
 		return
@@ -394,18 +390,24 @@ func (d *Deps) AdminUpdateInbound(c *gin.Context) {
 		util.BadRequest(c, "不支持的协议: "+effProto+"（支持 vless / hysteria / tunnel）")
 		return
 	}
-	// TLS 入站必须有服务端证书来源：本次未传 cert_id 时沿用库内既有绑定。
-	effCertID := inb.CertID
-	if req.CertID != nil {
-		if *req.CertID == 0 {
-			effCertID = nil
-		} else {
-			effCertID = req.CertID
-		}
+	certIDSet, reqCertID, certParseErr := parseOptionalCertID(req.CertID)
+	if certParseErr != nil {
+		util.BadRequest(c, certParseErr.Error())
+		return
 	}
+	// TLS 入站必须有服务端证书来源：本次未传 cert_id 时沿用库内既有绑定；
+	// 若终态不再启用 TLS（如切到 reality / none / tunnel），自动解绑并清掉残留 cert_id。
 	effCertProtocol := effProto
 	if effType == models.InboundTypeTunnel {
 		effCertProtocol = models.ProtocolTunnel // 直通无安全层，按终态协议判定
+	}
+	effUsesTLS := xray.InboundUsesTLS(effCertProtocol, effType, ss)
+	effCertID := inb.CertID
+	if certIDSet {
+		effCertID = reqCertID
+	}
+	if !effUsesTLS {
+		effCertID = nil
 	}
 	if err := xray.ValidateTLSCertSource(ss, effCertID, effCertProtocol); err != nil {
 		util.BadRequest(c, err.Error())
@@ -442,9 +444,9 @@ func (d *Deps) AdminUpdateInbound(c *gin.Context) {
 		util.BadRequest(c, "流量上限不能为负数（0=不限）")
 		return
 	}
-	if req.CertID != nil && *req.CertID != 0 {
+	if effUsesTLS && certIDSet && reqCertID != nil && *reqCertID != 0 {
 		var cert models.Cert
-		if err := d.DB.First(&cert, *req.CertID).Error; err != nil {
+		if err := d.DB.First(&cert, *reqCertID).Error; err != nil {
 			util.BadRequest(c, "绑定证书不存在")
 			return
 		}
@@ -577,11 +579,15 @@ func (d *Deps) AdminUpdateInbound(c *gin.Context) {
 		updates["target_port"] = *req.TargetPort
 		inb.TargetPort = *req.TargetPort
 	}
-	if req.CertID != nil {
-		if *req.CertID == 0 {
+	if !effUsesTLS {
+		if inb.CertID != nil {
+			updates["cert_id"] = nil
+		}
+	} else if certIDSet {
+		if reqCertID == nil {
 			updates["cert_id"] = nil
 		} else {
-			updates["cert_id"] = *req.CertID
+			updates["cert_id"] = *reqCertID
 		}
 	}
 	if req.Flow != nil {
@@ -682,20 +688,16 @@ func (d *Deps) AdminUpdateInbound(c *gin.Context) {
 	if ensureTarget != nil {
 		hasXrayConfigChanges = true
 	}
-	// 绑定/换绑证书、或本次更新会影响运行配置时，先把证书推到节点（幂等）。
-	// 覆盖「入站更新后才绑定既有证书」「节点从未收到过该证书」等时序。
-	if hasXrayConfigChanges && inb.CertID != nil && *inb.CertID != 0 {
-		if err := d.pushCertToServer(inb.ServerID, *inb.CertID); err != nil {
-			log.Printf("inbounds: 更新入站 %s 时推送证书 %d 失败: %v", inb.Tag, *inb.CertID, err)
-		}
-	}
+	// 托管证书由 nodegate.PushPending 在发送 MsgPushConfig 前经 CertSyncer 同步推齐并等待回执；
+	// 推送失败会暂缓下发配置。新配置确认生效后再由 CertGC 异步清理旧证书目录。
 	if hasXrayConfigChanges {
 		if err := d.enqueueConfig(inb.ServerID); err != nil {
 			pushFail(c, inb.ServerID, err)
 			return
 		}
-		// 解绑/换绑后清理节点上不再被引用的托管证书目录（幂等；旧 agent 自动跳过）。
-		d.SyncServerCerts(inb.ServerID)
+		// 若本次无需冷推（例如仅清理非 TLS 入站残留的 cert_id），可立即回收无引用目录；
+		// 若已进入 pending 异步下发，旧证书目录须等 PushPending 成功后由 CertGC 回收。
+		d.SyncServerCertsIfSynced(inb.ServerID)
 		// 扇出：引用本入站的出站、以本入站为落地的四层直通都在别的服务器上，
 		// 端点（地址/端口/凭据/传输层/证书）是生成期从本入站现场派生的，必须一并重推。
 		// 源服务器已在上面推过，跳过以免对同一台重复下发触发两次 xray 重启。
@@ -786,8 +788,8 @@ func (d *Deps) AdminDeleteInbound(c *gin.Context) {
 			pushFail(c, inb.ServerID, err)
 			return
 		}
-		// 入站删除后其引用证书可能已无人使用：清理节点上的遗留证书目录。
-		d.SyncServerCerts(inb.ServerID)
+		// 入站删除后其引用证书可能已无人使用：仅在无待推送配置时立即 GC，否则等 PushPending 成功后由 CertGC 回收。
+		d.SyncServerCertsIfSynced(inb.ServerID)
 	}
 	util.OK(c, gin.H{"deleted": id})
 }
@@ -1161,6 +1163,26 @@ func (d *Deps) validateInboundListenAndPort(serverID, excludeInboundID uint64, p
 func pushFail(c *gin.Context, serverID uint64, err error) {
 	log.Printf("config push failed (server=%d): %v", serverID, err)
 	util.ServerError(c, "变更已保存，但配置生成失败: "+err.Error())
+}
+
+// parseOptionalCertID 解析入站更新请求中的 cert_id 三元语义：
+// 缺省 → (false, nil, nil)；null 或 0 → (true, nil, nil)；正整数 → (true, &id, nil)。
+func parseOptionalCertID(raw json.RawMessage) (bool, *uint64, error) {
+	if len(raw) == 0 {
+		return false, nil, nil
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return true, nil, nil
+	}
+	var id uint64
+	if err := json.Unmarshal(raw, &id); err != nil {
+		return true, nil, fmt.Errorf("无效的证书 ID")
+	}
+	if id == 0 {
+		return true, nil, nil
+	}
+	return true, &id, nil
 }
 
 // enqueueConfig 入站变更后自动生成配置并待推送。

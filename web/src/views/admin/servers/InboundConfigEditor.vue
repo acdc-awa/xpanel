@@ -721,6 +721,15 @@ function enforceCapabilityMatrix() {
   if (!allowedSecurities.value.includes(localTlsType.value)) {
     localTlsType.value = allowedSecurities.value[0]
   }
+  if (localProtocol.value === 'tunnel' || localTlsType.value !== 'tls') {
+    if (tlsForm.value.cert_id !== 0 || (props.certId || 0) !== 0) {
+      tlsForm.value = {
+        ...tlsForm.value,
+        cert_id: 0,
+      }
+      emit('update:certId', 0)
+    }
+  }
   if (localProtocol.value === 'vless') {
     if (localNetwork.value !== 'tcp') {
       if (vlessForm.value.flow !== '') {

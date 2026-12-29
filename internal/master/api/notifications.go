@@ -14,6 +14,7 @@ import (
 
 	"github.com/acdc-awa/xpanel/internal/master/middleware"
 	"github.com/acdc-awa/xpanel/internal/master/services"
+	"github.com/acdc-awa/xpanel/internal/master/xray"
 	"github.com/acdc-awa/xpanel/internal/models"
 	"github.com/acdc-awa/xpanel/internal/pkg/util"
 )
@@ -424,18 +425,20 @@ func (d *Deps) certExpiryItems() []notificationItem {
 	}
 	if len(certs) > 0 {
 		refs := make(map[uint64]int64)
-		var rows []struct {
-			CertID uint64 `gorm:"column:cert_id"`
-			Cnt    int64  `gorm:"column:cnt"`
-		}
-		if err := d.DB.Model(&models.Inbound{}).
-			Select("cert_id, count(*) as cnt").
-			Where("cert_id IS NOT NULL").
-			Group("cert_id").Scan(&rows).Error; err != nil {
+		var inbounds []models.Inbound
+		if err := d.DB.Select("cert_id", "protocol", "type", "stream_settings").
+			Where("cert_id IS NOT NULL AND cert_id > 0").
+			Find(&inbounds).Error; err != nil {
 			log.Printf("[notifications] 统计证书引用失败: %v", err)
 		} else {
-			for _, row := range rows {
-				refs[row.CertID] = row.Cnt
+			for _, inb := range inbounds {
+				if inb.CertID == nil || *inb.CertID == 0 {
+					continue
+				}
+				if !xray.InboundUsesTLS(inb.Protocol, inb.Type, inb.StreamSettings) {
+					continue
+				}
+				refs[*inb.CertID]++
 			}
 			for _, cert := range certs {
 				refCnt := refs[cert.ID]

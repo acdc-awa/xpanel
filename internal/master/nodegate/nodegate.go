@@ -200,6 +200,11 @@ type Hub struct {
 	Upgrader websocket.Upgrader
 	// CertPusher 节点上线后补推待推证书的回调（U7，由 main 注入 api 层实现）。
 	CertPusher func(serverID uint64)
+	// CertSyncer 在 PushPending 发送 MsgPushConfig 前同步调用，确保目标配置引用的全部托管服务端证书
+	// 已推送并被节点确认落盘；返回错误时 PushPending 会暂缓下发配置，避免 xray 因缺证书无法启动。
+	CertSyncer func(serverID uint64, configJSON string) error
+	// CertGC 在 PushPending 成功应用新配置（MarkPushedIfSame）后异步调用，清理节点上不再被引用的托管证书目录。
+	CertGC func(serverID uint64)
 	// CAPusher 节点上线后按需推送 CA 根证书的回调（由 main 注入 api 层实现）。
 	// 在 PushPending 之前**同步**调用：配置里的 certificateFile 生效前文件必须已落盘。
 	CAPusher func(serverID uint64)
@@ -1825,6 +1830,19 @@ func (h *Hub) PushPending(serverID uint64) {
 	if p == nil || p.Status == "pushed" {
 		return
 	}
+	// 配置可能引用节点本地的托管服务端证书文件（/etc/xray/certs/cert-<id>/{fullchain,key}.pem）：
+	// 必须在发送 MsgPushConfig 之前同步推齐并拿到节点落盘确认。
+	// 若证书下发失败，直接暂缓本次配置推送（xray -test 不校验本地证书文件存在性，放行必导致停服后启动失败）。
+	if h.CertSyncer != nil {
+		if err := h.CertSyncer(serverID, p.ConfigJSON); err != nil {
+			failure := truncateRunes("证书下发失败，暂缓推送配置: "+err.Error(), 500)
+			if failure != p.LastError {
+				log.Printf("nodegate: 节点 %d %s（保留待推送）", serverID, failure)
+			}
+			h.recordPushFailure(p.ID, failure)
+			return
+		}
+	}
 	res, err := h.Ask(serverID, protocol.MsgPushConfig, protocol.PushConfigPayload{ConfigJSON: p.ConfigJSON}, AskTimeout)
 	if err != nil {
 		log.Printf("nodegate: 推送配置失败 (server=%d): %v（保留待推送）", serverID, err)
@@ -1864,6 +1882,11 @@ func (h *Hub) PushPending(serverID uint64) {
 				log.Printf("nodegate: 冷推成功后补热更失败 (server=%d): %v", id, err)
 			}
 		}(serverID)
+		// 新配置已确认生效后再异步回收节点上不再被引用的托管证书目录，避免换证/解绑时
+		// 提前删掉旧证书导致运行中或回滚失败。
+		if h.CertGC != nil {
+			go h.CertGC(serverID)
+		}
 	} else {
 		// 推送期间 pending 已被更新（如用户编辑/每小时校准），保持 pending 待下一轮推送
 		log.Printf("nodegate: 节点 %d 推送成功但 pending 内容已被更新，保留待推送", serverID)

@@ -334,6 +334,30 @@ func ValidateTLSCertSource(streamSettings string, certID *uint64, protocol strin
 	return fmt.Errorf("TLS 入站必须绑定托管证书，或填写成对的证书/私钥文件路径")
 }
 
+// InboundUsesTLS 判断入站当前配置是否实际启用 TLS（用于托管证书引用统计、写入归一与目录 GC）。
+// - tunnel 四层直通无安全层，恒为 false；
+// - hysteria 强制 TLS（即使 streamSettings 为空），恒为 true；
+// - 其余协议解析 streamSettings.security == "tls"；JSON 非法时保守返回 true，避免误清/误删。
+func InboundUsesTLS(protocol, inboundType, streamSettings string) bool {
+	if protocol == models.ProtocolTunnel || inboundType == models.InboundTypeTunnel {
+		return false
+	}
+	if protocol == models.ProtocolHysteria {
+		return true
+	}
+	raw := strings.TrimSpace(streamSettings)
+	if raw == "" {
+		return false
+	}
+	var s struct {
+		Security string `json:"security"`
+	}
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(s.Security), "tls")
+}
+
 // ValidateRealityStream 校验 streamSettings 中 REALITY 密钥格式：x25519 密钥须为
 // base64 RawURL 解码 32 字节（xray x25519 输出格式）。非法直接报错，避免配置
 // 推送到 agent 端 -test 才暴露（01 号文档 §4 第 6 项）。
